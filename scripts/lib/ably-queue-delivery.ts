@@ -40,13 +40,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * message's id, name and encoding in `X-ABLY-*` headers. Ably's own decoder undoes the
  * message `encoding` (json, utf-8, base64) so the data comes out as the publisher sent it.
  */
+// Ably's own source names, e.g. channel.presence. Anything else is reported without its value,
+// since decode failures are logged and a delivery's content is not.
+const ABLY_SOURCE_PATTERN = /^[a-z]+(\.[a-z]+){0,3}$/;
+
+function notChannelMessage(source: unknown): DecodedDelivery {
+  const named =
+    typeof source === 'string' && source.length <= 40 && ABLY_SOURCE_PATTERN.test(source)
+      ? source
+      : 'an unrecognised source';
+
+  return { success: false, error: `Queue delivery from ${named} is not a channel message.` };
+}
+
 export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<DecodedDelivery> {
   const source = header(delivery, 'x-ably-envelope-source');
 
   try {
     if (source !== undefined) {
       if (source !== 'channel.message') {
-        return { success: false, error: `Queue delivery from ${source} is not a channel message.` };
+        return notChannelMessage(source);
       }
 
       const message = await Message.fromEncoded({
@@ -67,10 +80,7 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
     }
 
     if (envelope.source !== 'channel.message') {
-      return {
-        success: false,
-        error: `Queue delivery from ${String(envelope.source)} is not a channel message.`,
-      };
+      return notChannelMessage(envelope.source);
     }
 
     const messages = await Message.fromEncodedArray(envelope.messages);
@@ -78,8 +88,9 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
 
     return { success: true, messages: messages.map((message) => ({ ...pick(message), channel })) };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return { success: false, error: `Queue delivery could not be decoded: ${reason}` };
+    // The error's type only: a parse error's message quotes the content it failed on.
+    const type = error instanceof Error ? error.name : typeof error;
+    return { success: false, error: `Queue delivery could not be decoded (${type}).` };
   }
 }
 
