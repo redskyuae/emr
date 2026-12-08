@@ -260,12 +260,37 @@ function settle(channel: amqp.Channel, delivery: amqp.ConsumeMessage, settlement
   }
 }
 
+let connectionDown = false;
+
+// Reconnecting covers a lost connection, but not a consumer Ably cancelled or a channel closed
+// on its own: the worker would stay up without consuming. It exits instead, once the batch in
+// hand is settled, so the supervisor starts a fresh one.
+async function exitForRestart(reason: string) {
+  if (stopping) return;
+  stopping = true;
+  log({ level: 'error', event: 'restart', reason });
+  await inFlight;
+  process.exit(1);
+}
+
+// How long a channel close waits for its connection to report going down, which hands the
+// close to reconnection instead.
+const CHANNEL_CLOSE_GRACE_MS = 5_000;
+
 async function startConsuming(model: amqp.ChannelModel) {
   const channel = await model.createChannel();
   channel.on('error', (error: Error) =>
     log({ level: 'error', event: 'channel', error: error.message })
   );
-  channel.on('close', () => log({ level: 'info', event: 'channel', state: 'closed' }));
+  channel.on('close', () => {
+    log({ level: 'info', event: 'channel', state: 'closed' });
+    setTimeout(() => {
+      // A newer channel means reconnection already replaced this one.
+      if (!connectionDown && consumer?.channel === channel) {
+        void exitForRestart('The channel closed while the connection stayed up.');
+      }
+    }, CHANNEL_CLOSE_GRACE_MS).unref();
+  });
 
   // One batch at a time, in queue order, so a Patient is in before the Visits after it.
   await channel.prefetch(1);
@@ -273,6 +298,7 @@ async function startConsuming(model: amqp.ChannelModel) {
   const { consumerTag } = await channel.consume(queueName, (delivery) => {
     if (delivery === null) {
       log({ level: 'error', event: 'consumer', state: 'cancelled by Ably' });
+      void exitForRestart('Ably cancelled the consumer.');
       return;
     }
     if (stopping) return; // Left unacknowledged: Ably redelivers it to the next worker.
@@ -293,10 +319,14 @@ const connection = await amqp.connect(
   { recovery: { setup: startConsuming, initialMaxRetries: 3, waitForConnect: false } }
 );
 
-connection.on('connect', () => log({ level: 'info', event: 'connection', state: 'connected' }));
-connection.on('disconnect', (error: Error) =>
-  log({ level: 'error', event: 'connection', state: 'disconnected', reason: error.message })
-);
+connection.on('connect', () => {
+  connectionDown = false;
+  log({ level: 'info', event: 'connection', state: 'connected' });
+});
+connection.on('disconnect', (error: Error) => {
+  connectionDown = true;
+  log({ level: 'error', event: 'connection', state: 'disconnected', reason: error.message });
+});
 connection.on('connect-failed', (error: Error) =>
   log({ level: 'error', event: 'connection', state: 'connect-failed', reason: error.message })
 );

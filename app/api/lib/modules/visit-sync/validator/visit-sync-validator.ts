@@ -2,7 +2,9 @@ import { StatusCodes } from 'http-status-codes';
 
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import {
+  isStaleChange,
   sourceIdentifier,
   type SourceStamp,
   type SourceSyncContext,
@@ -31,17 +33,6 @@ const CANCELLATION_REASON_MAX = 255;
 
 function clip(value: string | null, max: number) {
   return value === null ? null : value.slice(0, max);
-}
-
-function isStale(existing: SyncedVisit, stamp: SourceStamp) {
-  if (existing.sourceVersion === null) {
-    return false;
-  }
-
-  return (
-    stamp.sourceVersion < existing.sourceVersion ||
-    (stamp.sourceVersion === existing.sourceVersion && stamp.sourceHash === existing.sourceHash)
-  );
 }
 
 function unprocessable(errors: string[]): ValidationResult<never> {
@@ -163,7 +154,7 @@ export async function validateVisitSync(
   };
   const existing = await visitSyncRepository.findVisitBySourceId(tenantId, message.sourceId);
 
-  if (existing && isStale(existing, stamp)) {
+  if (existing && isStaleChange(existing, stamp)) {
     return {
       success: true,
       data: { action: 'skip', reason: 'stale', tenantId, stamp, visitId: existing.id },
@@ -172,9 +163,19 @@ export async function validateVisitSync(
 
   if (message.operation !== 'upsert') {
     // A merged Source Visit lives on as mergedIntoSourceId, whose own upsert carries it here.
+    // One the EMR never stored (parked, or not arrived) still has its removal recorded, so an
+    // older upsert delivered after it cannot create or park the Visit again.
     return existing
       ? { success: true, data: { action: 'remove', tenantId, stamp, visitId: existing.id } }
-      : { success: true, data: { action: 'skip', reason: 'not-found', tenantId, stamp } };
+      : { success: true, data: { action: 'record-removal', tenantId, stamp } };
+  }
+
+  if (!existing) {
+    const removal = await sourceSyncRepository.findRemoval(tenantId, 'visit', stamp.sourceId);
+
+    if (removal && isStaleChange(removal, stamp)) {
+      return { success: true, data: { action: 'skip', reason: 'stale', tenantId, stamp } };
+    }
   }
 
   const patientId = await resolvePatientId(tenantId, message.data);
@@ -187,7 +188,9 @@ export async function validateVisitSync(
         tenantId,
         parked: {
           stamp,
-          message: payload,
+          // The validated record, not the raw payload: it re-validates to itself on release,
+          // and fields the EMR ignores cannot stop it being stored.
+          message,
           mrn: message.data.mrn,
           patientSourceId: message.data.patientSourceId,
         },
@@ -220,6 +223,7 @@ export async function validateVisitSync(
       tenantId,
       visitId: existing.id,
       values: values.data,
+      expectedStatus: existing.status,
       reallocateQueueToken:
         existing.isDeleted ||
         existing.doctorId !== values.data.doctorId ||

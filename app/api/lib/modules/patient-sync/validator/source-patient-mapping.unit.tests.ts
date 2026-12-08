@@ -81,6 +81,13 @@ describe('source Patient mapping', () => {
     expect(referenceKeys('nationality', 'Indian')).toEqual(['indian']);
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'should look %s up as an ordinary value, not an alias',
+    (value) => {
+      expect(referenceKeys('nationality', value)).toEqual([value.toLowerCase()]);
+    }
+  );
+
   it.each(['Unknown', 'Other', ' ', null])('should not look up the value %s', (value) => {
     expect(referenceKeys('language', value)).toEqual([]);
   });

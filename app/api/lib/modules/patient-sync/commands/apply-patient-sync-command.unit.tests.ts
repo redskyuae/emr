@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { patientSyncRepository } from '../repository/patient-sync-repository';
 import type { SyncedPatientValues } from '../schemas/patient-sync-schema';
 import { validatePatientSync } from '../validator/patient-sync-validator';
@@ -12,9 +13,13 @@ vi.mock('../repository/patient-sync-repository', () => ({
     removeSyncedPatient: vi.fn(),
   },
 }));
+vi.mock('../../source-sync/repository/source-sync-repository', () => ({
+  sourceSyncRepository: { findRemoval: vi.fn(), recordRemoval: vi.fn() },
+}));
 vi.mock('../validator/patient-sync-validator', () => ({ validatePatientSync: vi.fn() }));
 
 const repo = vi.mocked(patientSyncRepository);
+const sourceSync = vi.mocked(sourceSyncRepository);
 const validate = vi.mocked(validatePatientSync);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
 const stamp = { sourceId: 4512, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
@@ -43,17 +48,50 @@ describe('applyPatientSyncCommand', () => {
     expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
   });
 
-  it('should report a skip without writing', async () => {
+  it('should report a skip, with the stored MRN, without writing', async () => {
     validate.mockResolvedValue({
       success: true,
-      data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp, patientId: 70 },
+      data: {
+        action: 'skip',
+        reason: 'stale',
+        tenantId: 'tenant-1',
+        stamp,
+        patientId: 70,
+        mrn: 'MF1234',
+      },
     });
 
     expect(await applyPatientSyncCommand({}, context)).toEqual({
       success: true,
-      data: { outcome: 'skipped', sourceId: 4512, patientId: 70, mrn: null },
+      data: { outcome: 'skipped', sourceId: 4512, patientId: 70, mrn: 'MF1234' },
     });
     expect(repo.createSyncedPatient).not.toHaveBeenCalled();
+  });
+
+  it('should report a skip with no MRN when no Patient exists', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp },
+    });
+
+    expect(await applyPatientSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 4512, patientId: null, mrn: null },
+    });
+  });
+
+  it('should record the removal of a Source Patient the EMR never stored', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
+    });
+
+    expect(await applyPatientSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'removed', sourceId: 4512, patientId: null, mrn: null },
+    });
+    expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'patient', stamp);
+    expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
   });
 
   it('should create a new Patient and report its MRN', async () => {

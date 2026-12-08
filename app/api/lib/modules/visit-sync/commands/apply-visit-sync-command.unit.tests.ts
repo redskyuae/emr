@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { visitSyncRepository } from '../repository/visit-sync-repository';
 import type { SyncedVisitValues } from '../schemas/visit-sync-schema';
 import { validateVisitSync } from '../validator/visit-sync-validator';
@@ -14,9 +15,13 @@ vi.mock('../repository/visit-sync-repository', () => ({
     removeSyncedVisit: vi.fn(),
   },
 }));
+vi.mock('../../source-sync/repository/source-sync-repository', () => ({
+  sourceSyncRepository: { findRemoval: vi.fn(), recordRemoval: vi.fn() },
+}));
 vi.mock('../validator/visit-sync-validator', () => ({ validateVisitSync: vi.fn() }));
 
 const repo = vi.mocked(visitSyncRepository);
+const sourceSync = vi.mocked(sourceSyncRepository);
 const validate = vi.mocked(validateVisitSync);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
 const stamp = { sourceId: 901, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
@@ -103,16 +108,24 @@ describe('applyVisitSyncCommand', () => {
         stamp,
         visitId: 55,
         values,
+        expectedStatus: 'CHECKED_IN',
         reallocateQueueToken: true,
       },
     });
-    repo.updateSyncedVisit.mockResolvedValue(55);
+    repo.updateSyncedVisit.mockResolvedValue('updated');
 
     expect(await applyVisitSyncCommand({}, context)).toEqual({
       success: true,
       data: { outcome: 'updated', sourceId: 901, visitId: 55 },
     });
-    expect(repo.updateSyncedVisit).toHaveBeenCalledWith('tenant-1', 55, stamp, values, true);
+    expect(repo.updateSyncedVisit).toHaveBeenCalledWith(
+      'tenant-1',
+      55,
+      stamp,
+      values,
+      'CHECKED_IN',
+      true
+    );
   });
 
   it('should report a skip when a newer message landed before the update', async () => {
@@ -124,15 +137,53 @@ describe('applyVisitSyncCommand', () => {
         stamp,
         visitId: 55,
         values,
+        expectedStatus: 'CHECKED_IN',
         reallocateQueueToken: false,
       },
     });
-    repo.updateSyncedVisit.mockResolvedValue(undefined);
+    repo.updateSyncedVisit.mockResolvedValue('stale');
 
     expect(await applyVisitSyncCommand({}, context)).toEqual({
       success: true,
       data: { outcome: 'skipped', sourceId: 901, visitId: 55 },
     });
+  });
+
+  it('should ask for a retry, keeping the parked copy, when the EMR moved the Visit on', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: {
+        action: 'update',
+        tenantId: 'tenant-1',
+        stamp,
+        visitId: 55,
+        values,
+        expectedStatus: 'CHECKED_IN',
+        reallocateQueueToken: false,
+      },
+    });
+    repo.updateSyncedVisit.mockResolvedValue('status-changed');
+
+    expect(await applyVisitSyncCommand({}, context)).toEqual({
+      success: false,
+      status: 409,
+      errors: ['Visit for Source Visit 901 changed while it was synced. Please retry.'],
+    });
+    expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
+  });
+
+  it('should record the removal of a Source Visit the EMR never stored and drop its parked copy', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
+    });
+
+    expect(await applyVisitSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'removed', sourceId: 901, visitId: null },
+    });
+    expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'visit', stamp);
+    expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
   });
 
   it.each([

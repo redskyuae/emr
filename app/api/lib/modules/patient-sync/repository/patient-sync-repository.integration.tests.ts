@@ -6,7 +6,10 @@ import { organization } from '@/app/db/schema/auth';
 import { country as countryTable } from '@/app/db/schema/country';
 import { language as languageTable } from '@/app/db/schema/language';
 import { nationality as nationalityTable } from '@/app/db/schema/nationality';
-import { patient as patientTable } from '@/app/db/schema/patient';
+import {
+  patient as patientTable,
+  patientMrnCounter as patientMrnCounterTable,
+} from '@/app/db/schema/patient';
 import { religion as religionTable } from '@/app/db/schema/religion';
 import { state as stateTable } from '@/app/db/schema/state';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
@@ -148,6 +151,134 @@ describe('patientSyncRepository lookups', () => {
       countryId: uae.id,
     });
     expect(await patientSyncRepository.findStateId('Abu Dhabi', other.id)).toBeUndefined();
+  });
+
+  it('should match no state by a name that several countries share unless the country is known', async () => {
+    const [kenya] = await db
+      .insert(countryTable)
+      .values({ name: 'Kenya', code: 'KE' })
+      .returning({ id: countryTable.id });
+    const [ghana] = await db
+      .insert(countryTable)
+      .values({ name: 'Ghana', code: 'GH' })
+      .returning({ id: countryTable.id });
+    const [centralKenya] = await db
+      .insert(stateTable)
+      .values({ name: 'Central', countryId: kenya.id })
+      .returning({ id: stateTable.id });
+    await db.insert(stateTable).values({ name: 'Central', countryId: ghana.id });
+
+    expect(await patientSyncRepository.findStateId('Central', null)).toBeUndefined();
+    expect(await patientSyncRepository.findStateId('Central', kenya.id)).toEqual({
+      id: centralKenya.id,
+      countryId: kenya.id,
+    });
+  });
+});
+
+async function readMrnCounter(tenantId: string) {
+  const [row] = await db
+    .select({ lastNumber: patientMrnCounterTable.lastNumber })
+    .from(patientMrnCounterTable)
+    .where(eq(patientMrnCounterTable.tenantId, tenantId));
+  return row?.lastNumber;
+}
+
+describe('patientSyncRepository activity stamps', () => {
+  it('should stamp the deactivation of a Patient created inactive', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ isActive: false })
+    );
+
+    expect(await readPatient(id)).toMatchObject({ isActive: false, reactivatedAt: null });
+    expect((await readPatient(id)).deactivatedAt).toBeInstanceOf(Date);
+  });
+
+  it('should stamp a change of isActive from the row being updated', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
+
+    await patientSyncRepository.updateSyncedPatient(
+      tenantA,
+      id,
+      stamp(2),
+      values({ isActive: false })
+    );
+    const deactivated = await readPatient(id);
+    expect(deactivated.deactivatedAt).toBeInstanceOf(Date);
+    expect(deactivated.reactivatedAt).toBeNull();
+
+    await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(3), values());
+    const reactivated = await readPatient(id);
+    expect(reactivated.reactivatedAt).toBeInstanceOf(Date);
+    expect(reactivated.deactivatedAt).toEqual(deactivated.deactivatedAt);
+  });
+
+  it('should keep the stamps when isActive does not change', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
+
+    await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(2), values());
+
+    expect(await readPatient(id)).toMatchObject({ deactivatedAt: null, reactivatedAt: null });
+  });
+
+  it('should record a reactivation when an EMR user deactivated the Patient in between', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
+    await db.update(patientTable).set({ isActive: false }).where(eq(patientTable.id, id));
+
+    await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(2), values());
+
+    expect(await readPatient(id)).toMatchObject({ isActive: true });
+    expect((await readPatient(id)).reactivatedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('patientSyncRepository MRN counter', () => {
+  it('should move the counter past a synced MRN in the generated form', async () => {
+    await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values({ mrn: 'MRN-1500' }));
+    expect(await readMrnCounter(tenantA)).toBe(1500);
+
+    await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1, HASH_1, 4513),
+      values({ mrn: 'mrn-1200' })
+    );
+    expect(await readMrnCounter(tenantA)).toBe(1500);
+    expect(await readMrnCounter(tenantB)).toBeUndefined();
+  });
+
+  it('should keep registration starting at MRN-1001 after a lower synced MRN', async () => {
+    await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values({ mrn: 'MRN-0005' }));
+
+    expect(await readMrnCounter(tenantA)).toBe(1000);
+  });
+
+  it('should move the counter when an update changes the MRN', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
+    expect(await readMrnCounter(tenantA)).toBeUndefined();
+
+    await patientSyncRepository.updateSyncedPatient(
+      tenantA,
+      id,
+      stamp(2),
+      values({ mrn: 'MRN-2001' })
+    );
+
+    expect(await readMrnCounter(tenantA)).toBe(2001);
+  });
+
+  it('should leave the counter alone for a stale update', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(2), values());
+
+    await patientSyncRepository.updateSyncedPatient(
+      tenantA,
+      id,
+      stamp(1),
+      values({ mrn: 'MRN-2001' })
+    );
+
+    expect(await readMrnCounter(tenantA)).toBeUndefined();
   });
 });
 

@@ -16,11 +16,15 @@ export function flag(field: string) {
   return z.boolean({ error: `${field} must be true or false.` });
 }
 
+// Source ids and versions are stored in PostgreSQL integer columns.
+const MAX_SOURCE_INTEGER = 2_147_483_647;
+
 export function sourceIdentifier(field: string) {
   return z
     .number({ error: `${field} must be a positive integer.` })
     .int(`${field} must be a positive integer.`)
-    .positive(`${field} must be a positive integer.`);
+    .positive(`${field} must be a positive integer.`)
+    .max(MAX_SOURCE_INTEGER, `${field} must be at most ${MAX_SOURCE_INTEGER}.`);
 }
 
 const recordFields = {
@@ -28,7 +32,8 @@ const recordFields = {
   sourceVersion: z
     .number({ error: 'sourceVersion must be a non-negative integer.' })
     .int('sourceVersion must be a non-negative integer.')
-    .nonnegative('sourceVersion must be a non-negative integer.'),
+    .nonnegative('sourceVersion must be a non-negative integer.')
+    .max(MAX_SOURCE_INTEGER, `sourceVersion must be at most ${MAX_SOURCE_INTEGER}.`),
   hash: z
     .string({ error: 'hash must be 64 hexadecimal characters.' })
     .regex(/^[0-9a-fA-F]{64}$/, 'hash must be 64 hexadecimal characters.')
@@ -67,6 +72,28 @@ export type SourceStamp = {
   sourceVersion: number;
   sourceHash: string;
 };
+
+/** The kinds of Source System record that sync, as `source_sync_removal` names them. */
+export type SourceRecordType = 'patient' | 'visit';
+
+/**
+ * Whether a change is no newer than what the EMR already holds: a lower sourceVersion, or the
+ * same version with the same content. A same-version change with a different hash is a
+ * correction and lands.
+ */
+export function isStaleChange(
+  stored: { sourceVersion: number | null; sourceHash: string | null },
+  stamp: SourceStamp
+) {
+  if (stored.sourceVersion === null) {
+    return false;
+  }
+
+  return (
+    stamp.sourceVersion < stored.sourceVersion ||
+    (stamp.sourceVersion === stored.sourceVersion && stamp.sourceHash === stored.sourceHash)
+  );
+}
 
 const SOURCE_SYNC_TYPES = ['patients', 'visits'] as const;
 

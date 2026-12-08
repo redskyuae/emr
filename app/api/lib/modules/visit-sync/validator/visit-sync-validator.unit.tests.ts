@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { visitSyncRepository } from '../repository/visit-sync-repository';
-import type { SyncedVisit } from '../schemas/visit-sync-schema';
+import { visitSyncMessageSchema, type SyncedVisit } from '../schemas/visit-sync-schema';
 import { validateReleaseParkedVisits, validateVisitSync } from './visit-sync-validator';
+
+vi.mock('../../source-sync/repository/source-sync-repository', () => ({
+  sourceSyncRepository: { findRemoval: vi.fn(), recordRemoval: vi.fn() },
+}));
 
 vi.mock('../repository/visit-sync-repository', () => ({
   visitSyncRepository: {
@@ -16,6 +21,7 @@ vi.mock('../repository/visit-sync-repository', () => ({
 }));
 
 const repo = vi.mocked(visitSyncRepository);
+const sourceSync = vi.mocked(sourceSyncRepository);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
 const NOW = new Date('2026-12-08T12:00:00.000Z');
 const HASH = 'a'.repeat(64);
@@ -97,6 +103,7 @@ beforeEach(() => {
   repo.findDoctorIdByRegistrationNumber.mockResolvedValue(3);
   repo.findVisitTypeByCodeOrName.mockResolvedValue({ id: 11, code: 'FUP' });
   repo.findAdmitSourceIdByCodeOrName.mockResolvedValue(4);
+  sourceSync.findRemoval.mockResolvedValue(undefined);
 });
 
 describe('validateVisitSync', () => {
@@ -104,7 +111,19 @@ describe('validateVisitSync', () => {
     const result = await validateVisitSync({ sourceId: 'x' }, context, NOW);
 
     expect(result).toMatchObject({ success: false, status: 400 });
-    expect(repo.findVisitBySourceId).not.toHaveBeenCalled();
+    for (const read of [...Object.values(repo), sourceSync.findRemoval]) {
+      expect(read).not.toHaveBeenCalled();
+    }
+  });
+
+  it('should reject an MRN longer than the Patient MRN column', async () => {
+    const data = sourceVisit({ mrn: 'X'.repeat(21) });
+
+    expect(await validateVisitSync(message({ data }), context, NOW)).toEqual({
+      success: false,
+      status: 400,
+      errors: ['mrn must be at most 20 characters.'],
+    });
   });
 
   it('should plan to create a new Source Visit with its resolved references', async () => {
@@ -155,7 +174,12 @@ describe('validateVisitSync', () => {
 
     expect(await validateVisitSync(message(), context, NOW)).toMatchObject({
       success: true,
-      data: { action: 'update', visitId: 55, reallocateQueueToken: false },
+      data: {
+        action: 'update',
+        visitId: 55,
+        expectedStatus: 'CHECKED_IN',
+        reallocateQueueToken: false,
+      },
     });
   });
 
@@ -186,6 +210,7 @@ describe('validateVisitSync', () => {
       success: true,
       data: {
         action: 'update',
+        expectedStatus: 'IN_CONSULTATION',
         values: {
           status: 'IN_CONSULTATION',
           consultationStartedAt: new Date('2026-12-08T06:00:00.000Z'),
@@ -289,16 +314,20 @@ describe('validateVisitSync', () => {
 
   it('should park a Source Visit whose Patient has not arrived, before any other lookup', async () => {
     repo.findPatientIdBySourceId.mockResolvedValue(undefined);
-    const payload = message();
+    const payload = message({ data: sourceVisit({ clinicianName: 'Dr \u0000 Rao' }) });
+    const validated = visitSyncMessageSchema.parse(payload);
 
     expect(await validateVisitSync(payload, context, NOW)).toEqual({
       success: true,
       data: {
         action: 'park',
         tenantId: 'tenant-1',
-        parked: { stamp: STAMP, message: payload, mrn: 'DH-1042', patientSourceId: 4512 },
+        parked: { stamp: STAMP, message: validated, mrn: 'DH-1042', patientSourceId: 4512 },
       },
     });
+    // The validated record drops fields the EMR ignores, and validates to itself on release.
+    expect(validated.operation === 'upsert' && validated.data).not.toHaveProperty('clinicianName');
+    expect(visitSyncMessageSchema.parse(validated)).toEqual(validated);
     expect(repo.findDoctorIdByRegistrationNumber).not.toHaveBeenCalled();
   });
 
@@ -358,13 +387,46 @@ describe('validateVisitSync', () => {
     expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
   });
 
-  it('should skip removing a Source Visit the EMR never received', async () => {
+  it('should record the removal of a Source Visit the EMR never stored', async () => {
     expect(
       await validateVisitSync(message({ operation: 'removed', data: undefined }), context, NOW)
     ).toEqual({
       success: true,
-      data: { action: 'skip', reason: 'not-found', tenantId: 'tenant-1', stamp: STAMP },
+      data: { action: 'record-removal', tenantId: 'tenant-1', stamp: STAMP },
     });
+  });
+
+  it('should skip an upsert no newer than the removal of a Source Visit the EMR never stored', async () => {
+    for (const removal of [
+      { sourceVersion: 4, sourceHash: OTHER_HASH },
+      { sourceVersion: 3, sourceHash: HASH },
+    ]) {
+      sourceSync.findRemoval.mockResolvedValue(removal);
+
+      expect(await validateVisitSync(message(), context, NOW)).toEqual({
+        success: true,
+        data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp: STAMP },
+      });
+    }
+    expect(sourceSync.findRemoval).toHaveBeenCalledWith('tenant-1', 'visit', 901);
+    expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
+  });
+
+  it('should apply an upsert newer than the recorded removal', async () => {
+    sourceSync.findRemoval.mockResolvedValue({ sourceVersion: 3, sourceHash: OTHER_HASH });
+
+    expect(await validateVisitSync(message(), context, NOW)).toMatchObject({
+      success: true,
+      data: { action: 'create' },
+    });
+  });
+
+  it('should not look for a recorded removal when the Visit exists', async () => {
+    repo.findVisitBySourceId.mockResolvedValue(existingVisit());
+
+    await validateVisitSync(message(), context, NOW);
+
+    expect(sourceSync.findRemoval).not.toHaveBeenCalled();
   });
 });
 

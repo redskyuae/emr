@@ -57,6 +57,18 @@ describe('releaseParkedVisitsCommand', () => {
     ]);
   });
 
+  it('should let an unexpected error through and stop releasing', async () => {
+    const failure = new Error('connection lost');
+    repo.findParkedVisitsForPatient.mockResolvedValue([
+      { sourceId: 901, message: { sourceId: 901 } },
+      { sourceId: 902, message: { sourceId: 902 } },
+    ]);
+    apply.mockRejectedValueOnce(failure);
+
+    await expect(releaseParkedVisitsCommand(4512, 'MF1234', context)).rejects.toBe(failure);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it('should succeed with nothing to release', async () => {
     repo.findParkedVisitsForPatient.mockResolvedValue([]);
 

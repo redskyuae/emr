@@ -49,7 +49,11 @@ function sourceDateTime(field: string) {
 const sourceVisitSchema = z.object(
   {
     patientSourceId: sourceIdentifier('patientSourceId'),
-    mrn: optionalText('mrn'),
+    // A parked Visit keeps its MRN, whole, to match its Patient (varchar(20), like the Patient's).
+    mrn: optionalText('mrn').refine(
+      (value) => value === null || value.length <= 20,
+      'mrn must be at most 20 characters.'
+    ),
     visitNumber: optionalText('visitNumber'),
     visitDate: sourceDateTime('visitDate'),
     visitEndDate: sourceDateTime('visitEndDate'),
@@ -117,11 +121,12 @@ export type ParkedVisit = {
 export type VisitSyncPlan =
   | {
       action: 'skip';
-      reason: 'stale' | 'not-found';
+      reason: 'stale';
       tenantId: string;
       stamp: SourceStamp;
       visitId?: number;
     }
+  | { action: 'record-removal'; tenantId: string; stamp: SourceStamp }
   | { action: 'park'; tenantId: string; parked: ParkedVisit }
   | { action: 'create'; tenantId: string; stamp: SourceStamp; values: SyncedVisitValues }
   | {
@@ -130,6 +135,9 @@ export type VisitSyncPlan =
       stamp: SourceStamp;
       visitId: number;
       values: SyncedVisitValues;
+      // The Visit Status the values were worked out from; a different one at write time
+      // means the EMR moved the Visit on in between, so the message is validated again.
+      expectedStatus: VisitStatus;
       reallocateQueueToken: boolean;
     }
   | { action: 'remove'; tenantId: string; stamp: SourceStamp; visitId: number };

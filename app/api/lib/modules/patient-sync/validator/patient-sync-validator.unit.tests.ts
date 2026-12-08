@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { patientSyncRepository } from '../repository/patient-sync-repository';
 import type { SyncedPatient } from '../schemas/patient-sync-schema';
 import { validatePatientSync } from './patient-sync-validator';
+
+vi.mock('../../source-sync/repository/source-sync-repository', () => ({
+  sourceSyncRepository: { findRemoval: vi.fn(), recordRemoval: vi.fn() },
+}));
 
 vi.mock('../repository/patient-sync-repository', () => ({
   patientSyncRepository: {
@@ -17,8 +22,8 @@ vi.mock('../repository/patient-sync-repository', () => ({
 }));
 
 const repo = vi.mocked(patientSyncRepository);
+const sourceSync = vi.mocked(sourceSyncRepository);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
-const NOW = new Date('2026-12-08T12:00:00.000Z');
 const HASH = 'a'.repeat(64);
 const OTHER_HASH = 'b'.repeat(64);
 const STAMP = { sourceId: 4512, sourceVersion: 3, sourceHash: HASH };
@@ -109,19 +114,22 @@ beforeEach(() => {
   repo.findLanguageId.mockResolvedValue(31);
   repo.findReligionId.mockResolvedValue(41);
   repo.findNationalityId.mockResolvedValue(51);
+  sourceSync.findRemoval.mockResolvedValue(undefined);
 });
 
 describe('validatePatientSync', () => {
   it('should reject an invalid message without reading the database', async () => {
-    expect(await validatePatientSync({ sourceId: 'x' }, context, NOW)).toMatchObject({
+    expect(await validatePatientSync({ sourceId: 'x' }, context)).toMatchObject({
       success: false,
       status: 400,
     });
-    expect(repo.findPatientBySourceId).not.toHaveBeenCalled();
+    for (const read of [...Object.values(repo), sourceSync.findRemoval]) {
+      expect(read).not.toHaveBeenCalled();
+    }
   });
 
   it('should plan to create a new Source Patient with its mapped values', async () => {
-    expect(await validatePatientSync(message(), context, NOW)).toEqual({
+    expect(await validatePatientSync(message(), context)).toEqual({
       success: true,
       data: { action: 'create', tenantId: 'tenant-1', stamp: STAMP, values: expectedValues },
     });
@@ -135,7 +143,7 @@ describe('validatePatientSync', () => {
   it('should take the first language the EMR knows', async () => {
     repo.findLanguageId.mockResolvedValueOnce(undefined).mockResolvedValueOnce(32);
 
-    expect(await validatePatientSync(message(), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message(), context)).toMatchObject({
       data: { values: { languageId: 32 } },
     });
     expect(repo.findLanguageId).toHaveBeenNthCalledWith(1, ['malayalam']);
@@ -149,7 +157,7 @@ describe('validatePatientSync', () => {
     repo.findReligionId.mockResolvedValue(undefined);
     repo.findNationalityId.mockResolvedValue(undefined);
 
-    expect(await validatePatientSync(message(), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message(), context)).toMatchObject({
       data: {
         values: {
           stateId: 21,
@@ -166,7 +174,7 @@ describe('validatePatientSync', () => {
   it('should register a Patient known only by a temporary MRN as provisional', async () => {
     const data = sourcePatient({ mrn: null, tempMrn: 'T-77' });
 
-    expect(await validatePatientSync(message({ data }), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message({ data }), context)).toMatchObject({
       data: { values: { mrn: 'T-77', registrationStatus: 'provisional' } },
     });
   });
@@ -174,17 +182,36 @@ describe('validatePatientSync', () => {
   it('should reject a Source Patient with no MRN of either kind', async () => {
     const data = sourcePatient({ mrn: null, tempMrn: null });
 
-    expect(await validatePatientSync(message({ data }), context, NOW)).toEqual({
+    expect(await validatePatientSync(message({ data }), context)).toEqual({
       success: false,
       status: 422,
       errors: ['Source Patient 4512 has no mrn or tempMrn.'],
     });
   });
 
+  it('should reject an MRN too long for the Patient record without looking it up', async () => {
+    const data = sourcePatient({ mrn: '12345678901234567890X' });
+
+    expect(await validatePatientSync(message({ data }), context)).toEqual({
+      success: false,
+      status: 422,
+      errors: ['Source Patient 4512 has an MRN longer than 20 characters.'],
+    });
+    expect(repo.findPatientByMrn).not.toHaveBeenCalled();
+  });
+
+  it('should accept an MRN of exactly 20 characters', async () => {
+    const data = sourcePatient({ mrn: '12345678901234567890' });
+
+    expect(await validatePatientSync(message({ data }), context)).toMatchObject({
+      data: { action: 'create', values: { mrn: '12345678901234567890' } },
+    });
+  });
+
   it('should reject a Source Patient with no first name or mobile before any lookup', async () => {
     const data = sourcePatient({ firstName: null, mobile: '  ' });
 
-    expect(await validatePatientSync(message({ data }), context, NOW)).toEqual({
+    expect(await validatePatientSync(message({ data }), context)).toEqual({
       success: false,
       status: 422,
       errors: ['Source Patient 4512 has no firstName.', 'Source Patient 4512 has no mobile.'],
@@ -195,7 +222,7 @@ describe('validatePatientSync', () => {
   it('should use a placeholder last name when the Source Patient has none', async () => {
     const data = sourcePatient({ lastName: null });
 
-    expect(await validatePatientSync(message({ data }), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message({ data }), context)).toMatchObject({
       data: { values: { lastName: '-' } },
     });
   });
@@ -207,7 +234,7 @@ describe('validatePatientSync', () => {
     ]) {
       repo.findPatientBySourceId.mockResolvedValue(existing);
 
-      expect(await validatePatientSync(message(), context, NOW)).toEqual({
+      expect(await validatePatientSync(message(), context)).toEqual({
         success: true,
         data: {
           action: 'skip',
@@ -215,16 +242,52 @@ describe('validatePatientSync', () => {
           tenantId: 'tenant-1',
           stamp: STAMP,
           patientId: 70,
+          mrn: 'MF1234',
         },
       });
     }
     expect(repo.findPatientByMrn).not.toHaveBeenCalled();
   });
 
+  it('should leave the MRN off a stale skip of a removed Patient', async () => {
+    repo.findPatientBySourceId.mockResolvedValue(
+      existingPatient({ sourceVersion: 4, isDeleted: true })
+    );
+
+    expect(await validatePatientSync(message(), context)).toMatchObject({
+      data: { action: 'skip', reason: 'stale', patientId: 70, mrn: undefined },
+    });
+  });
+
+  it('should skip an upsert no newer than the removal of a Source Patient the EMR never stored', async () => {
+    for (const removal of [
+      { sourceVersion: 4, sourceHash: OTHER_HASH },
+      { sourceVersion: 3, sourceHash: HASH },
+    ]) {
+      sourceSync.findRemoval.mockResolvedValue(removal);
+
+      expect(await validatePatientSync(message(), context)).toEqual({
+        success: true,
+        data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp: STAMP },
+      });
+    }
+    expect(sourceSync.findRemoval).toHaveBeenCalledWith('tenant-1', 'patient', 4512);
+    expect(repo.findPatientByMrn).not.toHaveBeenCalled();
+  });
+
+  it('should create a Source Patient from an upsert newer than its recorded removal', async () => {
+    sourceSync.findRemoval.mockResolvedValue({ sourceVersion: 2, sourceHash: OTHER_HASH });
+
+    expect(await validatePatientSync(message(), context)).toMatchObject({
+      success: true,
+      data: { action: 'create' },
+    });
+  });
+
   it('should update a known Source Patient', async () => {
     repo.findPatientBySourceId.mockResolvedValue(existingPatient());
 
-    expect(await validatePatientSync(message(), context, NOW)).toEqual({
+    expect(await validatePatientSync(message(), context)).toEqual({
       success: true,
       data: {
         action: 'update',
@@ -240,7 +303,7 @@ describe('validatePatientSync', () => {
   it('should take over a Patient registered in the EMR under the same MRN', async () => {
     repo.findPatientByMrn.mockResolvedValue(existingPatient({ id: 80, sourceId: null }));
 
-    expect(await validatePatientSync(message(), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message(), context)).toMatchObject({
       success: true,
       data: { action: 'update', patientId: 80 },
     });
@@ -249,7 +312,7 @@ describe('validatePatientSync', () => {
   it('should refuse an MRN that belongs to another Source Patient', async () => {
     repo.findPatientByMrn.mockResolvedValue(existingPatient({ id: 80, sourceId: 9999 }));
 
-    expect(await validatePatientSync(message(), context, NOW)).toEqual({
+    expect(await validatePatientSync(message(), context)).toEqual({
       success: false,
       status: 422,
       errors: ['MRN MF1234 already belongs to another Patient.'],
@@ -260,7 +323,7 @@ describe('validatePatientSync', () => {
     repo.findPatientBySourceId.mockResolvedValue(existingPatient({ mrn: 'MF0001' }));
     repo.findPatientByMrn.mockResolvedValue(existingPatient({ id: 80, sourceId: null }));
 
-    expect(await validatePatientSync(message(), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message(), context)).toMatchObject({
       success: false,
       errors: ['MRN MF1234 already belongs to another Patient.'],
     });
@@ -269,28 +332,10 @@ describe('validatePatientSync', () => {
   it('should let a synced Patient change to an MRN nobody holds', async () => {
     repo.findPatientBySourceId.mockResolvedValue(existingPatient({ mrn: 'MF0001' }));
 
-    expect(await validatePatientSync(message(), context, NOW)).toMatchObject({
+    expect(await validatePatientSync(message(), context)).toMatchObject({
       success: true,
       data: { action: 'update', patientId: 70, values: { mrn: 'MF1234' } },
     });
-  });
-
-  it('should stamp the deactivation and reactivation times when isActive changes', async () => {
-    repo.findPatientBySourceId.mockResolvedValue(existingPatient({ isActive: true }));
-    const deactivated = await validatePatientSync(
-      message({ data: sourcePatient({ isActive: false }) }),
-      context,
-      NOW
-    );
-
-    expect(deactivated).toMatchObject({
-      data: { values: { isActive: false, deactivatedAt: NOW } },
-    });
-
-    repo.findPatientBySourceId.mockResolvedValue(existingPatient({ isActive: false }));
-    const reactivated = await validatePatientSync(message(), context, NOW);
-
-    expect(reactivated).toMatchObject({ data: { values: { isActive: true, reactivatedAt: NOW } } });
   });
 
   it.each(['removed', 'merged'])(
@@ -301,8 +346,7 @@ describe('validatePatientSync', () => {
       expect(
         await validatePatientSync(
           message({ operation, mergedIntoSourceId: 4513, data: undefined }),
-          context,
-          NOW
+          context
         )
       ).toEqual({
         success: true,
@@ -311,12 +355,13 @@ describe('validatePatientSync', () => {
     }
   );
 
-  it('should skip removing a Source Patient the EMR never received', async () => {
+  it('should record the removal of a Source Patient the EMR never received', async () => {
     expect(
-      await validatePatientSync(message({ operation: 'removed', data: undefined }), context, NOW)
+      await validatePatientSync(message({ operation: 'removed', data: undefined }), context)
     ).toEqual({
       success: true,
-      data: { action: 'skip', reason: 'not-found', tenantId: 'tenant-1', stamp: STAMP },
+      data: { action: 'record-removal', tenantId: 'tenant-1', stamp: STAMP },
     });
+    expect(sourceSync.findRemoval).not.toHaveBeenCalled();
   });
 });

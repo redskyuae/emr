@@ -27,13 +27,14 @@ bun run sync:source
 | `SOURCE_SYNC_LOG_PAYLOAD` | no       | `true` prints each batch's full content, Patient details included. Local debugging only |
 | `DATABASE_URL`            | yes      | The EMR database                                                                        |
 
-Run `bun run db:migrate` first: Source Sync needs migrations `0088_visit_source_sync` and
-`0089_patient_source_sync`.
+Run `bun run db:migrate` first: Source Sync needs migrations `0088_visit_source_sync`,
+`0089_patient_source_sync` and `0090_source_sync_removal`.
 
 The worker holds a connection open, so it must run on a host that stays up (a VM, container
 or worker service). It cannot run on Vercel functions. It reconnects on its own after a dropped
-connection and exits with an error only if it cannot connect at all, so run it under a
-supervisor that restarts it. Run **one** worker per queue: Ably keeps a queue in order only for a
+connection. It exits with an error when it cannot connect at all, or when Ably cancels its
+consumer or closes its channel while the connection stays up (after settling the batch in hand),
+so run it under a supervisor that restarts it. Run **one** worker per queue: Ably keeps a queue in order only for a
 single consumer, and the worker takes one batch at a time, one record at a time.
 
 ### Checking that messages arrive
@@ -97,13 +98,18 @@ These rules hold for both Patients and Visits:
 - **removed / merged** soft-delete the row. A merged record continues as `mergedIntoSourceId`,
   which arrives through its own upsert. A later upsert of a removed record restores the same row:
   the unique indexes `patient_tenant_source_idx` and `visit_tenant_source_idx` include deleted
-  rows.
+  rows. Removing a record the EMR never stored (a parked Visit, say, or one not yet delivered)
+  records its version in `source_sync_removal`, so an older upsert delivered after the removal is
+  skipped rather than creating it; a newer upsert still does.
 
 ### Patients
 
 An upsert creates the Patient, or updates the one with that `sourceId`. A Patient registered in
 the EMR under the same MRN, with no Source System link yet, is taken over rather than duplicated.
-An MRN that already belongs to a different Source Patient is refused. Patient Sync owns only the
+An MRN that already belongs to a different Source Patient is refused, and so is an MRN longer than
+the Patient's 20 characters (shortening it could match a different Patient). A synced MRN in
+registration's own `MRN-NNNN` form moves the Tenant's MRN counter past it, so registering a
+Patient never generates an MRN a synced Patient already holds. Patient Sync owns only the
 columns below; everything else on the Patient (blood group, Next of Kin, payment method…) stays as
 the EMR left it.
 
@@ -118,11 +124,11 @@ the EMR left it.
 | `mobile`                               | Phone, spaces removed (required)                                                                                                        |
 | `email`                                | Email, when it is a well-formed address                                                                                                 |
 | `address.full`, `address.city`         | Address line 1 and city                                                                                                                 |
-| `address.country`, `address.emirate`   | Country and state, matched by name or code; the emirate gives the country when it is unmatched                                          |
+| `address.country`, `address.emirate`   | Country and state, matched by name or code; the emirate gives the country when it is unmatched and only one country has that state      |
 | `nationality`, `religion`, `languages` | Matched by name or code, with a few aliases (Muslim → Islam, Hindu → Hinduism, Philippine → Filipino); the first known language is kept |
 | `emiratesId`                           | Emirates ID, digits only, when it is a real ID (784…); placeholders are left out (ADR 0042)                                             |
 | `passportNumber`, `uid`                | Passport number and UID                                                                                                                 |
-| `isVip`, `isActive`                    | VIP and active flags; a change of `isActive` stamps the deactivation or reactivation time                                               |
+| `isVip`, `isActive`                    | VIP and active flags; a change of `isActive` from what the Patient holds stamps the deactivation or reactivation time                   |
 
 A reference value the EMR does not know (a nationality missing from the master, say) is left
 empty rather than failing the Patient; add it to the master and the next change to that Patient
@@ -143,7 +149,7 @@ parked and is tried again the next time its Patient syncs.
 
 | Source Visit field                                             | EMR Visit                                                                           |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `patientSourceId`, else `mrn`                                  | Patient (parked until it exists)                                                    |
+| `patientSourceId`, else `mrn`                                  | Patient (parked until it exists); an `mrn` over 20 characters rejects the Visit     |
 | `clinicianLicense`                                             | Doctor with that registration number (required for an OPD Consultation, ADR 0049)   |
 | `visitType`                                                    | VisitType whose code, then name, matches; otherwise the Tenant's `OPD` VisitType    |
 | `admitSource`                                                  | Admit Source whose code or name matches; otherwise empty                            |
@@ -157,7 +163,10 @@ The Source System decides whether a Visit is cancelled or finished. A Visit from
 (in the Tenant Time Zone) that the Source System left open is Completed, as the Dhathri import
 treats past Visits: it cannot still be waiting. While today's Source Visit is open, the EMR owns
 its progress: an open upsert never moves a Visit back from In Consultation or Completed, and it
-reopens a Cancelled Visit as Checked In.
+reopens a Cancelled Visit as Checked In. If the EMR moves the Visit on while a Source Visit is
+being applied, nothing is written and the record is tried again against the new Visit Status.
+Completing or cancelling a Visit finishes, or returns to pending, the Treatment Sessions started
+in it, as a Visit transition in the EMR does.
 
 Not stored yet: `visitMode`, `visitClassification`, `clinicianName`, `department`,
 `patientClass`, `tokenNumber`, `facilityCode`, `appointmentSourceId`,
@@ -170,7 +179,7 @@ Ably keeps each delivery in the queue until the worker settles it, by the worst 
 | Result                                                                                                                                                 | What the worker does                                          |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
 | Every record applied, skipped as stale, or parked                                                                                                      | Acknowledges it, and Ably removes it                          |
-| Retryable: the database threw, or conflicts outlasted three attempts                                                                                   | Waits 5 seconds and returns it to the queue to try again      |
+| Retryable: the database threw, or conflicts (including a Visit the EMR moved on) outlasted three attempts                                              | Waits 5 seconds and returns it to the queue to try again      |
 | Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
 
 Records already applied from a rejected or requeued batch are skipped as stale when it comes back.

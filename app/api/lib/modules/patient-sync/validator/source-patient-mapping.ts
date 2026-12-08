@@ -80,7 +80,8 @@ export function referenceKeys(kind: keyof typeof REFERENCE_ALIASES, value: strin
   }
 
   const aliases: Record<string, string> = REFERENCE_ALIASES[kind];
-  const alias = aliases[key]?.toLowerCase();
+  // Own keys only: a value such as "constructor" must not read Object.prototype.
+  const alias = Object.hasOwn(aliases, key) ? aliases[key].toLowerCase() : undefined;
 
   return alias && alias !== key ? [key, alias] : [key];
 }

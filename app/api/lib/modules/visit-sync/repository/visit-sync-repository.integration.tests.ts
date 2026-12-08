@@ -9,6 +9,10 @@ import { organization, user } from '@/app/db/schema/auth';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { parkedSourceVisit as parkedSourceVisitTable } from '@/app/db/schema/parked-source-visit';
 import { patient as patientTable } from '@/app/db/schema/patient';
+import {
+  patientTreatmentPlan as patientTreatmentPlanTable,
+  patientTreatmentPlanSession as patientTreatmentPlanSessionTable,
+} from '@/app/db/schema/patient-treatment-plan';
 import { specialty as specialtyTable } from '@/app/db/schema/specialty';
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
@@ -232,17 +236,14 @@ describe('visitSyncRepository writes', () => {
     const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(2), values(fixtures));
     const changed = values(fixtures, { chiefComplaint: 'Neck pain' });
 
-    expect(
-      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(1, HASH_2), changed, false)
-    ).toBeUndefined();
-    expect(
-      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(2, HASH_1), changed, false)
-    ).toBeUndefined();
+    const update = (version: SourceStamp) =>
+      visitSyncRepository.updateSyncedVisit(tenantA, id, version, changed, 'CHECKED_IN', false);
+
+    expect(await update(stamp(1, HASH_2))).toBe('stale');
+    expect(await update(stamp(2, HASH_1))).toBe('stale');
     expect((await readVisit(id)).chiefComplaint).toBe('Lower back pain');
 
-    expect(
-      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(2, HASH_2), changed, false)
-    ).toBe(id);
+    expect(await update(stamp(2, HASH_2))).toBe('updated');
     expect(await readVisit(id)).toMatchObject({
       chiefComplaint: 'Neck pain',
       sourceVersion: 2,
@@ -254,8 +255,41 @@ describe('visitSyncRepository writes', () => {
     const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
 
     expect(
-      await visitSyncRepository.updateSyncedVisit(tenantB, id, stamp(5), values(fixtures), false)
-    ).toBeUndefined();
+      await visitSyncRepository.updateSyncedVisit(
+        tenantB,
+        id,
+        stamp(5),
+        values(fixtures),
+        'CHECKED_IN',
+        false
+      )
+    ).toBe('stale');
+  });
+
+  it('should write nothing when the Visit Status changed after validation read it', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    const startedAt = new Date('2026-12-08T06:00:00.000Z');
+    await db
+      .update(visitTable)
+      .set({ status: 'IN_CONSULTATION', consultationStartedAt: startedAt })
+      .where(eq(visitTable.id, id));
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(
+        tenantA,
+        id,
+        stamp(2),
+        values(fixtures, { chiefComplaint: 'Neck pain' }),
+        'CHECKED_IN',
+        false
+      )
+    ).toBe('status-changed');
+    expect(await readVisit(id)).toMatchObject({
+      status: 'IN_CONSULTATION',
+      consultationStartedAt: startedAt,
+      chiefComplaint: 'Lower back pain',
+      sourceVersion: 1,
+    });
   });
 
   it('should reallocate the Queue Token when asked', async () => {
@@ -274,6 +308,7 @@ describe('visitSyncRepository writes', () => {
       second,
       stamp(2, HASH_1, 902),
       values(fixtures, { patientId: secondPatient }),
+      'CHECKED_IN',
       true
     );
 
@@ -296,9 +331,110 @@ describe('visitSyncRepository writes', () => {
     });
 
     expect(
-      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(3), values(fixtures), true)
-    ).toBe(id);
+      await visitSyncRepository.updateSyncedVisit(
+        tenantA,
+        id,
+        stamp(3),
+        values(fixtures),
+        'CHECKED_IN',
+        true
+      )
+    ).toBe('updated');
     expect(await readVisit(id)).toMatchObject({ isDeleted: false, deletedOn: null });
+  });
+
+  async function startSessionIn(visitId: number) {
+    const [plan] = await db
+      .insert(patientTreatmentPlanTable)
+      .values({
+        tenantId: tenantA,
+        patientId: fixtures.patientId,
+        treatmentName: 'Abhyanga Therapy',
+        treatmentCode: 'ABHY',
+        sessionStructure: 'REPEATABLE',
+        totalSessions: 1,
+      })
+      .returning({ id: patientTreatmentPlanTable.id });
+    const [session] = await db
+      .insert(patientTreatmentPlanSessionTable)
+      .values({
+        tenantId: tenantA,
+        patientTreatmentPlanId: plan.id,
+        sessionNumber: 1,
+        procedure: 'Abhyanga Therapy',
+        startedVisitId: visitId,
+        startedAt: new Date('2026-12-08T06:00:00.000Z'),
+      })
+      .returning({ id: patientTreatmentPlanSessionTable.id });
+
+    return session.id;
+  }
+
+  async function readSession(id: number) {
+    const [row] = await db
+      .select({
+        startedVisitId: patientTreatmentPlanSessionTable.startedVisitId,
+        completedVisitId: patientTreatmentPlanSessionTable.completedVisitId,
+        completionStatus: patientTreatmentPlanSessionTable.completionStatus,
+      })
+      .from(patientTreatmentPlanSessionTable)
+      .where(eq(patientTreatmentPlanSessionTable.id, id));
+    return row;
+  }
+
+  it('should complete the Sessions started in a Visit the sync completes', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    const sessionId = await startSessionIn(id);
+
+    await visitSyncRepository.updateSyncedVisit(
+      tenantA,
+      id,
+      stamp(2),
+      values(fixtures, { status: 'COMPLETED', completedAt: new Date('2026-12-08T07:00:00Z') }),
+      'CHECKED_IN',
+      false
+    );
+
+    expect(await readSession(sessionId)).toMatchObject({
+      completionStatus: 'COMPLETED',
+      completedVisitId: id,
+    });
+  });
+
+  it('should return the Sessions started in a Visit the sync cancels to pending', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    const sessionId = await startSessionIn(id);
+
+    await visitSyncRepository.updateSyncedVisit(
+      tenantA,
+      id,
+      stamp(2),
+      values(fixtures, { status: 'CANCELLED', cancelledAt: new Date('2026-12-08T07:00:00Z') }),
+      'CHECKED_IN',
+      false
+    );
+
+    expect(await readSession(sessionId)).toMatchObject({
+      completionStatus: 'PENDING',
+      startedVisitId: null,
+    });
+  });
+
+  it('should leave started Sessions alone when the update is stale', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(2), values(fixtures));
+    const sessionId = await startSessionIn(id);
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(
+        tenantA,
+        id,
+        stamp(1),
+        values(fixtures, { status: 'CANCELLED', cancelledAt: new Date('2026-12-08T07:00:00Z') }),
+        'CHECKED_IN',
+        false
+      )
+    ).toBe('stale');
+    expect(await readSession(sessionId)).toMatchObject({ startedVisitId: id });
   });
 
   it('should refuse a second Active Visit for the same Patient', async () => {

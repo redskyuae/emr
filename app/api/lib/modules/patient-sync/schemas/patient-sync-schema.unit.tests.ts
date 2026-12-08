@@ -83,9 +83,23 @@ describe('patientSyncMessageSchema', () => {
     }
   );
 
-  it('should require the Patient flags to be booleans', () => {
-    expect(errorsOf(message({ data: sourcePatient({ isActive: 'yes' }) }))).toEqual([
-      'isActive must be true or false.',
+  it('should accept a four-digit year below 100 as written', () => {
+    const parsed = patientSyncMessageSchema.parse(
+      message({ data: sourcePatient({ dateOfBirth: '0099-01-01' }) })
+    );
+
+    expect(parsed.operation === 'upsert' && parsed.data.dateOfBirth).toBe('0099-01-01');
+  });
+
+  it.each(['isVip', 'isActive'])('should require %s', (flag) => {
+    expect(errorsOf(message({ data: sourcePatient({ [flag]: undefined }) }))).toEqual([
+      `${flag} must be true or false.`,
+    ]);
+  });
+
+  it.each(['isVip', 'isActive'])('should require %s to be a boolean', (flag) => {
+    expect(errorsOf(message({ data: sourcePatient({ [flag]: 'yes' }) }))).toEqual([
+      `${flag} must be true or false.`,
     ]);
   });
 

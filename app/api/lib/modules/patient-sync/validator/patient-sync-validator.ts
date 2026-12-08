@@ -2,7 +2,12 @@ import { StatusCodes } from 'http-status-codes';
 
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
-import type { SourceStamp, SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
+import {
+  isStaleChange,
+  type SourceStamp,
+  type SourceSyncContext,
+} from '../../source-sync/schemas/source-sync-schema';
 import { patientSyncRepository } from '../repository/patient-sync-repository';
 import {
   patientSyncMessageSchema,
@@ -24,17 +29,8 @@ import {
 
 // The Patient's last name when the Source System has none; the column requires one.
 const MISSING_LAST_NAME = '-';
-
-function isStale(existing: SyncedPatient, stamp: SourceStamp) {
-  if (existing.sourceVersion === null) {
-    return false;
-  }
-
-  return (
-    stamp.sourceVersion < existing.sourceVersion ||
-    (stamp.sourceVersion === existing.sourceVersion && stamp.sourceHash === existing.sourceHash)
-  );
-}
+// The length of the Patient MRN column.
+const MRN_MAX = 20;
 
 function unprocessable(errors: string[]): ValidationResult<never> {
   return { success: false, errors, status: StatusCodes.UNPROCESSABLE_ENTITY };
@@ -63,26 +59,10 @@ async function resolveAddress(address: SourcePatient['address']) {
   return { stateId: state?.id ?? null, countryId: countryId ?? state?.countryId ?? null };
 }
 
-function activeTimes(existing: SyncedPatient | undefined, isActive: boolean, now: Date) {
-  const wasActive = existing && !existing.isDeleted ? existing.isActive : true;
-
-  if (wasActive && !isActive) {
-    return { deactivatedAt: now };
-  }
-
-  if (!wasActive && isActive) {
-    return { reactivatedAt: now };
-  }
-
-  return {};
-}
-
 async function resolveSyncedValues(
   sourceId: number,
   mrn: string,
-  source: SourcePatient,
-  existing: SyncedPatient | undefined,
-  now: Date
+  source: SourcePatient
 ): Promise<ValidationResult<SyncedPatientValues>> {
   const errors: string[] = [];
   const phone = mapPhone(source.mobile);
@@ -132,7 +112,6 @@ async function resolveSyncedValues(
       passportNumber: clip(source.passportNumber, 50),
       // A Patient known only by a temporary MRN has not finished registering at the source.
       registrationStatus: source.mrn === null ? 'provisional' : 'registered',
-      ...activeTimes(existing, source.isActive, now),
     },
   };
 }
@@ -171,8 +150,7 @@ async function resolveTarget(
  */
 export async function validatePatientSync(
   payload: unknown,
-  context: SourceSyncContext,
-  now = new Date()
+  context: SourceSyncContext
 ): Promise<ValidationResult<PatientSyncPlan>> {
   const parsed = patientSyncMessageSchema.safeParse(payload);
 
@@ -193,24 +171,43 @@ export async function validatePatientSync(
   };
   const existing = await patientSyncRepository.findPatientBySourceId(tenantId, message.sourceId);
 
-  if (existing && isStale(existing, stamp)) {
+  if (existing && isStaleChange(existing, stamp)) {
+    // The MRN lets a redelivery finish releasing the Visits parked under it.
+    const mrn = existing.isDeleted ? undefined : existing.mrn;
     return {
       success: true,
-      data: { action: 'skip', reason: 'stale', tenantId, stamp, patientId: existing.id },
+      data: { action: 'skip', reason: 'stale', tenantId, stamp, patientId: existing.id, mrn },
     };
   }
 
   if (message.operation !== 'upsert') {
     // A merged Source Patient lives on as mergedIntoSourceId, whose own upsert carries it here.
+    // One the EMR never stored still has its removal recorded, so an older upsert delivered
+    // after it cannot create the Patient.
     return existing
       ? { success: true, data: { action: 'remove', tenantId, stamp, patientId: existing.id } }
-      : { success: true, data: { action: 'skip', reason: 'not-found', tenantId, stamp } };
+      : { success: true, data: { action: 'record-removal', tenantId, stamp } };
   }
 
-  const mrn = clip(message.data.mrn ?? message.data.tempMrn, 20);
+  if (!existing) {
+    const removal = await sourceSyncRepository.findRemoval(tenantId, 'patient', stamp.sourceId);
+
+    if (removal && isStaleChange(removal, stamp)) {
+      return { success: true, data: { action: 'skip', reason: 'stale', tenantId, stamp } };
+    }
+  }
+
+  const mrn = message.data.mrn ?? message.data.tempMrn;
 
   if (mrn === null) {
     return unprocessable([`Source Patient ${message.sourceId} has no mrn or tempMrn.`]);
+  }
+
+  // Shortening the MRN could match, and take over, a different Patient's MRN.
+  if (mrn.length > MRN_MAX) {
+    return unprocessable([
+      `Source Patient ${message.sourceId} has an MRN longer than ${MRN_MAX} characters.`,
+    ]);
   }
 
   const target = await resolveTarget(tenantId, message.sourceId, mrn, existing);
@@ -219,7 +216,7 @@ export async function validatePatientSync(
     return target;
   }
 
-  const values = await resolveSyncedValues(message.sourceId, mrn, message.data, target.data, now);
+  const values = await resolveSyncedValues(message.sourceId, mrn, message.data);
 
   if (!values.success) {
     return values;

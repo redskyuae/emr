@@ -4,7 +4,10 @@ import { db } from '@/app/db';
 import { country as countryTable } from '@/app/db/schema/country';
 import { language as languageTable } from '@/app/db/schema/language';
 import { nationality as nationalityTable } from '@/app/db/schema/nationality';
-import { patient as patientTable } from '@/app/db/schema/patient';
+import {
+  patient as patientTable,
+  patientMrnCounter as patientMrnCounterTable,
+} from '@/app/db/schema/patient';
 import { religion as religionTable } from '@/app/db/schema/religion';
 import { state as stateTable } from '@/app/db/schema/state';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
@@ -100,12 +103,15 @@ const findReligionId = (keys: string[]) => findReferenceId(religionTable, keys);
 const findLanguageId = (keys: string[]) => findReferenceId(languageTable, keys);
 const findCountryId = (keys: string[]) => findReferenceId(countryTable, keys);
 
-/** A state or emirate by name, within its country when the country is known. */
+/**
+ * A state or emirate by name, within its country when the country is known. Without a
+ * country, a name that several countries share matches none, so no country is guessed.
+ */
 async function findStateId(
   name: string,
   countryId: number | null
 ): Promise<{ id: number; countryId: number } | undefined> {
-  const [row] = await db
+  const rows = await db
     .select({ id: stateTable.id, countryId: stateTable.countryId })
     .from(stateTable)
     .where(
@@ -115,9 +121,9 @@ async function findStateId(
         countryId === null ? undefined : eq(stateTable.countryId, countryId)
       )
     )
-    .limit(1);
+    .limit(2);
 
-  return row;
+  return rows.length === 1 ? rows[0] : undefined;
 }
 
 function stampColumns(stamp: SourceStamp) {
@@ -128,17 +134,70 @@ function stampColumns(stamp: SourceStamp) {
   };
 }
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const GENERATED_MRN_PATTERN = /^MRN-(\d{1,10})$/i;
+const MAX_MRN_NUMBER = 2_147_483_647;
+// Registration's first MRN is MRN-1001 (the counter starts there when it has no row yet).
+const FIRST_GENERATED_MRN_NUMBER = 1001;
+
+/**
+ * Moves the Tenant's MRN counter past a synced MRN written in registration's own MRN-NNNN form,
+ * so registration never generates an MRN a synced Patient already holds.
+ */
+async function reserveGeneratedMrn(tx: Transaction, tenantId: string, mrn: string) {
+  const match = GENERATED_MRN_PATTERN.exec(mrn);
+  const number = match ? Number(match[1]) : NaN;
+
+  if (!Number.isSafeInteger(number) || number < 1 || number > MAX_MRN_NUMBER) {
+    return;
+  }
+
+  await tx
+    .insert(patientMrnCounterTable)
+    .values({ tenantId, lastNumber: Math.max(number, FIRST_GENERATED_MRN_NUMBER - 1) })
+    .onConflictDoUpdate({
+      target: patientMrnCounterTable.tenantId,
+      set: { lastNumber: sql`greatest(${patientMrnCounterTable.lastNumber}, ${number})` },
+    });
+}
+
 async function createSyncedPatient(
   tenantId: string,
   stamp: SourceStamp,
   values: SyncedPatientValues
 ): Promise<number> {
-  const [created] = await db
-    .insert(patientTable)
-    .values({ ...values, ...stampColumns(stamp), tenantId })
-    .returning({ id: patientTable.id });
+  return db.transaction(async (tx) => {
+    const [created] = await tx
+      .insert(patientTable)
+      .values({
+        ...values,
+        ...stampColumns(stamp),
+        tenantId,
+        ...(values.isActive ? {} : { deactivatedAt: new Date() }),
+      })
+      .returning({ id: patientTable.id });
 
-  return created.id;
+    await reserveGeneratedMrn(tx, tenantId, values.mrn);
+
+    return created.id;
+  });
+}
+
+// The Patient Timeline places activity changes by these stamps (ADR 0041). They are worked out
+// from the row being updated, not from what validation read, so an EMR user's change in
+// between is not lost. A deleted Patient that comes back counts as having been active.
+function activityStamps(isActive: boolean, now: Date) {
+  const wasActive = sql`(${patientTable.isDeleted} or ${patientTable.isActive})`;
+  const at = sql`${now.toISOString()}::timestamptz`;
+
+  return isActive
+    ? {
+        reactivatedAt: sql`case when not ${wasActive} then ${at} else ${patientTable.reactivatedAt} end`,
+      }
+    : {
+        deactivatedAt: sql`case when ${wasActive} then ${at} else ${patientTable.deactivatedAt} end`,
+      };
 }
 
 /**
@@ -152,25 +211,33 @@ async function updateSyncedPatient(
   stamp: SourceStamp,
   values: SyncedPatientValues
 ): Promise<number | undefined> {
-  const [updated] = await db
-    .update(patientTable)
-    .set({
-      ...values,
-      ...stampColumns(stamp),
-      deletedOn: null,
-      isDeleted: false,
-      modifiedOn: new Date(),
-    })
-    .where(
-      and(
-        eq(patientTable.id, patientId),
-        eq(patientTable.tenantId, tenantId),
-        isNewerThanStored(stamp)
+  return db.transaction(async (tx) => {
+    const now = new Date();
+    const [updated] = await tx
+      .update(patientTable)
+      .set({
+        ...values,
+        ...stampColumns(stamp),
+        ...activityStamps(values.isActive, now),
+        deletedOn: null,
+        isDeleted: false,
+        modifiedOn: now,
+      })
+      .where(
+        and(
+          eq(patientTable.id, patientId),
+          eq(patientTable.tenantId, tenantId),
+          isNewerThanStored(stamp)
+        )
       )
-    )
-    .returning({ id: patientTable.id });
+      .returning({ id: patientTable.id });
 
-  return updated?.id;
+    if (updated) {
+      await reserveGeneratedMrn(tx, tenantId, values.mrn);
+    }
+
+    return updated?.id;
+  });
 }
 
 /** Soft-deletes the Patient; returns false when a newer message already reached it. */

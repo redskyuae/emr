@@ -183,15 +183,31 @@ async function createSyncedVisit(
   });
 }
 
-/** Returns undefined when a newer message already reached the Visit. */
+/**
+ * Writes the Source Visit over its Visit. `stale` means a newer message already reached it;
+ * `status-changed` means the EMR moved the Visit on after `expectedStatus` was read, so the
+ * values were worked out from a status it no longer has and nothing is written.
+ */
 async function updateSyncedVisit(
   tenantId: string,
   visitId: number,
   stamp: SourceStamp,
   values: SyncedVisitValues,
+  expectedStatus: VisitStatus,
   reallocateQueueToken: boolean
-): Promise<number | undefined> {
+): Promise<'updated' | 'stale' | 'status-changed'> {
   return db.transaction(async (tx) => {
+    // Locks the Visit so no Visit transition lands between this check and the write.
+    const [current] = await tx
+      .select({ status: visitTable.status })
+      .from(visitTable)
+      .where(and(eq(visitTable.id, visitId), eq(visitTable.tenantId, tenantId)))
+      .for('update');
+
+    if (current && current.status !== expectedStatus) {
+      return 'status-changed';
+    }
+
     const queueToken = reallocateQueueToken
       ? await allocateQueueToken(tx, {
           tenantId,
@@ -215,7 +231,19 @@ async function updateSyncedVisit(
       )
       .returning({ id: visitTable.id });
 
-    return updated?.id;
+    if (!updated) {
+      return 'stale';
+    }
+
+    // Treatment Sessions started in the Visit finish with it, or return to pending when it is
+    // cancelled, exactly as a Visit transition in the EMR does.
+    if (values.status === 'COMPLETED') {
+      await patientTreatmentPlanRepository.completeStartedSessionsForVisit(visitId, tenantId, tx);
+    } else if (values.status === 'CANCELLED') {
+      await patientTreatmentPlanRepository.releaseStartedSessionsForVisit(visitId, tenantId, tx);
+    }
+
+    return 'updated';
   });
 }
 

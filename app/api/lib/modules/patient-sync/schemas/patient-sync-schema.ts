@@ -17,7 +17,9 @@ function isCalendarDate(value: string) {
   }
 
   const [year, month, day] = match.slice(1).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
+  // setUTCFullYear, not Date.UTC: Date.UTC reads years 0-99 as 1900-1999.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
 
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
@@ -118,8 +120,6 @@ export type SyncedPatientValues = {
   emiratesId: string | null;
   dateOfBirth: string | null;
   addressLine1: string | null;
-  deactivatedAt?: Date;
-  reactivatedAt?: Date;
   maritalStatus: string | null;
   nationalityId: number | null;
   passportNumber: string | null;
@@ -129,11 +129,13 @@ export type SyncedPatientValues = {
 export type PatientSyncPlan =
   | {
       action: 'skip';
-      reason: 'stale' | 'not-found';
+      reason: 'stale';
       tenantId: string;
       stamp: SourceStamp;
       patientId?: number;
+      mrn?: string;
     }
+  | { action: 'record-removal'; tenantId: string; stamp: SourceStamp }
   | { action: 'create'; tenantId: string; stamp: SourceStamp; values: SyncedPatientValues }
   | {
       action: 'update';

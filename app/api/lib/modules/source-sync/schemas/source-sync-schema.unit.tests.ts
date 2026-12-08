@@ -60,6 +60,14 @@ describe('sourceSyncBatchSchema', () => {
     ]);
   });
 
+  it('should require a batchId', () => {
+    expect(errorsOf(wrapper({ ...batch, batchId: '   ' }))).toEqual(['batchId is required.']);
+  });
+
+  it('should require the batchId to be text', () => {
+    expect(errorsOf(wrapper({ ...batch, batchId: undefined }))).toEqual(['batchId must be text.']);
+  });
+
   it('should reject a message that is not a wrapper object', () => {
     expect(errorsOf('patients')).toEqual(['The message must be a Source Sync batch.']);
   });
@@ -96,6 +104,29 @@ describe('sourceRecordSchema', () => {
     });
 
     expect(result.success).toBe(false);
+  });
+
+  const record = (overrides: Record<string, unknown>) => ({
+    sourceId: 7,
+    sourceVersion: 1,
+    hash: HASH,
+    operation: 'removed',
+    ...overrides,
+  });
+  const recordErrors = (value: unknown) => {
+    const result = schema.safeParse(value);
+    return result.success ? [] : result.error.issues.map((issue) => issue.message);
+  };
+
+  it('should accept ids and versions up to the PostgreSQL integer maximum', () => {
+    expect(recordErrors(record({ sourceId: 2147483647, sourceVersion: 2147483647 }))).toEqual([]);
+  });
+
+  it('should reject ids and versions past the PostgreSQL integer maximum', () => {
+    expect(recordErrors(record({ sourceId: 2147483648, sourceVersion: 2147483648 }))).toEqual([
+      'sourceId must be at most 2147483647.',
+      'sourceVersion must be at most 2147483647.',
+    ]);
   });
 
   it('should reject an unknown operation', () => {

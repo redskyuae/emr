@@ -354,7 +354,7 @@ A Visit as the Source System describes it, identified by its `sourceId`. A Sourc
 
 ## Visit Sync
 
-The one-way flow that applies Source Visit changes, received over Ably, to a Tenant's Visits. A change lands only when its `sourceVersion` is newer than the one the Visit holds, so repeated and out-of-order messages are skipped. The Source System decides whether a Visit is cancelled or finished, and a Visit from an earlier day that it left open is Completed; while today's Visit is open, the EMR's own Visit Status progress is kept. A Source Visit whose Patient the EMR does not have yet becomes a Parked Visit. See `docs/source-sync.md`.
+The one-way flow that applies Source Visit changes, received over Ably, to a Tenant's Visits. A change lands only when its `sourceVersion` is higher than the one the Visit holds, or the same with different content (a correction), so repeated and out-of-order messages are skipped. The Source System decides whether a Visit is cancelled or finished, and a Visit from an earlier day that it left open is Completed; while today's Visit is open, the EMR's own Visit Status progress is kept. A Source Visit whose Patient the EMR does not have yet becomes a Parked Visit. See `docs/source-sync.md`.
 
 ## Source Patient
 
@@ -362,7 +362,7 @@ A Patient as the Source System describes it, identified by its `sourceId`. A Sou
 
 ## Patient Sync
 
-The one-way flow that applies Source Patient changes, received over Ably, to a Tenant's Patients. Like Visit Sync, a change lands only when its `sourceVersion` is newer. Patient Sync writes only the demographic and contact fields the Source System sends; other Patient details stay as the EMR keeps them. See `docs/source-sync.md`.
+The one-way flow that applies Source Patient changes, received over Ably, to a Tenant's Patients. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one the Patient holds, or the same with different content. Patient Sync writes only the demographic and contact fields the Source System sends; other Patient details stay as the EMR keeps them. See `docs/source-sync.md`.
 
 ## Parked Visit
 

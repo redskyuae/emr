@@ -78,6 +78,16 @@ describe('visitSyncMessageSchema', () => {
     expect(errorsOf(message({ data: sourceVisit({ visitMode: 'SomethingNew' }) }))).toEqual([]);
   });
 
+  it('should accept an MRN of 20 characters after trimming', () => {
+    expect(errorsOf(message({ data: sourceVisit({ mrn: ` ${'X'.repeat(20)} ` }) }))).toEqual([]);
+  });
+
+  it('should reject an MRN longer than 20 characters', () => {
+    expect(errorsOf(message({ data: sourceVisit({ mrn: 'X'.repeat(21) }) }))).toEqual([
+      'mrn must be at most 20 characters.',
+    ]);
+  });
+
   it('should turn blank and missing optional text into null', () => {
     const data = sourceVisit({ mrn: '   ', purposeOfVisit: undefined });
     const result = visitSyncMessageSchema.parse(message({ data }));

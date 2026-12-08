@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { CommandResult } from '@/app/api/lib/utils/types';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
 import { visitSyncRepository } from '../repository/visit-sync-repository';
 import type { VisitSyncOutcome, VisitSyncPlan } from '../schemas/visit-sync-schema';
@@ -11,10 +12,16 @@ function planStamp(plan: VisitSyncPlan) {
   return plan.action === 'park' ? plan.parked.stamp : plan.stamp;
 }
 
+// The EMR moved the Visit on while its Source Visit was being applied.
+class VisitStatusChanged extends Error {}
+
 async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
   switch (plan.action) {
     case 'skip':
       return { outcome: 'skipped', sourceId: plan.stamp.sourceId, visitId: plan.visitId ?? null };
+    case 'record-removal':
+      await sourceSyncRepository.recordRemoval(plan.tenantId, 'visit', plan.stamp);
+      return { outcome: 'removed', sourceId: plan.stamp.sourceId, visitId: null };
     case 'park':
       await visitSyncRepository.parkVisit(plan.tenantId, plan.parked);
       return { outcome: 'parked', sourceId: plan.parked.stamp.sourceId, visitId: null };
@@ -27,17 +34,25 @@ async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
       return { outcome: 'created', sourceId: plan.stamp.sourceId, visitId };
     }
     case 'update': {
-      const visitId = await visitSyncRepository.updateSyncedVisit(
+      const result = await visitSyncRepository.updateSyncedVisit(
         plan.tenantId,
         plan.visitId,
         plan.stamp,
         plan.values,
+        plan.expectedStatus,
         plan.reallocateQueueToken
       );
-      // Undefined means a newer message landed between validation and this write.
-      return visitId === undefined
-        ? { outcome: 'skipped', sourceId: plan.stamp.sourceId, visitId: plan.visitId }
-        : { outcome: 'updated', sourceId: plan.stamp.sourceId, visitId };
+
+      if (result === 'status-changed') {
+        throw new VisitStatusChanged();
+      }
+
+      // Stale means a newer message landed between validation and this write.
+      return {
+        outcome: result === 'stale' ? 'skipped' : 'updated',
+        sourceId: plan.stamp.sourceId,
+        visitId: plan.visitId,
+      };
     }
     case 'remove': {
       const removed = await visitSyncRepository.removeSyncedVisit(
@@ -93,9 +108,19 @@ export async function applyVisitSyncCommand(
 
     return { success: true, data: outcome };
   } catch (error) {
+    const sourceId = planStamp(plan).sourceId;
+
+    if (error instanceof VisitStatusChanged) {
+      // A second attempt validates against the Visit Status the EMR now holds.
+      return {
+        success: false,
+        errors: [`Visit for Source Visit ${sourceId} changed while it was synced. Please retry.`],
+        status: StatusCodes.CONFLICT,
+      };
+    }
+
     const dbError = getDatabaseError(error);
     const constraint = dbError?.code === '23505' ? (dbError.constraint ?? '') : '';
-    const sourceId = planStamp(plan).sourceId;
 
     if (RETRYABLE_CONFLICTS[constraint]) {
       return {

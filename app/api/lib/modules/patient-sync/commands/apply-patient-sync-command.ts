@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { CommandResult } from '@/app/api/lib/utils/types';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
 import { patientSyncRepository } from '../repository/patient-sync-repository';
 import type { PatientSyncOutcome, PatientSyncPlan } from '../schemas/patient-sync-schema';
@@ -12,7 +13,15 @@ async function applyPlan(plan: PatientSyncPlan): Promise<PatientSyncOutcome> {
 
   switch (plan.action) {
     case 'skip':
-      return { outcome: 'skipped', sourceId, patientId: plan.patientId ?? null, mrn: null };
+      return {
+        outcome: 'skipped',
+        sourceId,
+        patientId: plan.patientId ?? null,
+        mrn: plan.mrn ?? null,
+      };
+    case 'record-removal':
+      await sourceSyncRepository.recordRemoval(plan.tenantId, 'patient', plan.stamp);
+      return { outcome: 'removed', sourceId, patientId: null, mrn: null };
     case 'create': {
       const patientId = await patientSyncRepository.createSyncedPatient(
         plan.tenantId,
