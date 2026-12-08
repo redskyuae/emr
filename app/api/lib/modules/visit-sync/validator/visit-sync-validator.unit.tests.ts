@@ -183,6 +183,17 @@ describe('validateVisitSync', () => {
     });
   });
 
+  it('should not bring back a removed Visit with a same-version correction', async () => {
+    repo.findVisitBySourceId.mockResolvedValue(
+      existingVisit({ sourceVersion: 3, sourceHash: OTHER_HASH, isDeleted: true })
+    );
+
+    expect(await validateVisitSync(message(), context, NOW)).toMatchObject({
+      success: true,
+      data: { action: 'skip', reason: 'stale', visitId: 55 },
+    });
+  });
+
   it('should reallocate the Queue Token when the Doctor, day or deletion changes', async () => {
     for (const existing of [
       existingVisit({ doctorId: 9 }),

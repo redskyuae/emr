@@ -259,6 +259,17 @@ describe('validatePatientSync', () => {
     });
   });
 
+  it('should not bring back a removed Patient with a same-version correction', async () => {
+    repo.findPatientBySourceId.mockResolvedValue(
+      existingPatient({ sourceVersion: 3, sourceHash: OTHER_HASH, isDeleted: true })
+    );
+
+    expect(await validatePatientSync(message(), context)).toMatchObject({
+      data: { action: 'skip', reason: 'stale', patientId: 70, mrn: undefined },
+    });
+    expect(repo.findPatientByMrn).not.toHaveBeenCalled();
+  });
+
   it('should skip an upsert no newer than the removal of a Source Patient the EMR never stored', async () => {
     for (const removal of [
       { sourceVersion: 4, sourceHash: OTHER_HASH },

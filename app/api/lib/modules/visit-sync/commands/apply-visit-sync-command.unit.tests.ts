@@ -172,19 +172,26 @@ describe('applyVisitSyncCommand', () => {
     expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
   });
 
-  it('should record the removal of a Source Visit the EMR never stored and drop its parked copy', async () => {
-    validate.mockResolvedValue({
-      success: true,
-      data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
-    });
+  it.each([
+    [true, 'removed'],
+    [false, 'skipped'],
+  ])(
+    'should record the removal of a Source Visit the EMR never stored and drop its parked copy (recorded %s → %s)',
+    async (recorded, outcome) => {
+      validate.mockResolvedValue({
+        success: true,
+        data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
+      });
+      sourceSync.recordRemoval.mockResolvedValue(recorded);
 
-    expect(await applyVisitSyncCommand({}, context)).toEqual({
-      success: true,
-      data: { outcome: 'removed', sourceId: 901, visitId: null },
-    });
-    expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'visit', stamp);
-    expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
-  });
+      expect(await applyVisitSyncCommand({}, context)).toEqual({
+        success: true,
+        data: { outcome, sourceId: 901, visitId: null },
+      });
+      expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'visit', stamp);
+      expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
+    }
+  );
 
   it.each([
     [true, 'removed'],

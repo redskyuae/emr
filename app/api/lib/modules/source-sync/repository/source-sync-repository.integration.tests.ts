@@ -29,22 +29,28 @@ describe('sourceSyncRepository removals', () => {
   });
 
   it('should keep the newest removal of a Source record', async () => {
-    await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3));
-    await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(2, HASH_2));
-    await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3, HASH_1));
+    const stored = { sourceVersion: 3, sourceHash: HASH_1 };
+    expect(await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3))).toBe(true);
 
-    expect(await sourceSyncRepository.findRemoval(tenantA, 'patient', 901)).toEqual({
-      sourceVersion: 3,
-      sourceHash: HASH_1,
-    });
+    expect(await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(2, HASH_2))).toBe(
+      false
+    );
+    expect(await sourceSyncRepository.findRemoval(tenantA, 'patient', 901)).toEqual(stored);
 
-    await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3, HASH_2));
+    expect(await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3, HASH_1))).toBe(
+      false
+    );
+    expect(await sourceSyncRepository.findRemoval(tenantA, 'patient', 901)).toEqual(stored);
+
+    expect(await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(3, HASH_2))).toBe(
+      true
+    );
     expect(await sourceSyncRepository.findRemoval(tenantA, 'patient', 901)).toEqual({
       sourceVersion: 3,
       sourceHash: HASH_2,
     });
 
-    await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(5));
+    expect(await sourceSyncRepository.recordRemoval(tenantA, 'patient', stamp(5))).toBe(true);
     expect(await sourceSyncRepository.findRemoval(tenantA, 'patient', 901)).toEqual({
       sourceVersion: 5,
       sourceHash: HASH_1,

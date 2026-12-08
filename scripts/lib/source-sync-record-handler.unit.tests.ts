@@ -73,6 +73,14 @@ describe('handleSourceSyncRecord', () => {
     expect(applyVisit).toHaveBeenCalledTimes(1);
   });
 
+  it('should log an operation the schemas do not accept as null', async () => {
+    applyPatient.mockResolvedValue({ success: false, errors: ['bad operation'], status: 400 });
+
+    expect(
+      await handleSourceSyncRecord('patients', { ...patient, operation: 'Ravi Kumar' }, context)
+    ).toMatchObject([{ record: 'patient', operation: null, outcome: 'failed' }]);
+  });
+
   it('should retry a conflict and give up as retryable after three attempts', async () => {
     applyVisit.mockResolvedValue({ success: false, errors: ['retry'], status: 409 });
 
@@ -136,13 +144,18 @@ describe('handleSourceSyncRecord', () => {
     expect(release).toHaveBeenCalledWith(4512, null, context);
   });
 
-  it('should not release Visits for a removed or failed Patient', async () => {
+  it('should not release Visits for a removed, failed or never-stored Patient', async () => {
     applyPatient.mockResolvedValueOnce({
       success: true,
       data: { outcome: 'removed', sourceId: 4512, patientId: 80, mrn: null },
     });
     applyPatient.mockResolvedValueOnce({ success: false, errors: ['bad'], status: 400 });
+    applyPatient.mockResolvedValueOnce({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 4512, patientId: null, mrn: null },
+    });
 
+    await handleSourceSyncRecord('patients', patient, context);
     await handleSourceSyncRecord('patients', patient, context);
     await handleSourceSyncRecord('patients', patient, context);
 

@@ -334,6 +334,18 @@ describe('visitSyncRepository writes', () => {
       await visitSyncRepository.updateSyncedVisit(
         tenantA,
         id,
+        stamp(2, HASH_2),
+        values(fixtures),
+        'CHECKED_IN',
+        true
+      )
+    ).toBe('stale');
+    expect(await readVisit(id)).toMatchObject({ isDeleted: true, sourceVersion: 2 });
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(
+        tenantA,
+        id,
         stamp(3),
         values(fixtures),
         'CHECKED_IN',

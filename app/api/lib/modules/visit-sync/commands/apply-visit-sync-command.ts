@@ -19,9 +19,15 @@ async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
   switch (plan.action) {
     case 'skip':
       return { outcome: 'skipped', sourceId: plan.stamp.sourceId, visitId: plan.visitId ?? null };
-    case 'record-removal':
-      await sourceSyncRepository.recordRemoval(plan.tenantId, 'visit', plan.stamp);
-      return { outcome: 'removed', sourceId: plan.stamp.sourceId, visitId: null };
+    case 'record-removal': {
+      // An older or repeated removal changes nothing, so it counts as skipped.
+      const recorded = await sourceSyncRepository.recordRemoval(plan.tenantId, 'visit', plan.stamp);
+      return {
+        outcome: recorded ? 'removed' : 'skipped',
+        sourceId: plan.stamp.sourceId,
+        visitId: null,
+      };
+    }
     case 'park':
       await visitSyncRepository.parkVisit(plan.tenantId, plan.parked);
       return { outcome: 'parked', sourceId: plan.parked.stamp.sourceId, visitId: null };

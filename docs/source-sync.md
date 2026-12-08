@@ -94,11 +94,15 @@ These rules hold for both Patients and Visits:
 
 - **Ordering and repeats.** Each synced row stores `source_id`, `source_version` and
   `source_hash`. A record is applied only when its version is higher than the stored one, or
-  equal with a different hash. Anything else is skipped, so any batch can be redelivered safely.
+  equal with a different hash (a correction). Anything else is skipped, so any batch can be
+  redelivered safely. Only a repeat of the content stored now is skipped: after version 3 with
+  hash A is corrected to hash B, a late copy of A has a different hash from B and is applied
+  again, so the Source System should publish a correction with a higher version when order matters.
 - **removed / merged** soft-delete the row. A merged record continues as `mergedIntoSourceId`,
   which arrives through its own upsert. A later upsert of a removed record restores the same row:
   the unique indexes `patient_tenant_source_idx` and `visit_tenant_source_idx` include deleted
-  rows. Removing a record the EMR never stored (a parked Visit, say, or one not yet delivered)
+  rows. A deleted row, whether the sync or an EMR user deleted it, comes back only with a
+  strictly higher version; a same-version correction does not restore it. Removing a record the EMR never stored (a parked Visit, say, or one not yet delivered)
   records its version in `source_sync_removal`, so an older upsert delivered after the removal is
   skipped rather than creating it. Only a strictly newer upsert brings it back: a same-version
   upsert with other content does not, since a removed record has nothing to correct.
@@ -109,8 +113,9 @@ An upsert creates the Patient, or updates the one with that `sourceId`. A Patien
 the EMR under the same MRN, with no Source System link yet, is taken over rather than duplicated.
 An MRN that already belongs to a different Source Patient is refused, and so is an MRN longer than
 the Patient's 20 characters (shortening it could match a different Patient). A synced MRN in
-registration's own `MRN-NNNN` form (up to `MRN-999999999`) moves the Tenant's MRN counter past it, so registering a
-Patient never generates an MRN a synced Patient already holds. Patient Sync owns only the
+registration's own `MRN-NNNN` form (up to `MRN-999999999`) moves the Tenant's MRN counter past it.
+Registration also passes over any MRN a Patient already holds, deleted Patients included, so a
+synced MRN beyond that range never blocks it. Patient Sync owns only the
 columns below; everything else on the Patient (blood group, Next of Kin, payment method…) stays as
 the EMR left it.
 

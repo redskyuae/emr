@@ -67,6 +67,18 @@ describe('visitSyncMessageSchema', () => {
     });
   });
 
+  it('should reject a NUL character in text the EMR keeps', () => {
+    expect(errorsOf(message({ data: sourceVisit({ purposeOfVisit: 'Back\u0000pain' }) }))).toEqual([
+      'purposeOfVisit must not contain a NUL character.',
+    ]);
+  });
+
+  it('should accept a NUL character in a field the EMR drops', () => {
+    expect(errorsOf(message({ data: sourceVisit({ clinicianName: 'Dr\u0000Anuraj' }) }))).toEqual(
+      []
+    );
+  });
+
   it('should drop the Source Visit fields the EMR does not store', () => {
     const result = visitSyncMessageSchema.parse(message());
 

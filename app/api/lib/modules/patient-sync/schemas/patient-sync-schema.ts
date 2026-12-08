@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   flag,
+  hasNoNul,
   optionalText,
   sourceRecordSchema,
   type SourceStamp,
@@ -17,6 +18,12 @@ function isCalendarDate(value: string) {
   }
 
   const [year, month, day] = match.slice(1).map(Number);
+
+  // PostgreSQL has no year 0000 (1 BC follows 1 AD), so it would refuse the date.
+  if (year === 0) {
+    return false;
+  }
+
   // setUTCFullYear, not Date.UTC: Date.UTC reads years 0-99 as 1900-1999.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
@@ -74,9 +81,14 @@ const sourcePatientSchema = z.object(
     isVip: flag('isVip'),
     isActive: flag('isActive'),
     languages: z
-      .array(z.string({ error: 'languages must be a list of text.' }), {
-        error: 'languages must be a list of text.',
-      })
+      .array(
+        z
+          .string({ error: 'languages must be a list of text.' })
+          .refine(hasNoNul, 'languages must not contain a NUL character.'),
+        {
+          error: 'languages must be a list of text.',
+        }
+      )
       .nullable()
       .optional()
       .transform((value) => (value ?? []).map((language) => language.trim()).filter(Boolean)),

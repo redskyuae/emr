@@ -14,13 +14,15 @@ import type { VisitStatus } from '../../visit/schemas/visit-schema';
 import type { ParkedVisit, SyncedVisit, SyncedVisitValues } from '../schemas/visit-sync-schema';
 
 // A message only lands when it is newer than what the Visit already holds: a higher
-// sourceVersion, or the same version with different content. Checking it in the UPDATE
+// sourceVersion, or the same version with different content (a deleted row needs a higher
+// version, as isStaleChange explains). Checking it in the UPDATE
 // itself means two subscribers racing on one Source Visit cannot roll it backwards.
 function isNewerThanStored(stamp: SourceStamp) {
   return sql`(
     ${visitTable.sourceVersion} is null
     or ${visitTable.sourceVersion} < ${stamp.sourceVersion}
     or (${visitTable.sourceVersion} = ${stamp.sourceVersion}
+      and not ${visitTable.isDeleted}
       and ${visitTable.sourceHash} is distinct from ${stamp.sourceHash})
   )`;
 }

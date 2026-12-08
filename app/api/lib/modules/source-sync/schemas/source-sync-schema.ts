@@ -1,9 +1,18 @@
 import { z } from 'zod';
 
-/** Optional Source System text: trimmed, with blank or missing values read as null. */
+/** Whether text can be stored: PostgreSQL text and JSONB refuse the NUL character (U+0000). */
+export function hasNoNul(value: string | null | undefined) {
+  return !value?.includes('\u0000');
+}
+
+/**
+ * Optional Source System text: trimmed, with blank or missing values read as null. Text with a
+ * NUL character is refused here, so it fails validation instead of every write retrying it.
+ */
 export function optionalText(field: string) {
   return z
     .string({ error: `${field} must be text.` })
+    .refine(hasNoNul, `${field} must not contain a NUL character.`)
     .nullable()
     .optional()
     .transform((value) => {
@@ -39,6 +48,13 @@ const recordFields = {
     .regex(/^[0-9a-fA-F]{64}$/, 'hash must be 64 hexadecimal characters.')
     .transform((value) => value.toLowerCase()),
 };
+
+const SOURCE_OPERATIONS: readonly unknown[] = ['upsert', 'removed', 'merged'];
+
+/** Whether a value is one of the operations sourceRecordSchema accepts, for Patients and Visits alike. */
+export function isSourceOperation(value: unknown): value is 'upsert' | 'removed' | 'merged' {
+  return SOURCE_OPERATIONS.includes(value);
+}
 
 /**
  * One Source System change to one record: an upsert carrying the record as `data`, or a
@@ -86,21 +102,23 @@ export type SourceRecordType = 'patient' | 'visit';
 
 /**
  * Whether a change is no newer than what the EMR already holds: a lower sourceVersion, or the
- * same version with the same content. A same-version change with a different hash is a
- * correction and lands.
+ * same version with the same content. A same-version change with a different hash corrects a
+ * live row and lands, but a deleted row comes back only with a strictly higher version, so a
+ * correction to the version a removal carried cannot undo that removal.
  */
 export function isStaleChange(
-  stored: { sourceVersion: number | null; sourceHash: string | null },
+  stored: { sourceVersion: number | null; sourceHash: string | null; isDeleted: boolean },
   stamp: SourceStamp
 ) {
   if (stored.sourceVersion === null) {
     return false;
   }
 
-  return (
-    stamp.sourceVersion < stored.sourceVersion ||
-    (stamp.sourceVersion === stored.sourceVersion && stamp.sourceHash === stored.sourceHash)
-  );
+  if (stamp.sourceVersion !== stored.sourceVersion) {
+    return stamp.sourceVersion < stored.sourceVersion;
+  }
+
+  return stored.isDeleted || stamp.sourceHash === stored.sourceHash;
 }
 
 const SOURCE_SYNC_TYPES = ['patients', 'visits'] as const;

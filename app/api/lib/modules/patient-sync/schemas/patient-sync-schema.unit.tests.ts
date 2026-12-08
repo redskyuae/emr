@@ -74,7 +74,18 @@ describe('patientSyncMessageSchema', () => {
     });
   });
 
-  it.each(['1988-02-30', '12/04/1988', '1988-04-12T00:00:00'])(
+  it('should reject a NUL character in a name or a language', () => {
+    expect(
+      errorsOf(
+        message({ data: sourcePatient({ firstName: 'Ra\u0000vi', languages: ['Hi\u0000'] }) })
+      )
+    ).toEqual([
+      'firstName must not contain a NUL character.',
+      'languages must not contain a NUL character.',
+    ]);
+  });
+
+  it.each(['1988-02-30', '0000-01-01', '12/04/1988', '1988-04-12T00:00:00'])(
     'should reject the date of birth %s',
     (dateOfBirth) => {
       expect(errorsOf(message({ data: sourcePatient({ dateOfBirth }) }))).toEqual([

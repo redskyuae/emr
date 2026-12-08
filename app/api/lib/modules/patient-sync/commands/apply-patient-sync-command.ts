@@ -19,9 +19,15 @@ async function applyPlan(plan: PatientSyncPlan): Promise<PatientSyncOutcome> {
         patientId: plan.patientId ?? null,
         mrn: plan.mrn ?? null,
       };
-    case 'record-removal':
-      await sourceSyncRepository.recordRemoval(plan.tenantId, 'patient', plan.stamp);
-      return { outcome: 'removed', sourceId, patientId: null, mrn: null };
+    case 'record-removal': {
+      // An older or repeated removal changes nothing, so it counts as skipped.
+      const recorded = await sourceSyncRepository.recordRemoval(
+        plan.tenantId,
+        'patient',
+        plan.stamp
+      );
+      return { outcome: recorded ? 'removed' : 'skipped', sourceId, patientId: null, mrn: null };
+    }
     case 'create': {
       const patientId = await patientSyncRepository.createSyncedPatient(
         plan.tenantId,

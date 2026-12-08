@@ -80,19 +80,26 @@ describe('applyPatientSyncCommand', () => {
     });
   });
 
-  it('should record the removal of a Source Patient the EMR never stored', async () => {
-    validate.mockResolvedValue({
-      success: true,
-      data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
-    });
+  it.each([
+    [true, 'removed'],
+    [false, 'skipped'],
+  ])(
+    'should record the removal of a Source Patient the EMR never stored (recorded %s → %s)',
+    async (recorded, outcome) => {
+      validate.mockResolvedValue({
+        success: true,
+        data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
+      });
+      sourceSync.recordRemoval.mockResolvedValue(recorded);
 
-    expect(await applyPatientSyncCommand({}, context)).toEqual({
-      success: true,
-      data: { outcome: 'removed', sourceId: 4512, patientId: null, mrn: null },
-    });
-    expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'patient', stamp);
-    expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
-  });
+      expect(await applyPatientSyncCommand({}, context)).toEqual({
+        success: true,
+        data: { outcome, sourceId: 4512, patientId: null, mrn: null },
+      });
+      expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'patient', stamp);
+      expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
+    }
+  );
 
   it('should create a new Patient and report its MRN', async () => {
     validate.mockResolvedValue({

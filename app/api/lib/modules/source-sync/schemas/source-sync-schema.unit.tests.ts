@@ -145,16 +145,29 @@ describe('sourceRecordSchema', () => {
 
 describe('isStaleChange', () => {
   const stamp = { sourceId: 7, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
+  const stored = (sourceVersion: number, hash: string, isDeleted = false) => ({
+    isDeleted,
+    sourceVersion,
+    sourceHash: hash.repeat(64),
+  });
 
   it('should treat a lower version, or the same version and content, as stale', () => {
-    expect(isStaleChange({ sourceVersion: 4, sourceHash: 'b'.repeat(64) }, stamp)).toBe(true);
-    expect(isStaleChange({ sourceVersion: 3, sourceHash: 'a'.repeat(64) }, stamp)).toBe(true);
+    expect(isStaleChange(stored(4, 'b'), stamp)).toBe(true);
+    expect(isStaleChange(stored(3, 'a'), stamp)).toBe(true);
   });
 
   it('should let a higher version, a same-version correction or an unstamped row through', () => {
-    expect(isStaleChange({ sourceVersion: 2, sourceHash: 'a'.repeat(64) }, stamp)).toBe(false);
-    expect(isStaleChange({ sourceVersion: 3, sourceHash: 'b'.repeat(64) }, stamp)).toBe(false);
-    expect(isStaleChange({ sourceVersion: null, sourceHash: null }, stamp)).toBe(false);
+    expect(isStaleChange(stored(2, 'a'), stamp)).toBe(false);
+    expect(isStaleChange(stored(3, 'b'), stamp)).toBe(false);
+    expect(isStaleChange({ sourceVersion: null, sourceHash: null, isDeleted: false }, stamp)).toBe(
+      false
+    );
+  });
+
+  it('should bring a deleted row back only with a strictly higher version', () => {
+    expect(isStaleChange(stored(3, 'b', true), stamp)).toBe(true);
+    expect(isStaleChange(stored(3, 'a', true), stamp)).toBe(true);
+    expect(isStaleChange(stored(2, 'b', true), stamp)).toBe(false);
   });
 });
 

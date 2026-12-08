@@ -2,7 +2,10 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '../../app/api/lib/utils/db-errors';
 import { applyPatientSyncCommand } from '../../app/api/lib/modules/patient-sync/commands/apply-patient-sync-command';
-import type { SourceSyncContext } from '../../app/api/lib/modules/source-sync/schemas/source-sync-schema';
+import {
+  isSourceOperation,
+  type SourceSyncContext,
+} from '../../app/api/lib/modules/source-sync/schemas/source-sync-schema';
 import { applyVisitSyncCommand } from '../../app/api/lib/modules/visit-sync/commands/apply-visit-sync-command';
 import { releaseParkedVisitsCommand } from '../../app/api/lib/modules/visit-sync/commands/release-parked-visits-command';
 
@@ -68,7 +71,6 @@ export function describeError(error: unknown) {
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number';
-const isString = (value: unknown): value is string => typeof value === 'string';
 
 async function applyPatient(payload: unknown, context: SourceSyncContext): Promise<Applied> {
   const result = await applyPatientSyncCommand(payload, context);
@@ -127,7 +129,8 @@ function logRecord(
     record,
     sourceId: field(payload, 'sourceId', isNumber),
     sourceVersion: field(payload, 'sourceVersion', isNumber),
-    operation: field(payload, 'operation', isString),
+    // Only an accepted operation is copied: a malformed record could carry Patient text here.
+    operation: field(payload, 'operation', isSourceOperation),
   };
 
   return applied.success
@@ -212,8 +215,14 @@ export async function handleSourceSyncRecord(
   const patient = logRecord('patient', payload, applied);
 
   // A redelivered Patient is skipped as stale but still releases what waits for it, so a
-  // release that failed part-way is finished on the next delivery.
-  if (!applied.success || applied.outcome === 'removed' || patient.sourceId === null) {
+  // release that failed part-way is finished on the next delivery. A skip with no Patient
+  // behind it, such as a repeated removal of one the EMR never stored, releases nothing.
+  if (
+    !applied.success ||
+    applied.outcome === 'removed' ||
+    applied.emrId === null ||
+    patient.sourceId === null
+  ) {
     return [patient];
   }
 

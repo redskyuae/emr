@@ -245,6 +245,38 @@ describe('patientSyncRepository activity stamps', () => {
     expect(await readPatient(id)).toMatchObject({ isActive: true });
     expect((await readPatient(id)).reactivatedAt).toBeInstanceOf(Date);
   });
+  it('should record a reactivation when an inactive Patient is removed and restored active', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ isActive: false })
+    );
+    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+
+    await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(3), values());
+
+    expect(await readPatient(id)).toMatchObject({ isActive: true, isDeleted: false });
+    expect((await readPatient(id)).reactivatedAt).toBeInstanceOf(Date);
+  });
+
+  it('should keep the deactivation stamp when an inactive Patient is restored inactive', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ isActive: false })
+    );
+    const { deactivatedAt } = await readPatient(id);
+    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+
+    await patientSyncRepository.updateSyncedPatient(
+      tenantA,
+      id,
+      stamp(3),
+      values({ isActive: false })
+    );
+
+    expect(await readPatient(id)).toMatchObject({ deactivatedAt, reactivatedAt: null });
+  });
 });
 
 describe('patientSyncRepository MRN counter', () => {
@@ -291,6 +323,50 @@ describe('patientSyncRepository MRN counter', () => {
     const registered = await patientRepository.createPatient(registration(tenantA));
 
     expect(registered.mrn).toBe('MRN-1000000000');
+  });
+
+  it('should pass over a synced MRN beyond the reserved range when registering', async () => {
+    await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ mrn: 'MRN-999999999' })
+    );
+    await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1, HASH_1, 4513),
+      values({ mrn: 'MRN-1000000000' })
+    );
+
+    expect((await patientRepository.createPatient(registration(tenantA))).mrn).toBe(
+      'MRN-1000000001'
+    );
+    expect((await patientRepository.createPatient(registration(tenantA))).mrn).toBe(
+      'MRN-1000000002'
+    );
+  });
+
+  it('should pass over an MRN a deleted Patient holds when registering', async () => {
+    const id = await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ mrn: 'mrn-1001' })
+    );
+    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    // Start the counter afresh, so registration's first pick is the MRN the deleted Patient holds.
+    await db.delete(patientMrnCounterTable).where(eq(patientMrnCounterTable.tenantId, tenantA));
+
+    expect((await patientRepository.createPatient(registration(tenantA))).mrn).toBe('MRN-1002');
+  });
+
+  it('should refuse to register once the MRN counter reaches the integer limit', async () => {
+    await db
+      .insert(patientMrnCounterTable)
+      .values({ tenantId: tenantA, lastNumber: 2_147_483_647 });
+
+    await expect(patientRepository.createPatient(registration(tenantA))).rejects.toThrow(
+      'The Tenant has no generated Patient MRN left to allocate.'
+    );
+    expect(await readMrnCounter(tenantA)).toBe(2_147_483_647);
   });
 
   it('should leave the counter alone for a synced MRN near the integer limit', async () => {
@@ -399,6 +475,11 @@ describe('patientSyncRepository writes', () => {
     expect(await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2))).toBe(true);
     expect(await readPatient(id)).toMatchObject({ isDeleted: true, sourceVersion: 2 });
     expect((await readPatient(id)).deletedOn).toBeInstanceOf(Date);
+
+    expect(
+      await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(2, HASH_2), values())
+    ).toBeUndefined();
+    expect(await readPatient(id)).toMatchObject({ isDeleted: true, sourceVersion: 2 });
 
     await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(3), values());
     expect(await readPatient(id)).toMatchObject({ isDeleted: false, deletedOn: null });

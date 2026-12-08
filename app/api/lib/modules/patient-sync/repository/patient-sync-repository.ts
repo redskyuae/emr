@@ -14,13 +14,15 @@ import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPatient, SyncedPatientValues } from '../schemas/patient-sync-schema';
 
 // A message only lands when it is newer than what the Patient already holds: a higher
-// sourceVersion, or the same version with different content. Checking it in the UPDATE
+// sourceVersion, or the same version with different content (a deleted row needs a higher
+// version, as isStaleChange explains). Checking it in the UPDATE
 // itself means two workers racing on one Source Patient cannot roll it backwards.
 function isNewerThanStored(stamp: SourceStamp) {
   return sql`(
     ${patientTable.sourceVersion} is null
     or ${patientTable.sourceVersion} < ${stamp.sourceVersion}
     or (${patientTable.sourceVersion} = ${stamp.sourceVersion}
+      and not ${patientTable.isDeleted}
       and ${patientTable.sourceHash} is distinct from ${stamp.sourceHash})
   )`;
 }
@@ -188,18 +190,17 @@ async function createSyncedPatient(
 }
 
 // The Patient Timeline places activity changes by these stamps (ADR 0041). They are worked out
-// from the row being updated, not from what validation read, so an EMR user's change in
-// between is not lost. A deleted Patient that comes back counts as having been active.
+// from the stored isActive of the row being updated, not from what validation read, so an EMR
+// user's change in between is not lost, and only a real change of isActive is stamped.
 function activityStamps(isActive: boolean, now: Date) {
-  const wasActive = sql`(${patientTable.isDeleted} or ${patientTable.isActive})`;
   const at = sql`${now.toISOString()}::timestamptz`;
 
   return isActive
     ? {
-        reactivatedAt: sql`case when not ${wasActive} then ${at} else ${patientTable.reactivatedAt} end`,
+        reactivatedAt: sql`case when not ${patientTable.isActive} then ${at} else ${patientTable.reactivatedAt} end`,
       }
     : {
-        deactivatedAt: sql`case when ${wasActive} then ${at} else ${patientTable.deactivatedAt} end`,
+        deactivatedAt: sql`case when ${patientTable.isActive} then ${at} else ${patientTable.deactivatedAt} end`,
       };
 }
 
