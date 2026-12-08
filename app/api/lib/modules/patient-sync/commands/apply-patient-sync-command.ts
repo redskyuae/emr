@@ -64,11 +64,16 @@ async function applyPlan(plan: PatientSyncPlan): Promise<PatientSyncOutcome> {
   }
 }
 
-/** Applies one Patient Sync message from the Source System to the Tenant's Patients. */
-export async function applyPatientSyncCommand(
+// A Patient registered under the same MRN while the message was validated only becomes
+// visible once that registration commits; validating once more lets the sync take it over,
+// or refuse it as a real conflict.
+const MRN_CONFLICT_ATTEMPTS = 2;
+
+async function validateAndApply(
   payload: unknown,
-  context: SourceSyncContext
-): Promise<CommandResult<PatientSyncOutcome>> {
+  context: SourceSyncContext,
+  isLastAttempt: boolean
+): Promise<CommandResult<PatientSyncOutcome> | 'revalidate'> {
   const validation = await validatePatientSync(payload, context);
 
   if (!validation.success) {
@@ -91,11 +96,13 @@ export async function applyPatientSyncCommand(
           status: StatusCodes.CONFLICT,
         };
       case 'patient_tenant_mrn_idx':
-        return {
-          success: false,
-          errors: [`Source Patient ${sourceId} has an MRN that belongs to another Patient.`],
-          status: StatusCodes.UNPROCESSABLE_ENTITY,
-        };
+        return isLastAttempt
+          ? {
+              success: false,
+              errors: [`Source Patient ${sourceId} has an MRN that belongs to another Patient.`],
+              status: StatusCodes.UNPROCESSABLE_ENTITY,
+            }
+          : 'revalidate';
       case 'patient_tenant_emirates_id_idx':
         return {
           success: false,
@@ -106,6 +113,20 @@ export async function applyPatientSyncCommand(
         };
       default:
         throw error;
+    }
+  }
+}
+
+/** Applies one Patient Sync message from the Source System to the Tenant's Patients. */
+export async function applyPatientSyncCommand(
+  payload: unknown,
+  context: SourceSyncContext
+): Promise<CommandResult<PatientSyncOutcome>> {
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await validateAndApply(payload, context, attempt >= MRN_CONFLICT_ATTEMPTS);
+
+    if (result !== 'revalidate') {
+      return result;
     }
   }
 }

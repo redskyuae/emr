@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
@@ -13,6 +13,7 @@ import {
 import { religion as religionTable } from '@/app/db/schema/religion';
 import { state as stateTable } from '@/app/db/schema/state';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
+import { waitForBlockedQuery } from '@/test/helpers';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPatientValues } from '../schemas/patient-sync-schema';
 import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
@@ -188,24 +189,6 @@ function registration(tenantId: string) {
     dateOfBirth: '1985-02-01',
     phone: '0507654321',
   };
-}
-
-/** Waits until another session's query is blocked on a lock, so a race starts in a known order. */
-async function waitForBlockedQuery() {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const result = await db.execute(
-      sql`select 1 from pg_stat_activity
-        where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
-    );
-
-    if (result.rows.length > 0) {
-      return;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-
-  throw new Error('No query became blocked on a lock.');
 }
 
 async function readMrnCounter(tenantId: string) {

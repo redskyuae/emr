@@ -175,6 +175,38 @@ describe('applyPatientSyncCommand', () => {
     });
   });
 
+  it('should validate again and take over a Patient registered under the MRN meanwhile', async () => {
+    validate
+      .mockResolvedValueOnce({
+        success: true,
+        data: { action: 'create', tenantId: 'tenant-1', stamp, values },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { action: 'update', tenantId: 'tenant-1', stamp, patientId: 70, values },
+      });
+    repo.createSyncedPatient.mockRejectedValue(uniqueViolation('patient_tenant_mrn_idx'));
+    repo.updateSyncedPatient.mockResolvedValue(70);
+
+    expect(await applyPatientSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'updated', sourceId: 4512, patientId: 70, mrn: 'MF1234' },
+    });
+    expect(validate).toHaveBeenCalledTimes(2);
+  });
+
+  it('should refuse an MRN that still conflicts after validating again', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'create', tenantId: 'tenant-1', stamp, values },
+    });
+    repo.createSyncedPatient.mockRejectedValue(uniqueViolation('patient_tenant_mrn_idx'));
+
+    expect(await applyPatientSyncCommand({}, context)).toMatchObject({ status: 422 });
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(repo.createSyncedPatient).toHaveBeenCalledTimes(2);
+  });
+
   it('should rethrow an unexpected database error', async () => {
     validate.mockResolvedValue({
       success: true,
