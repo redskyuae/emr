@@ -21,7 +21,8 @@
     "test:integration": "vitest run --project integration",
     "test:db:migrate": "bun --env-file=.env scripts/test-db-migrate.ts",
     "import:dhathri-treatments": "bun run scripts/import-dhathri-treatments.ts",
-    "import:dhathri-treatments:dry-run": "bun run scripts/import-dhathri-treatments.ts --dry-run"
+    "import:dhathri-treatments:dry-run": "bun run scripts/import-dhathri-treatments.ts --dry-run",
+    "sync:visits": "bun run scripts/ably-visit-subscriber.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -36,6 +37,8 @@
     "@tanstack/react-pacer": "^0.22.1",
     "@tanstack/react-query": "^5.101.2",
     "@vercel/blob": "^2.6.1",
+    "ably": "^2.30.0",
+    "amqplib": "^2.4.3",
     "better-auth": "^1.6.23",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

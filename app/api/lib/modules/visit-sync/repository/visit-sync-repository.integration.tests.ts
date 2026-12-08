@@ -1,0 +1,300 @@
+import { randomUUID } from 'node:crypto';
+
+import { and, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { db } from '@/app/db';
+import { admitSource as admitSourceTable } from '@/app/db/schema/admit-source';
+import { organization, user } from '@/app/db/schema/auth';
+import { doctor as doctorTable } from '@/app/db/schema/doctor';
+import { patient as patientTable } from '@/app/db/schema/patient';
+import { specialty as specialtyTable } from '@/app/db/schema/specialty';
+import { visit as visitTable } from '@/app/db/schema/visit';
+import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
+import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
+import type { SourceStamp, SyncedVisitValues } from '../schemas/visit-sync-schema';
+import { visitSyncRepository } from './visit-sync-repository';
+
+const tenantA = 'tenant-a-test';
+const tenantB = 'tenant-b-test';
+const HASH_1 = '1'.repeat(64);
+const HASH_2 = '2'.repeat(64);
+
+type Fixtures = { doctorId: number; patientId: number; visitTypeId: number };
+
+async function createTenant(tenantId: string) {
+  await db
+    .insert(organization)
+    .values({ id: tenantId, name: tenantId, slug: tenantId, createdAt: new Date() })
+    .onConflictDoNothing();
+}
+
+async function createDoctor(tenantId: string, registrationNumber: string) {
+  const userId = randomUUID();
+  await db.insert(user).values({ id: userId, name: 'Dr Anuraj', email: `${userId}@example.com` });
+  const [specialty] = await db
+    .insert(specialtyTable)
+    .values({ name: `Ayurveda ${userId.slice(0, 6)}`, code: userId.slice(0, 6), tenantId })
+    .returning({ id: specialtyTable.id });
+  const [doctor] = await db
+    .insert(doctorTable)
+    .values({ tenantId, userId, specialtyId: specialty.id, registrationNumber })
+    .returning({ id: doctorTable.id });
+
+  return doctor.id;
+}
+
+async function createPatient(tenantId: string, mrn: string, isDeleted = false) {
+  const [patient] = await db
+    .insert(patientTable)
+    .values({
+      tenantId,
+      mrn,
+      isDeleted,
+      firstName: 'Asha',
+      lastName: 'Rao',
+      phone: '+971-501234567',
+      registrationStatus: 'registered',
+    })
+    .returning({ id: patientTable.id });
+
+  return patient.id;
+}
+
+async function createFixtures(tenantId: string): Promise<Fixtures> {
+  await createTenant(tenantId);
+  const [visitType] = await db
+    .insert(visitTypeTable)
+    .values({ tenantId, name: 'OPD Consultation', code: 'OPD' })
+    .returning({ id: visitTypeTable.id });
+
+  return {
+    visitTypeId: visitType.id,
+    doctorId: await createDoctor(tenantId, 'GA3674'),
+    patientId: await createPatient(tenantId, 'DH-1042'),
+  };
+}
+
+function stamp(sourceVersion: number, sourceHash = HASH_1, sourceId = 901): SourceStamp {
+  return { sourceId, sourceVersion, sourceHash };
+}
+
+function values(fixtures: Fixtures, overrides: Partial<SyncedVisitValues> = {}): SyncedVisitValues {
+  return {
+    status: 'CHECKED_IN',
+    doctorId: fixtures.doctorId,
+    patientId: fixtures.patientId,
+    visitDate: '2026-12-08',
+    completedAt: null,
+    cancelledAt: null,
+    visitTypeId: fixtures.visitTypeId,
+    checkedInAt: new Date('2026-12-08T05:30:00.000Z'),
+    admitSourceId: null,
+    chiefComplaint: 'Lower back pain',
+    legacyVisitNumber: 'V-88',
+    cancellationReason: null,
+    consultationStartedAt: null,
+    ...overrides,
+  };
+}
+
+async function readVisit(id: number) {
+  const [row] = await db.select().from(visitTable).where(eq(visitTable.id, id));
+  return row;
+}
+
+let fixtures: Fixtures;
+
+beforeEach(async () => {
+  fixtures = await createFixtures(tenantA);
+});
+
+describe('visitSyncRepository lookups', () => {
+  it('should find a Patient by MRN case-insensitively within the Tenant only', async () => {
+    const other = await createFixtures(tenantB);
+    await createPatient(tenantA, 'DH-2000', true);
+
+    expect(await visitSyncRepository.findPatientIdByMrn(tenantA, 'dh-1042')).toBe(
+      fixtures.patientId
+    );
+    expect(await visitSyncRepository.findPatientIdByMrn(tenantB, 'DH-1042')).toBe(other.patientId);
+    expect(await visitSyncRepository.findPatientIdByMrn(tenantA, 'DH-2000')).toBeUndefined();
+  });
+
+  it('should find a Doctor by registration number case-insensitively', async () => {
+    expect(await visitSyncRepository.findDoctorIdByRegistrationNumber(tenantA, 'ga3674')).toBe(
+      fixtures.doctorId
+    );
+    expect(
+      await visitSyncRepository.findDoctorIdByRegistrationNumber(tenantA, 'XX0000')
+    ).toBeUndefined();
+  });
+
+  it('should prefer a VisitType code match over a name match', async () => {
+    const [named] = await db
+      .insert(visitTypeTable)
+      .values({ tenantId: tenantA, name: 'FUP', code: 'FOLLOW' })
+      .returning({ id: visitTypeTable.id });
+    const [coded] = await db
+      .insert(visitTypeTable)
+      .values({ tenantId: tenantA, name: 'Follow Up', code: 'FUP' })
+      .returning({ id: visitTypeTable.id });
+
+    expect(await visitSyncRepository.findVisitTypeByCodeOrName(tenantA, 'fup')).toEqual({
+      id: coded.id,
+      code: 'FUP',
+    });
+    expect(await visitSyncRepository.findVisitTypeByCodeOrName(tenantA, 'follow up')).toEqual({
+      id: coded.id,
+      code: 'FUP',
+    });
+    expect(named.id).not.toBe(coded.id);
+    expect(await visitSyncRepository.findVisitTypeByCodeOrName(tenantB, 'OPD')).toBeUndefined();
+  });
+
+  it('should find an Admit Source by code or name', async () => {
+    const [admitSource] = await db
+      .insert(admitSourceTable)
+      .values({ tenantId: tenantA, name: 'Walk-in', code: 'WALK' })
+      .returning({ id: admitSourceTable.id });
+
+    expect(await visitSyncRepository.findAdmitSourceIdByCodeOrName(tenantA, 'walk-in')).toBe(
+      admitSource.id
+    );
+    expect(await visitSyncRepository.findAdmitSourceIdByCodeOrName(tenantA, 'WALK')).toBe(
+      admitSource.id
+    );
+  });
+});
+
+describe('visitSyncRepository writes', () => {
+  it('should create a Visit with a Visit Number, Queue Token and source stamp', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    const row = await readVisit(id);
+
+    expect(row).toMatchObject({
+      tenantId: tenantA,
+      sourceId: 901,
+      sourceVersion: 1,
+      sourceHash: HASH_1,
+      status: 'CHECKED_IN',
+      visitNumber: 'VST-1001',
+      queueToken: 1,
+      legacyVisitNumber: 'V-88',
+    });
+    expect(await visitSyncRepository.findVisitBySourceId(tenantA, 901)).toMatchObject({
+      id,
+      sourceVersion: 1,
+      isDeleted: false,
+    });
+    expect(await visitSyncRepository.findVisitBySourceId(tenantB, 901)).toBeUndefined();
+  });
+
+  it('should keep one Visit per Source Visit per Tenant, deleted rows included', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(2));
+
+    const error = await visitSyncRepository
+      .createSyncedVisit(tenantA, stamp(3), values(fixtures, { status: 'COMPLETED' }))
+      .catch((caught: unknown) => caught);
+
+    expect(getDatabaseError(error)).toMatchObject({
+      code: '23505',
+      constraint: 'visit_tenant_source_idx',
+    });
+
+    const other = await createFixtures(tenantB);
+    await expect(
+      visitSyncRepository.createSyncedVisit(tenantB, stamp(1), values(other))
+    ).resolves.toEqual(expect.any(Number));
+  });
+
+  it('should update only with a newer version or a changed hash', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(2), values(fixtures));
+    const changed = values(fixtures, { chiefComplaint: 'Neck pain' });
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(1, HASH_2), changed, false)
+    ).toBeUndefined();
+    expect(
+      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(2, HASH_1), changed, false)
+    ).toBeUndefined();
+    expect((await readVisit(id)).chiefComplaint).toBe('Lower back pain');
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(2, HASH_2), changed, false)
+    ).toBe(id);
+    expect(await readVisit(id)).toMatchObject({
+      chiefComplaint: 'Neck pain',
+      sourceVersion: 2,
+      sourceHash: HASH_2,
+    });
+  });
+
+  it('should not update another Tenant’s Visit', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(tenantB, id, stamp(5), values(fixtures), false)
+    ).toBeUndefined();
+  });
+
+  it('should reallocate the Queue Token when asked', async () => {
+    const first = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+    const secondPatient = await createPatient(tenantA, 'DH-1043');
+    const second = await visitSyncRepository.createSyncedVisit(
+      tenantA,
+      stamp(1, HASH_1, 902),
+      values(fixtures, { patientId: secondPatient, visitDate: '2026-12-09' })
+    );
+
+    expect((await readVisit(second)).queueToken).toBe(1);
+
+    await visitSyncRepository.updateSyncedVisit(
+      tenantA,
+      second,
+      stamp(2, HASH_1, 902),
+      values(fixtures, { patientId: secondPatient }),
+      true
+    );
+
+    expect((await readVisit(first)).queueToken).toBe(1);
+    expect(await readVisit(second)).toMatchObject({ visitDate: '2026-12-08', queueToken: 2 });
+  });
+
+  it('should soft-delete on remove and restore on a newer upsert', async () => {
+    const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+
+    expect(await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(1))).toBe(false);
+    expect(await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(2))).toBe(true);
+
+    const removed = await readVisit(id);
+    expect(removed).toMatchObject({ isDeleted: true, sourceVersion: 2 });
+    expect(removed.deletedOn).toBeInstanceOf(Date);
+    expect(await visitSyncRepository.findVisitBySourceId(tenantA, 901)).toMatchObject({
+      id,
+      isDeleted: true,
+    });
+
+    expect(
+      await visitSyncRepository.updateSyncedVisit(tenantA, id, stamp(3), values(fixtures), true)
+    ).toBe(id);
+    expect(await readVisit(id)).toMatchObject({ isDeleted: false, deletedOn: null });
+  });
+
+  it('should refuse a second Active Visit for the same Patient', async () => {
+    await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
+
+    const error = await visitSyncRepository
+      .createSyncedVisit(tenantA, stamp(1, HASH_1, 902), values(fixtures))
+      .catch((caught: unknown) => caught);
+
+    expect(getDatabaseError(error)).toMatchObject({ constraint: 'visit_active_patient_idx' });
+    expect(
+      await db
+        .select({ id: visitTable.id })
+        .from(visitTable)
+        .where(and(eq(visitTable.tenantId, tenantA), eq(visitTable.sourceId, 902)))
+    ).toEqual([]);
+  });
+});

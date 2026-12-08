@@ -1,0 +1,127 @@
+import type { VisitStatus } from '../../visit/schemas/visit-schema';
+import type { SourceVisit, SyncedVisit } from '../schemas/visit-sync-schema';
+
+type ExistingTimes = Pick<
+  SyncedVisit,
+  'consultationStartedAt' | 'completedAt' | 'cancelledAt'
+> | null;
+
+function zoneOffsetMs(instantMs: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(instantMs));
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const wallClockAsUtc = Date.UTC(
+    value('year'),
+    value('month') - 1,
+    value('day'),
+    value('hour'),
+    value('minute'),
+    value('second')
+  );
+
+  return wallClockAsUtc - (instantMs - (((instantMs % 1000) + 1000) % 1000));
+}
+
+/**
+ * Reads a Source System wall-clock time (yyyy-MM-ddTHH:mm:ss) in the Tenant Time Zone
+ * (ADR 0026). The offset is taken twice so a time near a daylight-saving change lands right.
+ */
+export function tenantLocalToInstant(local: string, timeZone: string): Date {
+  const [datePart, timePart] = local.split('T');
+  const [year, month, day] = datePart.split('-').map(Number);
+  const [hour, minute, secondText] = timePart.split(':');
+  const seconds = Number(secondText);
+  const wholeSeconds = Math.floor(seconds);
+  const milliseconds = Math.round((seconds - wholeSeconds) * 1000);
+  const wallClockAsUtc = Date.UTC(
+    year,
+    month - 1,
+    day,
+    Number(hour),
+    Number(minute),
+    wholeSeconds,
+    milliseconds
+  );
+  const firstGuess = wallClockAsUtc - zoneOffsetMs(wallClockAsUtc, timeZone);
+
+  return new Date(wallClockAsUtc - zoneOffsetMs(firstGuess, timeZone));
+}
+
+/** The local calendar date of a Source System wall-clock time. */
+export function localDateOf(local: string) {
+  return local.slice(0, 10);
+}
+
+/**
+ * The Source System settles whether a Visit is cancelled or finished; while it is still open
+ * the EMR owns its progress. An open Source Visit therefore never moves a Visit back from
+ * In Consultation or Completed, which a Doctor reached here, and reopens a cancelled one.
+ */
+export function resolveSyncedStatus(
+  source: SourceVisit,
+  existing: VisitStatus | null
+): VisitStatus {
+  if (source.isCancelled) {
+    return 'CANCELLED';
+  }
+
+  if (source.isEnded || source.isDischarged || source.isDoctorAssessmentDone) {
+    return 'COMPLETED';
+  }
+
+  if (existing === null || existing === 'CANCELLED') {
+    return 'CHECKED_IN';
+  }
+
+  return existing;
+}
+
+/**
+ * The transition times that match the resolved Visit Status. A time the EMR already recorded
+ * is kept; otherwise it comes from the Source Visit, falling back to the Check-in time.
+ */
+export function resolveTransitionTimes(
+  status: VisitStatus,
+  source: SourceVisit,
+  existing: ExistingTimes,
+  checkedInAt: Date,
+  timeZone: string,
+  now: Date
+) {
+  const at = (local: string | null) => (local ? tenantLocalToInstant(local, timeZone) : null);
+
+  switch (status) {
+    case 'COMPLETED':
+      return {
+        consultationStartedAt: existing?.consultationStartedAt ?? checkedInAt,
+        completedAt:
+          existing?.completedAt ??
+          at(source.doctorAssessmentCompletedAt ?? source.visitEndDate ?? source.dischargeDate) ??
+          checkedInAt,
+        cancelledAt: null,
+      };
+    case 'CANCELLED':
+      return {
+        consultationStartedAt: existing?.consultationStartedAt ?? null,
+        completedAt: null,
+        cancelledAt: existing?.cancelledAt ?? at(source.visitEndDate) ?? now,
+      };
+    case 'IN_CONSULTATION':
+      return {
+        consultationStartedAt: existing?.consultationStartedAt ?? checkedInAt,
+        completedAt: null,
+        cancelledAt: null,
+      };
+    case 'CHECKED_IN':
+      return { consultationStartedAt: null, completedAt: null, cancelledAt: null };
+  }
+}

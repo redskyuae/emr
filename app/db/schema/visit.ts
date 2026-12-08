@@ -50,6 +50,11 @@ export const visit = pgTable(
     remarks: text(),
     // The Visit's number in the source system it was imported from; null for Visits created here.
     legacyVisitNumber: text('legacy_visit_number'),
+    // The Source System's identity for a Visit received through Visit Sync; null for Visits
+    // created here. A Source Visit is never re-keyed, so the version and hash only grow forward.
+    sourceId: integer('source_id'),
+    sourceVersion: integer('source_version'),
+    sourceHash: varchar('source_hash', { length: 64 }),
     checkedInAt: timestamp('checked_in_at', { withTimezone: true }).notNull().defaultNow(),
     consultationStartedAt: timestamp('consultation_started_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
@@ -90,6 +95,11 @@ export const visit = pgTable(
     unassignedDayTokenUniqueIdx: uniqueIndex('visit_unassigned_day_token_idx')
       .on(table.tenantId, table.visitDate, table.queueToken)
       .where(sql`${table.isDeleted} = false and ${table.doctorId} is null`),
+    // A Source Visit maps to one Visit for its whole history: the index includes
+    // soft-deleted rows, so a removed Source Visit that comes back is restored, not duplicated.
+    tenantSourceUniqueIdx: uniqueIndex('visit_tenant_source_idx')
+      .on(table.tenantId, table.sourceId)
+      .where(sql`${table.sourceId} is not null`),
     tenantVisitDateIdx: index('visit_tenant_visit_date_idx').on(table.tenantId, table.visitDate),
     tenantPatientIdx: index('visit_tenant_patient_idx').on(table.tenantId, table.patientId),
   })

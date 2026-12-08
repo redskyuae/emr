@@ -344,6 +344,18 @@ The permanent, human-facing identifier assigned by the system to a Visit within 
 
 The lifecycle state of a Visit: Checked In, In Consultation, Completed, or Cancelled. Unlike AppointmentStatus, Visit Status is a fixed system-defined set rather than a Tenant-scoped Master — the same values apply to every Tenant.
 
+## Source System
+
+The external hospital information system whose Visits the EMR mirrors through Visit Sync. It owns its own identifiers (`sourceId`) and change counters (`sourceVersion`); the EMR never writes back to it.
+
+## Source Visit
+
+A Visit as the Source System describes it, identified by its `sourceId`. A Source Visit maps to exactly one EMR Visit for its whole history, including after it is removed or merged. The EMR Visit keeps its own Visit Number and Queue Token; the Source System's visit number is kept as the legacy visit number.
+
+## Visit Sync
+
+The one-way flow that applies Source Visit changes, received over Ably, to a Tenant's Visits. A change lands only when its `sourceVersion` is newer than the one the Visit holds, so repeated and out-of-order messages are skipped. The Source System decides whether a Visit is cancelled or finished; while it is open, the EMR's own Visit Status progress is kept. See `docs/visit-sync.md`.
+
 ## Doctor Signed
 
 How the Visits list shows an In Consultation Visit once its Doctor has signed a Clinical Note they wrote on it: the Doctor's part of the Visit is done and it waits to be completed. Doctor Signed is not a Visit Status — signing never changes the Visit lifecycle, and the Visit stays an Active Visit until it is completed or cancelled. It is read from the signed Clinical Notes written by the Visit's Doctor (`doctorSignedAt`); a note signed by anyone else, such as a Nursing note, does not make a Visit Doctor Signed.
