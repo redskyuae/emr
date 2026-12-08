@@ -40,13 +40,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * message's id, name and encoding in `X-ABLY-*` headers. Ably's own decoder undoes the
  * message `encoding` (json, utf-8, base64) so the data comes out as the publisher sent it.
  */
-// Ably's own source names, e.g. channel.presence. Anything else is reported without its value,
-// since decode failures are logged and a delivery's content is not.
-const ABLY_SOURCE_PATTERN = /^[a-z]+(\.[a-z]+){0,3}$/;
+// The sources an Ably queue rule can forward. Only these are named in an error: decode failures
+// are logged, and any other value could be content.
+const ABLY_QUEUE_SOURCES = new Set([
+  'channel.message',
+  'channel.presence',
+  'channel.lifecycle',
+  'channel.occupancy',
+]);
 
 function notChannelMessage(source: unknown): DecodedDelivery {
   const named =
-    typeof source === 'string' && source.length <= 40 && ABLY_SOURCE_PATTERN.test(source)
+    typeof source === 'string' && ABLY_QUEUE_SOURCES.has(source)
       ? source
       : 'an unrecognised source';
 

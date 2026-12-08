@@ -400,6 +400,8 @@ describe('validateVisitSync', () => {
     for (const removal of [
       { sourceVersion: 4, sourceHash: OTHER_HASH },
       { sourceVersion: 3, sourceHash: HASH },
+      // A same-version upsert with other content does not bring a removed record back.
+      { sourceVersion: 3, sourceHash: OTHER_HASH },
     ]) {
       sourceSync.findRemoval.mockResolvedValue(removal);
 
@@ -413,7 +415,7 @@ describe('validateVisitSync', () => {
   });
 
   it('should apply an upsert newer than the recorded removal', async () => {
-    sourceSync.findRemoval.mockResolvedValue({ sourceVersion: 3, sourceHash: OTHER_HASH });
+    sourceSync.findRemoval.mockResolvedValue({ sourceVersion: 2, sourceHash: OTHER_HASH });
 
     expect(await validateVisitSync(message(), context, NOW)).toMatchObject({
       success: true,

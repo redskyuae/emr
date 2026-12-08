@@ -73,6 +73,14 @@ export type SourceStamp = {
   sourceHash: string;
 };
 
+/**
+ * Whether a recorded removal holds an upsert back. Only a strictly newer version brings the
+ * record back: a removed record has no content for a same-version correction to correct.
+ */
+export function isBlockedByRemoval(removal: { sourceVersion: number }, stamp: SourceStamp) {
+  return stamp.sourceVersion <= removal.sourceVersion;
+}
+
 /** The kinds of Source System record that sync, as `source_sync_removal` names them. */
 export type SourceRecordType = 'patient' | 'visit';
 

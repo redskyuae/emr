@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { sourceRecordSchema, sourceSyncBatchSchema } from './source-sync-schema';
+import {
+  isBlockedByRemoval,
+  isStaleChange,
+  sourceRecordSchema,
+  sourceSyncBatchSchema,
+} from './source-sync-schema';
 
 const HASH = 'A'.repeat(64);
 
@@ -135,5 +140,33 @@ describe('sourceRecordSchema', () => {
     expect(result.success ? [] : result.error.issues.map((issue) => issue.message)).toEqual([
       'operation must be upsert, removed or merged.',
     ]);
+  });
+});
+
+describe('isStaleChange', () => {
+  const stamp = { sourceId: 7, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
+
+  it('should treat a lower version, or the same version and content, as stale', () => {
+    expect(isStaleChange({ sourceVersion: 4, sourceHash: 'b'.repeat(64) }, stamp)).toBe(true);
+    expect(isStaleChange({ sourceVersion: 3, sourceHash: 'a'.repeat(64) }, stamp)).toBe(true);
+  });
+
+  it('should let a higher version, a same-version correction or an unstamped row through', () => {
+    expect(isStaleChange({ sourceVersion: 2, sourceHash: 'a'.repeat(64) }, stamp)).toBe(false);
+    expect(isStaleChange({ sourceVersion: 3, sourceHash: 'b'.repeat(64) }, stamp)).toBe(false);
+    expect(isStaleChange({ sourceVersion: null, sourceHash: null }, stamp)).toBe(false);
+  });
+});
+
+describe('isBlockedByRemoval', () => {
+  const stamp = { sourceId: 7, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
+
+  it('should hold back any upsert that is not strictly newer than the removal', () => {
+    expect(isBlockedByRemoval({ sourceVersion: 4 }, stamp)).toBe(true);
+    expect(isBlockedByRemoval({ sourceVersion: 3 }, stamp)).toBe(true);
+  });
+
+  it('should let a strictly newer upsert through', () => {
+    expect(isBlockedByRemoval({ sourceVersion: 2 }, stamp)).toBe(false);
   });
 });

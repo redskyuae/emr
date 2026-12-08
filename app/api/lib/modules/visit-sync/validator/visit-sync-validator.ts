@@ -4,6 +4,7 @@ import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import {
+  isBlockedByRemoval,
   isStaleChange,
   sourceIdentifier,
   type SourceStamp,
@@ -173,7 +174,7 @@ export async function validateVisitSync(
   if (!existing) {
     const removal = await sourceSyncRepository.findRemoval(tenantId, 'visit', stamp.sourceId);
 
-    if (removal && isStaleChange(removal, stamp)) {
+    if (removal && isBlockedByRemoval(removal, stamp)) {
       return { success: true, data: { action: 'skip', reason: 'stale', tenantId, stamp } };
     }
   }

@@ -263,6 +263,8 @@ describe('validatePatientSync', () => {
     for (const removal of [
       { sourceVersion: 4, sourceHash: OTHER_HASH },
       { sourceVersion: 3, sourceHash: HASH },
+      // A same-version upsert with other content does not bring a removed record back.
+      { sourceVersion: 3, sourceHash: OTHER_HASH },
     ]) {
       sourceSync.findRemoval.mockResolvedValue(removal);
 

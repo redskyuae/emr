@@ -100,7 +100,8 @@ These rules hold for both Patients and Visits:
   the unique indexes `patient_tenant_source_idx` and `visit_tenant_source_idx` include deleted
   rows. Removing a record the EMR never stored (a parked Visit, say, or one not yet delivered)
   records its version in `source_sync_removal`, so an older upsert delivered after the removal is
-  skipped rather than creating it; a newer upsert still does.
+  skipped rather than creating it. Only a strictly newer upsert brings it back: a same-version
+  upsert with other content does not, since a removed record has nothing to correct.
 
 ### Patients
 

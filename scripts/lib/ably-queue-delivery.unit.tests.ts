@@ -73,14 +73,17 @@ describe('decodeAblyQueueDelivery', () => {
     });
   });
 
-  it('should not repeat a source value that is not an Ably source name', async () => {
-    const delivery = enveloped({ source: 'MRN MF1234', channel: 'visits', messages: [] });
+  it.each(['MRN MF1234', 'jane.doe', 'channel.jane'])(
+    'should not repeat the source %s, which is not an Ably source',
+    async (source) => {
+      const delivery = enveloped({ source, channel: 'visits', messages: [] });
 
-    expect(await decodeAblyQueueDelivery(delivery)).toEqual({
-      success: false,
-      error: 'Queue delivery from an unrecognised source is not a channel message.',
-    });
-  });
+      expect(await decodeAblyQueueDelivery(delivery)).toEqual({
+        success: false,
+        error: 'Queue delivery from an unrecognised source is not a channel message.',
+      });
+    }
+  );
 
   it('should report a body that is not JSON by error type, without its content', async () => {
     const delivery = { content: Buffer.from('{"mrn":"MF1234",'), properties: {} };
