@@ -138,7 +138,10 @@ async function resolveTarget(
   }
 
   if (existing || (holder.sourceId !== null && holder.sourceId !== sourceId)) {
-    return unprocessable([`MRN ${mrn} already belongs to another Patient.`]);
+    // The MRN itself stays out of the message: failures are logged.
+    return unprocessable([
+      `Source Patient ${sourceId} has an MRN that belongs to another Patient.`,
+    ]);
   }
 
   return { success: true, data: holder };

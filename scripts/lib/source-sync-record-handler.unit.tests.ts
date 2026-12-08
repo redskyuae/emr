@@ -86,7 +86,7 @@ describe('handleSourceSyncRecord', () => {
     applyVisit.mockRejectedValue(new Error('connection lost'));
 
     expect(await handleSourceSyncRecord('visits', visit, context)).toMatchObject([
-      { outcome: 'failed', retryable: true, errors: ['connection lost'] },
+      { outcome: 'failed', retryable: true, errors: ['Unexpected Error.'] },
     ]);
   });
 
@@ -158,7 +158,26 @@ describe('handleSourceSyncRecord', () => {
 
     expect(await handleSourceSyncRecord('patients', patient, context)).toMatchObject([
       { record: 'patient', outcome: 'updated' },
-      { record: 'visit', outcome: 'failed', retryable: true, releasedBy: 4512 },
+      {
+        record: 'visit',
+        outcome: 'failed',
+        retryable: true,
+        releasedBy: 4512,
+        errors: ['Unexpected Error.'],
+      },
     ]);
+  });
+
+  it('should log a failed query by its error code, never its message', async () => {
+    const failed = Object.assign(
+      new Error('Failed query: insert into "patient" ... params: MF1234,Asha,0501234567'),
+      { cause: { code: '23514', constraint: 'patient_phone_check' } }
+    );
+    applyVisit.mockRejectedValue(failed);
+
+    const [line] = await handleSourceSyncRecord('visits', visit, context);
+
+    expect(line.errors).toEqual(['Database error 23514 on patient_phone_check.']);
+    expect(JSON.stringify(line)).not.toContain('MF1234');
   });
 });

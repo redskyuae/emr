@@ -315,7 +315,7 @@ describe('validatePatientSync', () => {
     expect(await validatePatientSync(message(), context)).toEqual({
       success: false,
       status: 422,
-      errors: ['MRN MF1234 already belongs to another Patient.'],
+      errors: ['Source Patient 4512 has an MRN that belongs to another Patient.'],
     });
   });
 
@@ -325,7 +325,7 @@ describe('validatePatientSync', () => {
 
     expect(await validatePatientSync(message(), context)).toMatchObject({
       success: false,
-      errors: ['MRN MF1234 already belongs to another Patient.'],
+      errors: ['Source Patient 4512 has an MRN that belongs to another Patient.'],
     });
   });
 

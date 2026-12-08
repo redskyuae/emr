@@ -1,5 +1,6 @@
 import { StatusCodes } from 'http-status-codes';
 
+import { getDatabaseError } from '../../app/api/lib/utils/db-errors';
 import { applyPatientSyncCommand } from '../../app/api/lib/modules/patient-sync/commands/apply-patient-sync-command';
 import type { SourceSyncContext } from '../../app/api/lib/modules/source-sync/schemas/source-sync-schema';
 import { applyVisitSyncCommand } from '../../app/api/lib/modules/visit-sync/commands/apply-visit-sync-command';
@@ -50,6 +51,22 @@ function field<T>(payload: unknown, name: string, guard: (value: unknown) => val
   return guard(value) ? value : null;
 }
 
+/**
+ * What to log for an unexpected error: its database error code and constraint, or else its
+ * type. Never its message, which for a failed query carries the query's parameters, Patient
+ * details included.
+ */
+export function describeError(error: unknown) {
+  const dbError = getDatabaseError(error);
+
+  if (dbError?.code) {
+    const constraint = dbError.constraint ? ` on ${dbError.constraint}` : '';
+    return `Database error ${dbError.code}${constraint}.`;
+  }
+
+  return `Unexpected ${error instanceof Error ? error.name : typeof error}.`;
+}
+
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isString = (value: unknown): value is string => typeof value === 'string';
 
@@ -94,7 +111,7 @@ async function applyWithRetry(
     } catch (error) {
       return {
         success: false,
-        errors: [error instanceof Error ? error.message : String(error)],
+        errors: [describeError(error)],
         retryable: true,
       };
     }
@@ -171,7 +188,7 @@ async function releaseParkedVisits(
         outcome: 'failed',
         emrId: null,
         retryable: true,
-        errors: [error instanceof Error ? error.message : String(error)],
+        errors: [describeError(error)],
         releasedBy: patientSourceId,
       },
     ];

@@ -28,7 +28,7 @@ import * as amqp from 'amqplib';
 import { sourceSyncBatchSchema } from '../app/api/lib/modules/source-sync/schemas/source-sync-schema';
 import { tenantRepository } from '../app/api/lib/modules/tenant/repository/tenant-repository';
 import { decodeAblyQueueDelivery, settlementFor } from './lib/ably-queue-delivery';
-import { handleSourceSyncRecord } from './lib/source-sync-record-handler';
+import { describeError, handleSourceSyncRecord } from './lib/source-sync-record-handler';
 
 // A retryable failure (usually the database being unreachable) waits this long before its
 // message goes back to the queue, so the worker does not spin on it.
@@ -306,7 +306,7 @@ async function startConsuming(model: amqp.ChannelModel) {
     inFlight = inFlight
       .then(() => processDelivery(channel, delivery))
       .catch((error: unknown) =>
-        log({ level: 'error', event: 'delivery', error: errorMessage(error) })
+        log({ level: 'error', event: 'delivery', error: describeError(error) })
       );
   });
 
