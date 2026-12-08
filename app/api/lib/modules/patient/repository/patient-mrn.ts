@@ -17,6 +17,16 @@ function formatPatientMrn(sequenceNumber: number) {
   return `MRN-${String(sequenceNumber).padStart(4, '0')}`;
 }
 
+/**
+ * Serialises everything that may write a generated-form MRN (MRN-NNNN) in the Tenant until the
+ * transaction ends: registration holds it while it picks and inserts an MRN, and Patient Sync
+ * takes it before writing such an MRN. Both take it first, so neither waits on the other's
+ * Patient row while holding something the other needs.
+ */
+export async function lockGeneratedPatientMrns(tx: Transaction, tenantId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`patient-mrn:${tenantId}`}))`);
+}
+
 /** Advances the Tenant's MRN counter; undefined once it has reached the integer limit. */
 async function nextMrnNumber(tx: Transaction, tenantId: string) {
   const [counter] = await tx
@@ -48,9 +58,11 @@ async function isMrnTaken(tx: Transaction, tenantId: string, mrn: string) {
 /**
  * Allocates the next generated MRN (MRN-NNNN) for a Patient registered in the EMR. An MRN some
  * Patient already holds, such as one synced from the Source System, is passed over, so the
- * counter never gets stuck retrying it. The counter row stays locked until the transaction ends.
+ * counter never gets stuck retrying it. The MRN stays the caller's until its transaction ends.
  */
 export async function allocatePatientMrn(tx: Transaction, tenantId: string): Promise<string> {
+  await lockGeneratedPatientMrns(tx, tenantId);
+
   for (;;) {
     const number = await nextMrnNumber(tx, tenantId);
 

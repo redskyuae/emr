@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
@@ -15,6 +15,7 @@ import { state as stateTable } from '@/app/db/schema/state';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPatientValues } from '../schemas/patient-sync-schema';
+import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
 import { patientRepository } from '../../patient/repository/patient-repository';
 import { patientSyncRepository } from './patient-sync-repository';
 
@@ -189,6 +190,24 @@ function registration(tenantId: string) {
   };
 }
 
+/** Waits until another session's query is blocked on a lock, so a race starts in a known order. */
+async function waitForBlockedQuery() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const result = await db.execute(
+      sql`select 1 from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
+    );
+
+    if (result.rows.length > 0) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error('No query became blocked on a lock.');
+}
+
 async function readMrnCounter(tenantId: string) {
   const [row] = await db
     .select({ lastNumber: patientMrnCounterTable.lastNumber })
@@ -356,6 +375,31 @@ describe('patientSyncRepository MRN counter', () => {
     await db.delete(patientMrnCounterTable).where(eq(patientMrnCounterTable.tenantId, tenantA));
 
     expect((await patientRepository.createPatient(registration(tenantA))).mrn).toBe('MRN-1002');
+  });
+
+  it('should let a registration holding an MRN finish before a sync writing the same MRN', async () => {
+    let synced: Promise<number> | undefined;
+
+    await db.transaction(async (tx) => {
+      const mrn = await allocatePatientMrn(tx, tenantA);
+      expect(mrn).toBe('MRN-1001');
+
+      // The sync waits for the registration rather than inserting the MRN first.
+      synced = patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values({ mrn }));
+      synced.catch(() => undefined);
+      await waitForBlockedQuery();
+
+      await tx.insert(patientTable).values({ ...values({ mrn }), tenantId: tenantA });
+    });
+
+    const error = await synced?.then(
+      () => undefined,
+      (failure: unknown) => failure
+    );
+    expect(getDatabaseError(error)).toMatchObject({
+      code: '23505',
+      constraint: 'patient_tenant_mrn_idx',
+    });
   });
 
   it('should refuse to register once the MRN counter reaches the integer limit', async () => {

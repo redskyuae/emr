@@ -10,6 +10,7 @@ import {
 } from '@/app/db/schema/patient';
 import { religion as religionTable } from '@/app/db/schema/religion';
 import { state as stateTable } from '@/app/db/schema/state';
+import { lockGeneratedPatientMrns } from '../../patient/repository/patient-mrn';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPatient, SyncedPatientValues } from '../schemas/patient-sync-schema';
 
@@ -150,6 +151,16 @@ const FIRST_GENERATED_MRN_NUMBER = 1001;
  * Moves the Tenant's MRN counter past a synced MRN written in registration's own MRN-NNNN form,
  * so registration never generates an MRN a synced Patient already holds.
  */
+/**
+ * Takes registration's MRN lock before a synced MRN in the MRN-NNNN form is written, so a
+ * registration that has just picked the same MRN finishes first instead of deadlocking.
+ */
+async function lockIfGeneratedMrn(tx: Transaction, tenantId: string, mrn: string) {
+  if (GENERATED_MRN_PATTERN.test(mrn)) {
+    await lockGeneratedPatientMrns(tx, tenantId);
+  }
+}
+
 async function reserveGeneratedMrn(tx: Transaction, tenantId: string, mrn: string) {
   const match = GENERATED_MRN_PATTERN.exec(mrn);
   const number = match ? Number(match[1]) : NaN;
@@ -173,6 +184,8 @@ async function createSyncedPatient(
   values: SyncedPatientValues
 ): Promise<number> {
   return db.transaction(async (tx) => {
+    await lockIfGeneratedMrn(tx, tenantId, values.mrn);
+
     const [created] = await tx
       .insert(patientTable)
       .values({
@@ -216,6 +229,8 @@ async function updateSyncedPatient(
   values: SyncedPatientValues
 ): Promise<number | undefined> {
   return db.transaction(async (tx) => {
+    await lockIfGeneratedMrn(tx, tenantId, values.mrn);
+
     const now = new Date();
     const [updated] = await tx
       .update(patientTable)
