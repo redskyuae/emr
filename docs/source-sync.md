@@ -109,7 +109,7 @@ An upsert creates the Patient, or updates the one with that `sourceId`. A Patien
 the EMR under the same MRN, with no Source System link yet, is taken over rather than duplicated.
 An MRN that already belongs to a different Source Patient is refused, and so is an MRN longer than
 the Patient's 20 characters (shortening it could match a different Patient). A synced MRN in
-registration's own `MRN-NNNN` form moves the Tenant's MRN counter past it, so registering a
+registration's own `MRN-NNNN` form (up to `MRN-999999999`) moves the Tenant's MRN counter past it, so registering a
 Patient never generates an MRN a synced Patient already holds. Patient Sync owns only the
 columns below; everything else on the Patient (blood group, Next of Kin, payment method…) stays as
 the EMR left it.

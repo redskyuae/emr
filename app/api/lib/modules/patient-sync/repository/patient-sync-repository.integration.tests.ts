@@ -15,6 +15,7 @@ import { state as stateTable } from '@/app/db/schema/state';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPatientValues } from '../schemas/patient-sync-schema';
+import { patientRepository } from '../../patient/repository/patient-repository';
 import { patientSyncRepository } from './patient-sync-repository';
 
 const tenantA = 'tenant-a-test';
@@ -176,6 +177,18 @@ describe('patientSyncRepository lookups', () => {
   });
 });
 
+function registration(tenantId: string) {
+  return {
+    tenantId,
+    title: 'mr' as const,
+    firstName: 'Ravi',
+    lastName: 'Nair',
+    gender: 'male' as const,
+    dateOfBirth: '1985-02-01',
+    phone: '0507654321',
+  };
+}
+
 async function readMrnCounter(tenantId: string) {
   const [row] = await db
     .select({ lastNumber: patientMrnCounterTable.lastNumber })
@@ -266,6 +279,32 @@ describe('patientSyncRepository MRN counter', () => {
     );
 
     expect(await readMrnCounter(tenantA)).toBe(2001);
+  });
+
+  it('should let registration continue after the highest synced MRN it reserves', async () => {
+    await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ mrn: 'MRN-999999999' })
+    );
+
+    const registered = await patientRepository.createPatient(registration(tenantA));
+
+    expect(registered.mrn).toBe('MRN-1000000000');
+  });
+
+  it('should leave the counter alone for a synced MRN near the integer limit', async () => {
+    await patientSyncRepository.createSyncedPatient(
+      tenantA,
+      stamp(1),
+      values({ mrn: 'MRN-2147483647' })
+    );
+    expect(await readMrnCounter(tenantA)).toBeUndefined();
+
+    const first = await patientRepository.createPatient(registration(tenantA));
+    const second = await patientRepository.createPatient(registration(tenantA));
+
+    expect([first.mrn, second.mrn]).toEqual(['MRN-1001', 'MRN-1002']);
   });
 
   it('should leave the counter alone for a stale update', async () => {

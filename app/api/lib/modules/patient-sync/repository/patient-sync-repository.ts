@@ -137,7 +137,10 @@ function stampColumns(stamp: SourceStamp) {
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const GENERATED_MRN_PATTERN = /^MRN-(\d{1,10})$/i;
-const MAX_MRN_NUMBER = 2_147_483_647;
+// The counter is a PostgreSQL integer (at most 2147483647). A synced MRN past this number is
+// left alone: moving the counter there would leave registration too little room before it
+// overflows, and registration would need about a billion more Patients to reach that MRN.
+const MAX_RESERVED_MRN_NUMBER = 999_999_999;
 // Registration's first MRN is MRN-1001 (the counter starts there when it has no row yet).
 const FIRST_GENERATED_MRN_NUMBER = 1001;
 
@@ -149,7 +152,7 @@ async function reserveGeneratedMrn(tx: Transaction, tenantId: string, mrn: strin
   const match = GENERATED_MRN_PATTERN.exec(mrn);
   const number = match ? Number(match[1]) : NaN;
 
-  if (!Number.isSafeInteger(number) || number < 1 || number > MAX_MRN_NUMBER) {
+  if (!Number.isSafeInteger(number) || number < 1 || number > MAX_RESERVED_MRN_NUMBER) {
     return;
   }
 
