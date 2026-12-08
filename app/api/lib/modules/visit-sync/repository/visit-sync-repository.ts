@@ -1,15 +1,17 @@
-import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lte, or, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { admitSource as admitSourceTable } from '@/app/db/schema/admit-source';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
+import { parkedSourceVisit as parkedSourceVisitTable } from '@/app/db/schema/parked-source-visit';
 import { patient as patientTable } from '@/app/db/schema/patient';
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { allocateQueueToken, allocateVisitNumber } from '../../visit/repository/visit-repository';
+import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { VisitStatus } from '../../visit/schemas/visit-schema';
-import type { SourceStamp, SyncedVisit, SyncedVisitValues } from '../schemas/visit-sync-schema';
+import type { ParkedVisit, SyncedVisit, SyncedVisitValues } from '../schemas/visit-sync-schema';
 
 // A message only lands when it is newer than what the Visit already holds: a higher
 // sourceVersion, or the same version with different content. Checking it in the UPDATE
@@ -50,6 +52,25 @@ async function findVisitBySourceId(
     .limit(1);
 
   return row ? { ...row, status: row.status as VisitStatus } : undefined;
+}
+
+async function findPatientIdBySourceId(
+  tenantId: string,
+  patientSourceId: number
+): Promise<number | undefined> {
+  const [row] = await db
+    .select({ id: patientTable.id })
+    .from(patientTable)
+    .where(
+      and(
+        eq(patientTable.tenantId, tenantId),
+        eq(patientTable.sourceId, patientSourceId),
+        eq(patientTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return row?.id;
 }
 
 async function findPatientIdByMrn(tenantId: string, mrn: string): Promise<number | undefined> {
@@ -230,13 +251,89 @@ async function removeSyncedVisit(
   });
 }
 
+/**
+ * Holds a Source Visit until its Patient arrives. A newer message for the same Source Visit
+ * replaces the parked one; an older or repeated one leaves it as it is.
+ */
+async function parkVisit(tenantId: string, parked: ParkedVisit): Promise<void> {
+  const { stamp } = parked;
+
+  await db
+    .insert(parkedSourceVisitTable)
+    .values({
+      tenantId,
+      mrn: parked.mrn,
+      message: parked.message,
+      sourceId: stamp.sourceId,
+      sourceHash: stamp.sourceHash,
+      sourceVersion: stamp.sourceVersion,
+      patientSourceId: parked.patientSourceId,
+    })
+    .onConflictDoUpdate({
+      target: [parkedSourceVisitTable.tenantId, parkedSourceVisitTable.sourceId],
+      set: {
+        mrn: parked.mrn,
+        parkedOn: new Date(),
+        message: parked.message,
+        sourceHash: stamp.sourceHash,
+        sourceVersion: stamp.sourceVersion,
+        patientSourceId: parked.patientSourceId,
+      },
+      setWhere: sql`${parkedSourceVisitTable.sourceVersion} < ${stamp.sourceVersion}
+        or (${parkedSourceVisitTable.sourceVersion} = ${stamp.sourceVersion}
+          and ${parkedSourceVisitTable.sourceHash} <> ${stamp.sourceHash})`,
+    });
+}
+
+/** The parked Source Visits waiting for a Patient, matched by its source id or its MRN. */
+async function findParkedVisitsForPatient(
+  tenantId: string,
+  patientSourceId: number,
+  mrn: string | null
+): Promise<Array<{ sourceId: number; message: unknown }>> {
+  const forPatient = eq(parkedSourceVisitTable.patientSourceId, patientSourceId);
+
+  return db
+    .select({ sourceId: parkedSourceVisitTable.sourceId, message: parkedSourceVisitTable.message })
+    .from(parkedSourceVisitTable)
+    .where(
+      and(
+        eq(parkedSourceVisitTable.tenantId, tenantId),
+        mrn
+          ? or(forPatient, eq(sql`lower(${parkedSourceVisitTable.mrn})`, mrn.toLowerCase()))
+          : forPatient
+      )
+    )
+    .orderBy(asc(parkedSourceVisitTable.id));
+}
+
+/**
+ * Removes a parked Source Visit once a message at least as new reached the Visit. Parked rows
+ * are transient sync state, so this is a hard delete (ADR 0012's named exception).
+ */
+async function deleteParkedVisit(tenantId: string, stamp: SourceStamp): Promise<void> {
+  await db
+    .delete(parkedSourceVisitTable)
+    .where(
+      and(
+        eq(parkedSourceVisitTable.tenantId, tenantId),
+        eq(parkedSourceVisitTable.sourceId, stamp.sourceId),
+        lte(parkedSourceVisitTable.sourceVersion, stamp.sourceVersion)
+      )
+    );
+}
+
 export const visitSyncRepository = {
+  parkVisit,
   createSyncedVisit,
   updateSyncedVisit,
   removeSyncedVisit,
+  deleteParkedVisit,
   findPatientIdByMrn,
   findVisitBySourceId,
+  findPatientIdBySourceId,
   findVisitTypeByCodeOrName,
+  findParkedVisitsForPatient,
   findAdmitSourceIdByCodeOrName,
   findDoctorIdByRegistrationNumber,
 };

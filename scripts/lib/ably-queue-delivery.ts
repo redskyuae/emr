@@ -1,4 +1,4 @@
-import * as Ably from 'ably';
+import { Message, type InboundMessage } from '@ably/pubsub-server';
 
 /** The parts of an AMQP delivery from an Ably Queue that the decoder reads. */
 type QueueDelivery = {
@@ -49,7 +49,7 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
         return { success: false, error: `Queue delivery from ${source} is not a channel message.` };
       }
 
-      const message = await Ably.Realtime.Message.fromEncoded({
+      const message = await Message.fromEncoded({
         id: header(delivery, 'x-ably-message-id'),
         name: header(delivery, 'x-ably-message-name'),
         data: delivery.content.toString('utf8'),
@@ -73,7 +73,7 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
       };
     }
 
-    const messages = await Ably.Realtime.Message.fromEncodedArray(envelope.messages);
+    const messages = await Message.fromEncodedArray(envelope.messages);
     const channel = typeof envelope.channel === 'string' ? envelope.channel : null;
 
     return { success: true, messages: messages.map((message) => ({ ...pick(message), channel })) };
@@ -83,7 +83,7 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
   }
 }
 
-function pick(message: Ably.InboundMessage) {
+function pick(message: InboundMessage) {
   return { id: message.id, name: message.name, data: message.data as unknown };
 }
 

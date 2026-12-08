@@ -2,12 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { visitSyncRepository } from '../repository/visit-sync-repository';
 import type { SyncedVisit } from '../schemas/visit-sync-schema';
-import { validateVisitSync } from './visit-sync-validator';
+import { validateReleaseParkedVisits, validateVisitSync } from './visit-sync-validator';
 
 vi.mock('../repository/visit-sync-repository', () => ({
   visitSyncRepository: {
     findVisitBySourceId: vi.fn(),
     findPatientIdByMrn: vi.fn(),
+    findPatientIdBySourceId: vi.fn(),
     findDoctorIdByRegistrationNumber: vi.fn(),
     findVisitTypeByCodeOrName: vi.fn(),
     findAdmitSourceIdByCodeOrName: vi.fn(),
@@ -19,6 +20,7 @@ const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
 const NOW = new Date('2026-12-08T12:00:00.000Z');
 const HASH = 'a'.repeat(64);
 const OTHER_HASH = 'b'.repeat(64);
+const STAMP = { sourceId: 901, sourceVersion: 3, sourceHash: HASH };
 
 function sourceVisit(overrides: Record<string, unknown> = {}) {
   return {
@@ -90,7 +92,8 @@ const expectedValues = {
 beforeEach(() => {
   vi.resetAllMocks();
   repo.findVisitBySourceId.mockResolvedValue(undefined);
-  repo.findPatientIdByMrn.mockResolvedValue(7);
+  repo.findPatientIdBySourceId.mockResolvedValue(7);
+  repo.findPatientIdByMrn.mockResolvedValue(undefined);
   repo.findDoctorIdByRegistrationNumber.mockResolvedValue(3);
   repo.findVisitTypeByCodeOrName.mockResolvedValue({ id: 11, code: 'FUP' });
   repo.findAdmitSourceIdByCodeOrName.mockResolvedValue(4);
@@ -117,7 +120,8 @@ describe('validateVisitSync', () => {
       },
     });
     expect(repo.findVisitBySourceId).toHaveBeenCalledWith('tenant-1', 901);
-    expect(repo.findPatientIdByMrn).toHaveBeenCalledWith('tenant-1', 'DH-1042');
+    expect(repo.findPatientIdBySourceId).toHaveBeenCalledWith('tenant-1', 4512);
+    expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
     expect(repo.findDoctorIdByRegistrationNumber).toHaveBeenCalledWith('tenant-1', 'GA3674');
     expect(repo.findVisitTypeByCodeOrName).toHaveBeenCalledWith('tenant-1', 'Follow Up');
     expect(repo.findAdmitSourceIdByCodeOrName).toHaveBeenCalledWith('tenant-1', 'Walk-in');
@@ -128,9 +132,9 @@ describe('validateVisitSync', () => {
 
     expect(await validateVisitSync(message(), context, NOW)).toEqual({
       success: true,
-      data: { action: 'skip', reason: 'stale', sourceId: 901, visitId: 55 },
+      data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp: STAMP, visitId: 55 },
     });
-    expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
+    expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
   });
 
   it('should skip a redelivered message with the same version and hash', async () => {
@@ -272,28 +276,65 @@ describe('validateVisitSync', () => {
     });
   });
 
-  it('should reject a Source Visit whose Patient is not found', async () => {
-    repo.findPatientIdByMrn.mockResolvedValue(undefined);
+  it('should fall back to a Patient already in the EMR with the MRN', async () => {
+    repo.findPatientIdBySourceId.mockResolvedValue(undefined);
+    repo.findPatientIdByMrn.mockResolvedValue(8);
 
-    expect(await validateVisitSync(message(), context, NOW)).toEqual({
-      success: false,
-      status: 422,
-      errors: ['No Patient matches source Patient 4512.'],
+    expect(await validateVisitSync(message(), context, NOW)).toMatchObject({
+      success: true,
+      data: { action: 'create', values: { patientId: 8 } },
     });
+    expect(repo.findPatientIdByMrn).toHaveBeenCalledWith('tenant-1', 'DH-1042');
   });
 
-  it('should reject a Source Visit with no MRN or visitDate before any lookup', async () => {
-    const data = sourceVisit({ mrn: null, visitDate: null });
+  it('should park a Source Visit whose Patient has not arrived, before any other lookup', async () => {
+    repo.findPatientIdBySourceId.mockResolvedValue(undefined);
+    const payload = message();
+
+    expect(await validateVisitSync(payload, context, NOW)).toEqual({
+      success: true,
+      data: {
+        action: 'park',
+        tenantId: 'tenant-1',
+        parked: { stamp: STAMP, message: payload, mrn: 'DH-1042', patientSourceId: 4512 },
+      },
+    });
+    expect(repo.findDoctorIdByRegistrationNumber).not.toHaveBeenCalled();
+  });
+
+  it('should park without an MRN lookup when the Source Visit has no MRN', async () => {
+    repo.findPatientIdBySourceId.mockResolvedValue(undefined);
+
+    expect(
+      await validateVisitSync(message({ data: sourceVisit({ mrn: null }) }), context, NOW)
+    ).toMatchObject({ success: true, data: { action: 'park', parked: { mrn: null } } });
+    expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
+  });
+
+  it('should reject a Source Visit with no visitDate before the other lookups', async () => {
+    const data = sourceVisit({ visitDate: null });
 
     expect(await validateVisitSync(message({ data }), context, NOW)).toEqual({
       success: false,
       status: 422,
-      errors: [
-        'Source Visit 901 has no visitDate.',
-        'Source Visit 901 has no MRN to match a Patient.',
-      ],
+      errors: ['Source Visit 901 has no visitDate.'],
     });
-    expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
+    expect(repo.findDoctorIdByRegistrationNumber).not.toHaveBeenCalled();
+  });
+
+  it('should complete an open Source Visit from an earlier day in the Tenant Time Zone', async () => {
+    const data = sourceVisit({ visitDate: '2026-12-07T09:30:00' });
+
+    expect(await validateVisitSync(message({ data }), context, NOW)).toMatchObject({
+      success: true,
+      data: {
+        values: {
+          status: 'COMPLETED',
+          visitDate: '2026-12-07',
+          completedAt: new Date('2026-12-07T05:30:00.000Z'),
+        },
+      },
+    });
   });
 
   it.each(['removed', 'merged'])('should plan to remove a known Visit on %s', async (operation) => {
@@ -314,12 +355,32 @@ describe('validateVisitSync', () => {
         stamp: { sourceId: 901, sourceVersion: 3, sourceHash: HASH },
       },
     });
-    expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
+    expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
   });
 
   it('should skip removing a Source Visit the EMR never received', async () => {
     expect(
       await validateVisitSync(message({ operation: 'removed', data: undefined }), context, NOW)
-    ).toEqual({ success: true, data: { action: 'skip', reason: 'not-found', sourceId: 901 } });
+    ).toEqual({
+      success: true,
+      data: { action: 'skip', reason: 'not-found', tenantId: 'tenant-1', stamp: STAMP },
+    });
+  });
+});
+
+describe('validateReleaseParkedVisits', () => {
+  it('should accept a positive Patient source id', () => {
+    expect(validateReleaseParkedVisits(4512, 'MF1234')).toEqual({
+      success: true,
+      data: { patientSourceId: 4512, mrn: 'MF1234' },
+    });
+  });
+
+  it('should reject a Patient source id that is not a positive integer', () => {
+    expect(validateReleaseParkedVisits(-1, null)).toEqual({
+      success: false,
+      errors: ['patientSourceId must be a positive integer.'],
+      status: 400,
+    });
   });
 });

@@ -61,20 +61,34 @@ export function localDateOf(local: string) {
   return local.slice(0, 10);
 }
 
+/** Today's calendar date (yyyy-MM-dd) in the Tenant Time Zone. */
+export function tenantToday(now: Date, timeZone: string) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
 /**
  * The Source System settles whether a Visit is cancelled or finished; while it is still open
  * the EMR owns its progress. An open Source Visit therefore never moves a Visit back from
  * In Consultation or Completed, which a Doctor reached here, and reopens a cancelled one.
+ *
+ * A Visit from an earlier day cannot still be waiting, so one the Source System left open is
+ * Completed, as the Dhathri import treats past Visits. Only today's Visits stay Active.
  */
 export function resolveSyncedStatus(
   source: SourceVisit,
-  existing: VisitStatus | null
+  existing: VisitStatus | null,
+  isPastVisit: boolean
 ): VisitStatus {
   if (source.isCancelled) {
     return 'CANCELLED';
   }
 
-  if (source.isEnded || source.isDischarged || source.isDoctorAssessmentDone) {
+  if (source.isEnded || source.isDischarged || source.isDoctorAssessmentDone || isPastVisit) {
     return 'COMPLETED';
   }
 

@@ -2,22 +2,22 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { CommandResult } from '@/app/api/lib/utils/types';
+import type { SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
 import { visitSyncRepository } from '../repository/visit-sync-repository';
-import type {
-  VisitSyncContext,
-  VisitSyncOutcome,
-  VisitSyncPlan,
-} from '../schemas/visit-sync-schema';
+import type { VisitSyncOutcome, VisitSyncPlan } from '../schemas/visit-sync-schema';
 import { validateVisitSync } from '../validator/visit-sync-validator';
 
-function messageSourceId(plan: VisitSyncPlan) {
-  return plan.action === 'skip' ? plan.sourceId : plan.stamp.sourceId;
+function planStamp(plan: VisitSyncPlan) {
+  return plan.action === 'park' ? plan.parked.stamp : plan.stamp;
 }
 
 async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
   switch (plan.action) {
     case 'skip':
-      return { outcome: 'skipped', sourceId: plan.sourceId, visitId: plan.visitId ?? null };
+      return { outcome: 'skipped', sourceId: plan.stamp.sourceId, visitId: plan.visitId ?? null };
+    case 'park':
+      await visitSyncRepository.parkVisit(plan.tenantId, plan.parked);
+      return { outcome: 'parked', sourceId: plan.parked.stamp.sourceId, visitId: null };
     case 'create': {
       const visitId = await visitSyncRepository.createSyncedVisit(
         plan.tenantId,
@@ -54,20 +54,26 @@ async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
   }
 }
 
-const CONFLICT_MESSAGES: Record<string, (sourceId: number) => string> = {
+// Conflicts that a second attempt can clear: two workers syncing one Source Visit, or two
+// writers allocating the same Visit Number or Queue Token.
+const RETRYABLE_CONFLICTS: Record<string, (sourceId: number) => string> = {
   visit_tenant_source_idx: (sourceId) =>
     `Source Visit ${sourceId} was synced concurrently. Please retry.`,
-  visit_active_patient_idx: (sourceId) =>
-    `Source Visit ${sourceId} would give its Patient a second Active Visit.`,
   visit_tenant_visit_number_idx: () => 'Visit Number allocation conflicted. Please retry.',
   visit_doctor_day_token_idx: () => 'Queue Token allocation conflicted. Please retry.',
   visit_unassigned_day_token_idx: () => 'Queue Token allocation conflicted. Please retry.',
 };
 
+// Conflicts with the Tenant's own data, which no retry changes (ADR 0031: one Active Visit).
+const PERMANENT_CONFLICTS: Record<string, (sourceId: number) => string> = {
+  visit_active_patient_idx: (sourceId) =>
+    `Source Visit ${sourceId} would give its Patient a second Active Visit.`,
+};
+
 /** Applies one Visit Sync message from the Source System to the Tenant's Visits. */
 export async function applyVisitSyncCommand(
   payload: unknown,
-  context: VisitSyncContext
+  context: SourceSyncContext
 ): Promise<CommandResult<VisitSyncOutcome>> {
   const validation = await validateVisitSync(payload, context);
 
@@ -75,18 +81,35 @@ export async function applyVisitSyncCommand(
     return validation;
   }
 
+  const plan = validation.data;
+
   try {
-    return { success: true, data: await applyPlan(validation.data) };
+    const outcome = await applyPlan(plan);
+
+    if (outcome.outcome !== 'parked') {
+      // A version of this Source Visit parked earlier is now settled by this one.
+      await visitSyncRepository.deleteParkedVisit(context.tenantId, planStamp(plan));
+    }
+
+    return { success: true, data: outcome };
   } catch (error) {
     const dbError = getDatabaseError(error);
-    const conflict =
-      dbError?.code === '23505' ? CONFLICT_MESSAGES[dbError.constraint ?? ''] : undefined;
+    const constraint = dbError?.code === '23505' ? (dbError.constraint ?? '') : '';
+    const sourceId = planStamp(plan).sourceId;
 
-    if (conflict) {
+    if (RETRYABLE_CONFLICTS[constraint]) {
       return {
         success: false,
-        errors: [conflict(messageSourceId(validation.data))],
+        errors: [RETRYABLE_CONFLICTS[constraint](sourceId)],
         status: StatusCodes.CONFLICT,
+      };
+    }
+
+    if (PERMANENT_CONFLICTS[constraint]) {
+      return {
+        success: false,
+        errors: [PERMANENT_CONFLICTS[constraint](sourceId)],
+        status: StatusCodes.UNPROCESSABLE_ENTITY,
       };
     }
 

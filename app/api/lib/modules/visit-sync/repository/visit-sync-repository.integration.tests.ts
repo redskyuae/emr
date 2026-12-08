@@ -7,12 +7,14 @@ import { db } from '@/app/db';
 import { admitSource as admitSourceTable } from '@/app/db/schema/admit-source';
 import { organization, user } from '@/app/db/schema/auth';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
+import { parkedSourceVisit as parkedSourceVisitTable } from '@/app/db/schema/parked-source-visit';
 import { patient as patientTable } from '@/app/db/schema/patient';
 import { specialty as specialtyTable } from '@/app/db/schema/specialty';
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
-import type { SourceStamp, SyncedVisitValues } from '../schemas/visit-sync-schema';
+import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
+import type { SyncedVisitValues } from '../schemas/visit-sync-schema';
 import { visitSyncRepository } from './visit-sync-repository';
 
 const tenantA = 'tenant-a-test';
@@ -44,12 +46,18 @@ async function createDoctor(tenantId: string, registrationNumber: string) {
   return doctor.id;
 }
 
-async function createPatient(tenantId: string, mrn: string, isDeleted = false) {
+async function createPatient(
+  tenantId: string,
+  mrn: string,
+  isDeleted = false,
+  sourceId: number | null = null
+) {
   const [patient] = await db
     .insert(patientTable)
     .values({
       tenantId,
       mrn,
+      sourceId,
       isDeleted,
       firstName: 'Asha',
       lastName: 'Rao',
@@ -110,6 +118,17 @@ beforeEach(async () => {
 });
 
 describe('visitSyncRepository lookups', () => {
+  it('should find a live Patient by source id within the Tenant only', async () => {
+    await createTenant(tenantB);
+    const synced = await createPatient(tenantA, 'MF3001', false, 4512);
+    await createPatient(tenantA, 'MF3002', true, 4513);
+    await createPatient(tenantB, 'MF3001', false, 4514);
+
+    expect(await visitSyncRepository.findPatientIdBySourceId(tenantA, 4512)).toBe(synced);
+    expect(await visitSyncRepository.findPatientIdBySourceId(tenantA, 4513)).toBeUndefined();
+    expect(await visitSyncRepository.findPatientIdBySourceId(tenantA, 4514)).toBeUndefined();
+  });
+
   it('should find a Patient by MRN case-insensitively within the Tenant only', async () => {
     const other = await createFixtures(tenantB);
     await createPatient(tenantA, 'DH-2000', true);
@@ -296,5 +315,77 @@ describe('visitSyncRepository writes', () => {
         .from(visitTable)
         .where(and(eq(visitTable.tenantId, tenantA), eq(visitTable.sourceId, 902)))
     ).toEqual([]);
+  });
+});
+
+async function readParked(tenantId: string) {
+  return db
+    .select({
+      sourceId: parkedSourceVisitTable.sourceId,
+      sourceVersion: parkedSourceVisitTable.sourceVersion,
+      message: parkedSourceVisitTable.message,
+    })
+    .from(parkedSourceVisitTable)
+    .where(eq(parkedSourceVisitTable.tenantId, tenantId));
+}
+
+function parked(sourceVersion: number, sourceHash = HASH_1, sourceId = 901) {
+  return {
+    stamp: stamp(sourceVersion, sourceHash, sourceId),
+    mrn: 'MF3001',
+    message: { sourceId, sourceVersion },
+    patientSourceId: 4512,
+  };
+}
+
+describe('visitSyncRepository parked Visits', () => {
+  it('should keep only the newest parked version of a Source Visit', async () => {
+    await visitSyncRepository.parkVisit(tenantA, parked(2));
+    await visitSyncRepository.parkVisit(tenantA, parked(1, HASH_2));
+    await visitSyncRepository.parkVisit(tenantA, parked(2, HASH_1));
+
+    expect(await readParked(tenantA)).toEqual([
+      { sourceId: 901, sourceVersion: 2, message: { sourceId: 901, sourceVersion: 2 } },
+    ]);
+
+    await visitSyncRepository.parkVisit(tenantA, parked(3));
+
+    expect(await readParked(tenantA)).toMatchObject([{ sourceVersion: 3 }]);
+  });
+
+  it('should find parked Visits by Patient source id or MRN, within the Tenant only', async () => {
+    await createTenant(tenantB);
+    await visitSyncRepository.parkVisit(tenantA, parked(1, HASH_1, 901));
+    await visitSyncRepository.parkVisit(tenantA, {
+      ...parked(1, HASH_1, 902),
+      patientSourceId: 9999,
+      mrn: 'mf3001',
+    });
+    await visitSyncRepository.parkVisit(tenantA, {
+      ...parked(1, HASH_1, 903),
+      patientSourceId: 7777,
+      mrn: 'MF7777',
+    });
+    await visitSyncRepository.parkVisit(tenantB, parked(1, HASH_1, 904));
+
+    const found = await visitSyncRepository.findParkedVisitsForPatient(tenantA, 4512, 'MF3001');
+
+    expect(found.map((row) => row.sourceId)).toEqual([901, 902]);
+    expect(
+      (await visitSyncRepository.findParkedVisitsForPatient(tenantA, 4512, null)).map(
+        (row) => row.sourceId
+      )
+    ).toEqual([901]);
+  });
+
+  it('should delete a parked Visit only up to the version that settled it', async () => {
+    await visitSyncRepository.parkVisit(tenantA, parked(3));
+
+    await visitSyncRepository.deleteParkedVisit(tenantA, stamp(2));
+    await visitSyncRepository.deleteParkedVisit(tenantB, stamp(9));
+    expect(await readParked(tenantA)).toHaveLength(1);
+
+    await visitSyncRepository.deleteParkedVisit(tenantA, stamp(3));
+    expect(await readParked(tenantA)).toEqual([]);
   });
 });

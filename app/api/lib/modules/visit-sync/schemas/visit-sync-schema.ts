@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+import {
+  flag,
+  optionalText,
+  sourceIdentifier,
+  sourceRecordSchema,
+  type SourceStamp,
+} from '../../source-sync/schemas/source-sync-schema';
 import type { VisitStatus } from '../../visit/schemas/visit-schema';
 
 // The Source System sends local Tenant wall-clock times with no offset, e.g. 2026-12-08T09:30:00.
@@ -35,28 +42,6 @@ function sourceDateTime(field: string) {
     .transform((value) => value ?? null);
 }
 
-function optionalText(field: string) {
-  return z
-    .string({ error: `${field} must be text.` })
-    .nullable()
-    .optional()
-    .transform((value) => {
-      const trimmed = value?.trim();
-      return trimmed ? trimmed : null;
-    });
-}
-
-function flag(field: string) {
-  return z.boolean({ error: `${field} must be true or false.` });
-}
-
-function sourceIdentifier(field: string) {
-  return z
-    .number({ error: `${field} must be a positive integer.` })
-    .int(`${field} must be a positive integer.`)
-    .positive(`${field} must be a positive integer.`);
-}
-
 // Only the Source Visit fields the EMR stores are validated. The Source System also sends
 // visitMode, visitClassification, clinicianName, department, patientClass, tokenNumber,
 // facilityCode, appointmentSourceId, doctorAppointmentSourceId, parentVisitSourceId and
@@ -85,38 +70,9 @@ const sourceVisitSchema = z.object(
 
 export type SourceVisit = z.infer<typeof sourceVisitSchema>;
 
-const envelopeFields = {
-  sourceId: sourceIdentifier('sourceId'),
-  sourceVersion: z
-    .number({ error: 'sourceVersion must be a non-negative integer.' })
-    .int('sourceVersion must be a non-negative integer.')
-    .nonnegative('sourceVersion must be a non-negative integer.'),
-  hash: z
-    .string({ error: 'hash must be 64 hexadecimal characters.' })
-    .regex(/^[0-9a-fA-F]{64}$/, 'hash must be 64 hexadecimal characters.')
-    .transform((value) => value.toLowerCase()),
-};
-
-export const visitSyncMessageSchema = z.discriminatedUnion(
-  'operation',
-  [
-    z.object({ ...envelopeFields, operation: z.literal('upsert'), data: sourceVisitSchema }),
-    z.object({ ...envelopeFields, operation: z.literal('removed') }),
-    z.object({
-      ...envelopeFields,
-      operation: z.literal('merged'),
-      mergedIntoSourceId: sourceIdentifier('mergedIntoSourceId'),
-    }),
-  ],
-  { error: 'operation must be upsert, removed or merged.' }
-);
+export const visitSyncMessageSchema = sourceRecordSchema(sourceVisitSchema);
 
 export type VisitSyncMessage = z.infer<typeof visitSyncMessageSchema>;
-
-export type VisitSyncContext = {
-  tenantId: string;
-  timeZone: string;
-};
 
 /** What the EMR holds for a Source Visit, deleted or not. */
 export type SyncedVisit = {
@@ -150,14 +106,23 @@ export type SyncedVisitValues = {
   consultationStartedAt: Date | null;
 };
 
-export type SourceStamp = {
-  sourceId: number;
-  sourceVersion: number;
-  sourceHash: string;
+/** A Source Visit whose Patient has not arrived yet, held until Patient Sync brings it in. */
+export type ParkedVisit = {
+  stamp: SourceStamp;
+  mrn: string | null;
+  message: unknown;
+  patientSourceId: number;
 };
 
 export type VisitSyncPlan =
-  | { action: 'skip'; reason: 'stale' | 'not-found'; sourceId: number; visitId?: number }
+  | {
+      action: 'skip';
+      reason: 'stale' | 'not-found';
+      tenantId: string;
+      stamp: SourceStamp;
+      visitId?: number;
+    }
+  | { action: 'park'; tenantId: string; parked: ParkedVisit }
   | { action: 'create'; tenantId: string; stamp: SourceStamp; values: SyncedVisitValues }
   | {
       action: 'update';
@@ -170,7 +135,7 @@ export type VisitSyncPlan =
   | { action: 'remove'; tenantId: string; stamp: SourceStamp; visitId: number };
 
 export type VisitSyncOutcome = {
-  outcome: 'created' | 'updated' | 'removed' | 'skipped';
+  outcome: 'created' | 'updated' | 'removed' | 'skipped' | 'parked';
   sourceId: number;
   visitId: number | null;
 };

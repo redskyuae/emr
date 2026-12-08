@@ -1,0 +1,201 @@
+# Source Sync
+
+Source Sync keeps the EMR's Patients and Visits in step with the Source System. The Source
+System publishes each change on Ably channels (for example `MVC:AyurvedicTest:patients` and
+`MVC:AyurvedicTest:visits`), and an Ably queue rule routes both into one Ably Queue. A
+long-running worker, `scripts/ably-source-sync-worker.ts`, consumes the queue over AMQP and
+applies every record to one Tenant:
+
+- Patients through **Patient Sync**, `applyPatientSyncCommand` (`app/api/lib/modules/patient-sync/`)
+- Visits through **Visit Sync**, `applyVisitSyncCommand` (`app/api/lib/modules/visit-sync/`)
+
+The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
+
+## Running the worker
+
+```bash
+bun run sync:source
+```
+
+| Variable                  | Required | Meaning                                                                                 |
+| ------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `ABLY_API_KEY`            | yes      | Ably key allowed to consume the queue (`<appId>.<keyId>:<secret>`)                      |
+| `ABLY_QUEUE_ENDPOINT`     | yes      | The queue's AMQP endpoint from the Ably dashboard, or just its host                     |
+| `ABLY_SYNC_QUEUE`         | yes      | Queue name, `<appId>:<queue>`                                                           |
+| `SOURCE_SYNC_TENANT_ID`   | yes      | Tenant the Patients and Visits belong to; its Tenant Time Zone reads times              |
+| `SOURCE_SYNC_CLIENT`      | no       | Only apply batches whose wrapper names this client; others go to the dead letter queue  |
+| `SOURCE_SYNC_LOG_PAYLOAD` | no       | `true` prints each batch's full content, Patient details included. Local debugging only |
+| `DATABASE_URL`            | yes      | The EMR database                                                                        |
+
+Run `bun run db:migrate` first: Source Sync needs migrations `0088_visit_source_sync` and
+`0089_patient_source_sync`.
+
+The worker holds a connection open, so it must run on a host that stays up (a VM, container
+or worker service). It cannot run on Vercel functions. It reconnects on its own after a dropped
+connection and exits with an error only if it cannot connect at all, so run it under a
+supervisor that restarts it. Run **one** worker per queue: Ably keeps a queue in order only for a
+single consumer, and the worker takes one batch at a time, one record at a time.
+
+### Checking that messages arrive
+
+The worker prints one JSON line per event:
+
+| `event`     | When                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| `started`   | The worker read its settings                                                               |
+| `consuming` | It is connected and listening on the queue. Nothing after this means the queue is empty    |
+| `received`  | A delivery arrived: its size, format (`enveloped` or `plain`) and whether it is a retry    |
+| `batch`     | A batch was applied: type, batch id, mode, counts per outcome and how the delivery settled |
+| `record`    | A record failed: its Source id, version, operation and the reason                          |
+| `stats`     | Every minute: totals for Patients, Visits and released Visits since the worker started     |
+
+These lines never contain the MRN or other Patient or Visit content. To see exactly what the
+Source System sends, run it locally once with `SOURCE_SYNC_LOG_PAYLOAD=true`: each batch then
+also prints a `payload` line with its records. That includes Patient details, so never turn it on
+in production or on a shared log. Bun's debugger shows the same lines in a browser console:
+
+```bash
+bun --inspect-wait scripts/ably-source-sync-worker.ts
+```
+
+## Message contract
+
+Each Ably message is one batch. Its data is a wrapper whose `body` is the batch as a JSON string:
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "client": "AyurvedicTest", // checked against SOURCE_SYNC_CLIENT when that is set
+  "type": "patients", // patients | visits
+  "sentAt": "2026-12-08T06:30:29.2687342Z",
+  "signature": null, // not checked yet: the Source System sends it empty
+  "body": "{\"schemaVersion\":1,\"batchId\":\"…\",\"sourceEpoch\":\"…\",\"mode\":\"backfill\",\"dryRun\":false,\"records\":[…]}",
+}
+```
+
+A batch with `dryRun: true` is acknowledged without applying anything. `mode` (`backfill` or
+`delta`) is logged only. Each record in `records` is one change:
+
+```jsonc
+{
+  "sourceId": 901, // the Source Patient's or Source Visit's id
+  "sourceVersion": 3, // grows with every change to the record
+  "hash": "<64 hex characters>", // content hash of data
+  "operation": "upsert", // upsert | removed | merged
+  "mergedIntoSourceId": null, // required when operation is merged
+  "data": {/* Source Patient or Source Visit, required when operation is upsert */},
+}
+```
+
+## How a record is applied
+
+These rules hold for both Patients and Visits:
+
+- **Ordering and repeats.** Each synced row stores `source_id`, `source_version` and
+  `source_hash`. A record is applied only when its version is higher than the stored one, or
+  equal with a different hash. Anything else is skipped, so any batch can be redelivered safely.
+- **removed / merged** soft-delete the row. A merged record continues as `mergedIntoSourceId`,
+  which arrives through its own upsert. A later upsert of a removed record restores the same row:
+  the unique indexes `patient_tenant_source_idx` and `visit_tenant_source_idx` include deleted
+  rows.
+
+### Patients
+
+An upsert creates the Patient, or updates the one with that `sourceId`. A Patient registered in
+the EMR under the same MRN, with no Source System link yet, is taken over rather than duplicated.
+An MRN that already belongs to a different Source Patient is refused. Patient Sync owns only the
+columns below; everything else on the Patient (blood group, Next of Kin, payment method…) stays as
+the EMR left it.
+
+| Source Patient field                   | EMR Patient                                                                                                                             |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `mrn`, else `tempMrn`                  | MRN (required). A Patient with only a `tempMrn` is registered as provisional                                                            |
+| `title`                                | Title (Mr, Mrs, Miss, Master, Baby, Ms, Dr); anything else is left empty                                                                |
+| `firstName`, `middleName`, `lastName`  | Names, cut to 100 characters. `firstName` is required; a missing `lastName` becomes `-`                                                 |
+| `genderCode`                           | M male, F female, O other; U or anything else unknown                                                                                   |
+| `dateOfBirth`                          | Date of birth                                                                                                                           |
+| `maritalStatusCode`                    | S single, M married, D divorced, W widowed, A or P other; NA and U leave it empty                                                       |
+| `mobile`                               | Phone, spaces removed (required)                                                                                                        |
+| `email`                                | Email, when it is a well-formed address                                                                                                 |
+| `address.full`, `address.city`         | Address line 1 and city                                                                                                                 |
+| `address.country`, `address.emirate`   | Country and state, matched by name or code; the emirate gives the country when it is unmatched                                          |
+| `nationality`, `religion`, `languages` | Matched by name or code, with a few aliases (Muslim → Islam, Hindu → Hinduism, Philippine → Filipino); the first known language is kept |
+| `emiratesId`                           | Emirates ID, digits only, when it is a real ID (784…); placeholders are left out (ADR 0042)                                             |
+| `passportNumber`, `uid`                | Passport number and UID                                                                                                                 |
+| `isVip`, `isActive`                    | VIP and active flags; a change of `isActive` stamps the deactivation or reactivation time                                               |
+
+A reference value the EMR does not know (a nationality missing from the master, say) is left
+empty rather than failing the Patient; add it to the master and the next change to that Patient
+fills it in. Not stored: `facilityCode`, `emiratesIdType`, `isDeceased`, `deceasedDate`.
+
+### Visits
+
+An upsert creates the Visit, or updates the one with that `sourceId`. A Visit created here gets
+the EMR's own Visit Number and Queue Token. The Source System's `visitNumber` goes to
+`legacy_visit_number` and its `tokenNumber` is not used.
+
+**Parked Visits.** A Visit's Patient is the one Patient Sync brought in under `patientSourceId`,
+or else a Patient already in the EMR with its `mrn`. When neither exists yet (the Source System
+does not send every Patient before their Visits), the Visit is held in `parked_source_visit` and
+the delivery is acknowledged. As soon as Patient Sync applies that Patient, its parked Visits are
+applied in the order they arrived. A parked Visit that still fails (an unknown Doctor, say) stays
+parked and is tried again the next time its Patient syncs.
+
+| Source Visit field                                             | EMR Visit                                                                           |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `patientSourceId`, else `mrn`                                  | Patient (parked until it exists)                                                    |
+| `clinicianLicense`                                             | Doctor with that registration number (required for an OPD Consultation, ADR 0049)   |
+| `visitType`                                                    | VisitType whose code, then name, matches; otherwise the Tenant's `OPD` VisitType    |
+| `admitSource`                                                  | Admit Source whose code or name matches; otherwise empty                            |
+| `visitDate`                                                    | Visit date and Check-in time, read in the Tenant Time Zone (required)               |
+| `purposeOfVisit`                                               | Purpose of Visit (`chief_complaint`, cut to 500 characters)                         |
+| `isCancelled`, `cancellationReason`                            | Cancelled status and reason                                                         |
+| `isEnded`, `isDischarged`, `isDoctorAssessmentDone`            | Completed status                                                                    |
+| `doctorAssessmentCompletedAt`, `visitEndDate`, `dischargeDate` | Completion time, first one present; `visitEndDate` also gives the cancellation time |
+
+The Source System decides whether a Visit is cancelled or finished. A Visit from an earlier day
+(in the Tenant Time Zone) that the Source System left open is Completed, as the Dhathri import
+treats past Visits: it cannot still be waiting. While today's Source Visit is open, the EMR owns
+its progress: an open upsert never moves a Visit back from In Consultation or Completed, and it
+reopens a Cancelled Visit as Checked In.
+
+Not stored yet: `visitMode`, `visitClassification`, `clinicianName`, `department`,
+`patientClass`, `tokenNumber`, `facilityCode`, `appointmentSourceId`,
+`doctorAppointmentSourceId`, `parentVisitSourceId`, `isTemporary`.
+
+## Failures
+
+Ably keeps each delivery in the queue until the worker settles it, by the worst record in it:
+
+| Result                                                                                                                                                 | What the worker does                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| Every record applied, skipped as stale, or parked                                                                                                      | Acknowledges it, and Ably removes it                          |
+| Retryable: the database threw, or conflicts outlasted three attempts                                                                                   | Waits 5 seconds and returns it to the queue to try again      |
+| Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
+
+Records already applied from a rejected or requeued batch are skipped as stale when it comes back.
+A delivery that stays unacknowledged while the worker is down waits in the queue for the queue's
+TTL (60 minutes by default). Past that, or when the queue is full, Ably moves it to the dead
+letter queue, which has a TTL of its own. To recover a failed record, fix the cause (add the
+Doctor, say) and have the Source System publish it again with a higher `sourceVersion`.
+
+## Ably setup
+
+The Source System owns the Ably app, the channels, the queue and its queue rule. The EMR team
+needs from it:
+
+1. An API key that can **subscribe to queues**: a resource of `[queue]*`, or this queue alone.
+   A key limited to channels (`*`, `MVC:*`) does not cover queues. Ably uses the key as the AMQP
+   login: the part before the colon is the user name and the part after it is the password. Set
+   it as `ABLY_API_KEY`.
+2. The queue name (`<appId>:<queue>`) for `ABLY_SYNC_QUEUE`, and its AMQP endpoint from the
+   queue's page in the Ably dashboard for `ABLY_QUEUE_ENDPOINT`. Queues are tied to one region,
+   so the host must be that region's.
+3. The queue rule's format: **JSON**, not MessagePack. The worker reads both enveloped and
+   non-enveloped messages.
+4. An agreement that `sourceVersion` grows with every change, and that Visit times are the
+   Tenant's local wall-clock time.
+
+Open questions for the Source System: what `sourceEpoch` means (the Patient and Visit batches
+carry different ones; if a new epoch restarts `sourceVersion`, later changes would be skipped as
+stale), and when `signature` will be filled in and how to check it.

@@ -6,6 +6,7 @@ import {
   resolveSyncedStatus,
   resolveTransitionTimes,
   tenantLocalToInstant,
+  tenantToday,
 } from './source-visit-mapping';
 
 function sourceVisit(overrides: Partial<SourceVisit> = {}): SourceVisit {
@@ -60,6 +61,15 @@ describe('tenantLocalToInstant', () => {
   });
 });
 
+describe('tenantToday', () => {
+  it('should give the calendar date in the Tenant Time Zone', () => {
+    const lateEvening = new Date('2026-12-08T21:30:00.000Z');
+
+    expect(tenantToday(lateEvening, 'Asia/Dubai')).toBe('2026-12-09');
+    expect(tenantToday(lateEvening, 'UTC')).toBe('2026-12-08');
+  });
+});
+
 describe('localDateOf', () => {
   it('should return the calendar date of a local time', () => {
     expect(localDateOf('2026-12-08T23:59:59')).toBe('2026-12-08');
@@ -68,7 +78,7 @@ describe('localDateOf', () => {
 
 describe('resolveSyncedStatus', () => {
   it('should cancel a cancelled Source Visit whatever its other flags', () => {
-    expect(resolveSyncedStatus(sourceVisit({ isCancelled: true, isEnded: true }), null)).toBe(
+    expect(resolveSyncedStatus(sourceVisit({ isCancelled: true, isEnded: true }), null, true)).toBe(
       'CANCELLED'
     );
   });
@@ -76,22 +86,29 @@ describe('resolveSyncedStatus', () => {
   it.each([{ isEnded: true }, { isDischarged: true }, { isDoctorAssessmentDone: true }])(
     'should complete a Source Visit with %o',
     (flags) => {
-      expect(resolveSyncedStatus(sourceVisit(flags), 'CHECKED_IN')).toBe('COMPLETED');
+      expect(resolveSyncedStatus(sourceVisit(flags), 'CHECKED_IN', false)).toBe('COMPLETED');
+    }
+  );
+
+  it.each([null, 'CHECKED_IN', 'IN_CONSULTATION', 'CANCELLED'] as const)(
+    'should complete an open Source Visit from an earlier day over %s',
+    (existing) => {
+      expect(resolveSyncedStatus(sourceVisit(), existing, true)).toBe('COMPLETED');
     }
   );
 
   it('should check in a new open Source Visit', () => {
-    expect(resolveSyncedStatus(sourceVisit(), null)).toBe('CHECKED_IN');
+    expect(resolveSyncedStatus(sourceVisit(), null, false)).toBe('CHECKED_IN');
   });
 
   it('should reopen a cancelled Visit when the Source Visit is open again', () => {
-    expect(resolveSyncedStatus(sourceVisit(), 'CANCELLED')).toBe('CHECKED_IN');
+    expect(resolveSyncedStatus(sourceVisit(), 'CANCELLED', false)).toBe('CHECKED_IN');
   });
 
   it.each(['CHECKED_IN', 'IN_CONSULTATION', 'COMPLETED'] as const)(
     'should keep the %s status the EMR reached while the Source Visit is open',
     (existing) => {
-      expect(resolveSyncedStatus(sourceVisit(), existing)).toBe(existing);
+      expect(resolveSyncedStatus(sourceVisit(), existing, false)).toBe(existing);
     }
   );
 });

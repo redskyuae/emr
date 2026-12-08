@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { sourceRecordSchema, sourceSyncBatchSchema } from './source-sync-schema';
+
+const HASH = 'A'.repeat(64);
+
+function wrapper(body: unknown, overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    client: ' AyurvedicTest ',
+    type: 'patients',
+    sentAt: '2026-12-08T06:30:29.2687342Z',
+    signature: '',
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+    ...overrides,
+  };
+}
+
+const batch = {
+  schemaVersion: 1,
+  batchId: 'b-1',
+  sourceEpoch: '0d889dbd-da3c-4ab7-846f-de5691413ce7',
+  mode: 'backfill',
+  dryRun: false,
+  records: [{ sourceId: 1 }, { sourceId: 2 }],
+};
+
+const errorsOf = (value: unknown) => {
+  const result = sourceSyncBatchSchema.safeParse(value);
+  return result.success ? [] : result.error.issues.map((issue) => issue.message);
+};
+
+describe('sourceSyncBatchSchema', () => {
+  it('should unwrap the JSON body into the batch, keeping records unvalidated', () => {
+    expect(sourceSyncBatchSchema.parse(wrapper(batch))).toEqual({
+      type: 'patients',
+      client: 'AyurvedicTest',
+      batchId: 'b-1',
+      mode: 'backfill',
+      dryRun: false,
+      records: [{ sourceId: 1 }, { sourceId: 2 }],
+    });
+  });
+
+  it('should reject a type other than patients or visits', () => {
+    expect(errorsOf(wrapper(batch, { type: 'appointments' }))).toEqual([
+      'type must be patients or visits.',
+    ]);
+  });
+
+  it('should reject a body that is not JSON', () => {
+    expect(errorsOf(wrapper('{not json'))).toEqual(['body is not valid JSON.']);
+  });
+
+  it('should reject a body that is not a batch', () => {
+    expect(errorsOf(wrapper({ ...batch, records: 'none', dryRun: 'no' }))).toEqual([
+      'dryRun must be true or false.',
+      'records must be a list.',
+    ]);
+  });
+
+  it('should reject a message that is not a wrapper object', () => {
+    expect(errorsOf('patients')).toEqual(['The message must be a Source Sync batch.']);
+  });
+});
+
+describe('sourceRecordSchema', () => {
+  const schema = sourceRecordSchema(z.object({ name: z.string() }));
+
+  it('should parse an upsert and lower-case its hash', () => {
+    expect(
+      schema.parse({
+        sourceId: 7,
+        sourceVersion: 0,
+        hash: HASH,
+        operation: 'upsert',
+        mergedIntoSourceId: null,
+        data: { name: 'x' },
+      })
+    ).toEqual({
+      sourceId: 7,
+      sourceVersion: 0,
+      hash: 'a'.repeat(64),
+      operation: 'upsert',
+      data: { name: 'x' },
+    });
+  });
+
+  it('should require mergedIntoSourceId on a merge', () => {
+    const result = schema.safeParse({
+      sourceId: 7,
+      sourceVersion: 1,
+      hash: HASH,
+      operation: 'merged',
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it('should reject an unknown operation', () => {
+    const result = schema.safeParse({ sourceId: 7, sourceVersion: 1, hash: HASH, operation: 'x' });
+
+    expect(result.success ? [] : result.error.issues.map((issue) => issue.message)).toEqual([
+      'operation must be upsert, removed or merged.',
+    ]);
+  });
+});

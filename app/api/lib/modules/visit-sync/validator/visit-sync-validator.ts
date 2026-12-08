@@ -2,15 +2,18 @@ import { StatusCodes } from 'http-status-codes';
 
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
+import {
+  sourceIdentifier,
+  type SourceStamp,
+  type SourceSyncContext,
+} from '../../source-sync/schemas/source-sync-schema';
 import { visitTypeRequiresDoctor } from '../../visit/visit-doctor-requirement';
 import { visitSyncRepository } from '../repository/visit-sync-repository';
 import {
   visitSyncMessageSchema,
-  type SourceStamp,
   type SourceVisit,
   type SyncedVisit,
   type SyncedVisitValues,
-  type VisitSyncContext,
   type VisitSyncPlan,
 } from '../schemas/visit-sync-schema';
 import {
@@ -18,6 +21,7 @@ import {
   resolveSyncedStatus,
   resolveTransitionTimes,
   tenantLocalToInstant,
+  tenantToday,
 } from './source-visit-mapping';
 
 // The Visit Type a Source Visit takes when its visitType names none of the Tenant's.
@@ -55,30 +59,31 @@ async function resolveVisitType(tenantId: string, value: string | null) {
   );
 }
 
+// The Patient a Source Visit belongs to: the one Patient Sync brought in under its source id,
+// or else a Patient already in the EMR with its MRN.
+async function resolvePatientId(tenantId: string, source: SourceVisit) {
+  return (
+    (await visitSyncRepository.findPatientIdBySourceId(tenantId, source.patientSourceId)) ??
+    (source.mrn ? await visitSyncRepository.findPatientIdByMrn(tenantId, source.mrn) : undefined)
+  );
+}
+
 async function resolveSyncedValues(
   sourceId: number,
   source: SourceVisit,
+  patientId: number,
   existing: SyncedVisit | undefined,
-  context: VisitSyncContext,
+  context: SourceSyncContext,
   now: Date
 ): Promise<ValidationResult<SyncedVisitValues>> {
   const { tenantId, timeZone } = context;
   const errors: string[] = [];
 
   if (source.visitDate === null) {
-    errors.push(`Source Visit ${sourceId} has no visitDate.`);
+    return unprocessable([`Source Visit ${sourceId} has no visitDate.`]);
   }
 
-  if (source.mrn === null) {
-    errors.push(`Source Visit ${sourceId} has no MRN to match a Patient.`);
-  }
-
-  if (errors.length > 0 || source.visitDate === null || source.mrn === null) {
-    return unprocessable(errors);
-  }
-
-  const [patientId, doctorId, visitType, admitSourceId] = await Promise.all([
-    visitSyncRepository.findPatientIdByMrn(tenantId, source.mrn),
+  const [doctorId, visitType, admitSourceId] = await Promise.all([
     source.clinicianLicense
       ? visitSyncRepository.findDoctorIdByRegistrationNumber(tenantId, source.clinicianLicense)
       : Promise.resolve(undefined),
@@ -87,10 +92,6 @@ async function resolveSyncedValues(
       ? visitSyncRepository.findAdmitSourceIdByCodeOrName(tenantId, source.admitSource)
       : Promise.resolve(undefined),
   ]);
-
-  if (patientId === undefined) {
-    errors.push(`No Patient matches source Patient ${source.patientSourceId}.`);
-  }
 
   if (!visitType) {
     errors.push(
@@ -105,11 +106,13 @@ async function resolveSyncedValues(
     );
   }
 
-  if (errors.length > 0 || patientId === undefined || !visitType) {
+  if (errors.length > 0 || !visitType) {
     return unprocessable(errors);
   }
 
-  const status = resolveSyncedStatus(source, existing?.status ?? null);
+  const visitDate = localDateOf(source.visitDate);
+  const isPastVisit = visitDate < tenantToday(now, timeZone);
+  const status = resolveSyncedStatus(source, existing?.status ?? null, isPastVisit);
   const checkedInAt = tenantLocalToInstant(source.visitDate, timeZone);
 
   return {
@@ -120,7 +123,7 @@ async function resolveSyncedValues(
       checkedInAt,
       doctorId: doctorId ?? null,
       visitTypeId: visitType.id,
-      visitDate: localDateOf(source.visitDate),
+      visitDate,
       admitSourceId: admitSourceId ?? null,
       legacyVisitNumber: source.visitNumber,
       chiefComplaint: clip(source.purposeOfVisit, CHIEF_COMPLAINT_MAX),
@@ -133,11 +136,12 @@ async function resolveSyncedValues(
 
 /**
  * Turns one Visit Sync message into what to write. Stale and repeated messages become a
- * skip, so the Source System may redeliver any message safely.
+ * skip, so the Source System may redeliver any message safely. A Source Visit whose Patient
+ * has not arrived yet is parked, to be applied when Patient Sync brings the Patient in.
  */
 export async function validateVisitSync(
   payload: unknown,
-  context: VisitSyncContext,
+  context: SourceSyncContext,
   now = new Date()
 ): Promise<ValidationResult<VisitSyncPlan>> {
   const parsed = visitSyncMessageSchema.safeParse(payload);
@@ -162,7 +166,7 @@ export async function validateVisitSync(
   if (existing && isStale(existing, stamp)) {
     return {
       success: true,
-      data: { action: 'skip', reason: 'stale', sourceId: message.sourceId, visitId: existing.id },
+      data: { action: 'skip', reason: 'stale', tenantId, stamp, visitId: existing.id },
     };
   }
 
@@ -170,13 +174,35 @@ export async function validateVisitSync(
     // A merged Source Visit lives on as mergedIntoSourceId, whose own upsert carries it here.
     return existing
       ? { success: true, data: { action: 'remove', tenantId, stamp, visitId: existing.id } }
-      : {
-          success: true,
-          data: { action: 'skip', reason: 'not-found', sourceId: message.sourceId },
-        };
+      : { success: true, data: { action: 'skip', reason: 'not-found', tenantId, stamp } };
   }
 
-  const values = await resolveSyncedValues(message.sourceId, message.data, existing, context, now);
+  const patientId = await resolvePatientId(tenantId, message.data);
+
+  if (patientId === undefined) {
+    return {
+      success: true,
+      data: {
+        action: 'park',
+        tenantId,
+        parked: {
+          stamp,
+          message: payload,
+          mrn: message.data.mrn,
+          patientSourceId: message.data.patientSourceId,
+        },
+      },
+    };
+  }
+
+  const values = await resolveSyncedValues(
+    message.sourceId,
+    message.data,
+    patientId,
+    existing,
+    context,
+    now
+  );
 
   if (!values.success) {
     return values;
@@ -200,4 +226,24 @@ export async function validateVisitSync(
         existing.visitDate !== values.data.visitDate,
     },
   };
+}
+
+const releaseInputSchema = sourceIdentifier('patientSourceId');
+
+/** Checks the Patient whose parked Source Visits are about to be applied. */
+export function validateReleaseParkedVisits(
+  patientSourceId: unknown,
+  mrn: string | null
+): ValidationResult<{ patientSourceId: number; mrn: string | null }> {
+  const parsed = releaseInputSchema.safeParse(patientSourceId);
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      errors: formatValidationErrors(parsed.error),
+      status: StatusCodes.BAD_REQUEST,
+    };
+  }
+
+  return { success: true, data: { patientSourceId: parsed.data, mrn } };
 }

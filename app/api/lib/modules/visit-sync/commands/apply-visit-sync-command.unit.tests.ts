@@ -7,6 +7,8 @@ import { applyVisitSyncCommand } from './apply-visit-sync-command';
 
 vi.mock('../repository/visit-sync-repository', () => ({
   visitSyncRepository: {
+    parkVisit: vi.fn(),
+    deleteParkedVisit: vi.fn(),
     createSyncedVisit: vi.fn(),
     updateSyncedVisit: vi.fn(),
     removeSyncedVisit: vi.fn(),
@@ -43,18 +45,37 @@ describe('applyVisitSyncCommand', () => {
     expect(repo.createSyncedVisit).not.toHaveBeenCalled();
     expect(repo.updateSyncedVisit).not.toHaveBeenCalled();
     expect(repo.removeSyncedVisit).not.toHaveBeenCalled();
+    expect(repo.parkVisit).not.toHaveBeenCalled();
+    expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
   });
 
-  it('should report a skip without writing', async () => {
+  it('should report a skip without writing, clearing an older parked version', async () => {
     validate.mockResolvedValue({
       success: true,
-      data: { action: 'skip', reason: 'stale', sourceId: 901, visitId: 55 },
+      data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp, visitId: 55 },
     });
 
     expect(await applyVisitSyncCommand({}, context)).toEqual({
       success: true,
       data: { outcome: 'skipped', sourceId: 901, visitId: 55 },
     });
+    expect(repo.createSyncedVisit).not.toHaveBeenCalled();
+    expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
+  });
+
+  it('should park a Source Visit whose Patient has not arrived, keeping it parked', async () => {
+    const parked = { stamp, mrn: 'MF1234', message: { sourceId: 901 }, patientSourceId: 4512 };
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'park', tenantId: 'tenant-1', parked },
+    });
+
+    expect(await applyVisitSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'parked', sourceId: 901, visitId: null },
+    });
+    expect(repo.parkVisit).toHaveBeenCalledWith('tenant-1', parked);
+    expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
     expect(repo.createSyncedVisit).not.toHaveBeenCalled();
   });
 
@@ -70,6 +91,7 @@ describe('applyVisitSyncCommand', () => {
       data: { outcome: 'created', sourceId: 901, visitId: 70 },
     });
     expect(repo.createSyncedVisit).toHaveBeenCalledWith('tenant-1', stamp, values);
+    expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
   });
 
   it('should update a known Visit', async () => {
@@ -130,13 +152,26 @@ describe('applyVisitSyncCommand', () => {
     expect(repo.removeSyncedVisit).toHaveBeenCalledWith('tenant-1', 55, stamp);
   });
 
+  it('should map a second Active Visit to a permanent unprocessable failure', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'create', tenantId: 'tenant-1', stamp, values },
+    });
+    repo.createSyncedVisit.mockRejectedValue(uniqueViolation('visit_active_patient_idx'));
+
+    expect(await applyVisitSyncCommand({}, context)).toEqual({
+      success: false,
+      errors: ['Source Visit 901 would give its Patient a second Active Visit.'],
+      status: 422,
+    });
+  });
+
   it.each([
     ['visit_tenant_source_idx', 'Source Visit 901 was synced concurrently. Please retry.'],
-    ['visit_active_patient_idx', 'Source Visit 901 would give its Patient a second Active Visit.'],
     ['visit_tenant_visit_number_idx', 'Visit Number allocation conflicted. Please retry.'],
     ['visit_doctor_day_token_idx', 'Queue Token allocation conflicted. Please retry.'],
     ['visit_unassigned_day_token_idx', 'Queue Token allocation conflicted. Please retry.'],
-  ])('should map a %s violation to a conflict', async (constraint, error) => {
+  ])('should map a %s violation to a retryable conflict', async (constraint, error) => {
     validate.mockResolvedValue({
       success: true,
       data: { action: 'create', tenantId: 'tenant-1', stamp, values },
