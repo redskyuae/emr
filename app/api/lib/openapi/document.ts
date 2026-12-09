@@ -5914,7 +5914,7 @@ export const openApiDocument = {
             content: {
               'application/json': {
                 schema: {
-                  oneOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
+                  anyOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
                 },
                 examples: {
                   invalidProcedureTime: {

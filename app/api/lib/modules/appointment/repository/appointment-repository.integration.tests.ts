@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/app/db';
 import {
@@ -1512,6 +1512,142 @@ describe('Appointment repository', () => {
       success: false,
       outcome: 'potential-patient-match',
       patientMatches: [{ id: fixtures.patient.id, firstName: 'Asha', lastName: 'Rao' }],
+    });
+  });
+
+  describe('booking for the current time', () => {
+    // Fixture DoctorSlots run 09:00-10:00 on 31-12-2099 in 15-minute slots; the Tenant
+    // time zone is Asia/Kolkata (UTC+05:30).
+    function setTenantTime(time: string) {
+      vi.setSystemTime(new Date(`2099-12-31T${time}:00+05:30`));
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      setTenantTime('09:07');
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should create a Consultation starting with the Doctor slot in progress', async () => {
+      const fixtures = await createFixtures();
+
+      await expect(
+        appointmentRepository.createAppointment(
+          appointmentData(fixtures, { slotTimes: ['09:00', '09:15'] })
+        )
+      ).resolves.toMatchObject({
+        success: true,
+        data: {
+          slots: [
+            { slotTime: '09:00', status: 'Booked' },
+            { slotTime: '09:15', status: 'Booked' },
+          ],
+        },
+      });
+    });
+
+    it('should reject a Consultation starting with a Doctor slot that has ended', async () => {
+      const fixtures = await createFixtures();
+
+      setTenantTime('09:20');
+      await expect(
+        appointmentRepository.createAppointment(
+          appointmentData(fixtures, { slotTimes: ['09:00', '09:15'] })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:15');
+      await expect(
+        appointmentRepository.createAppointment(appointmentData(fixtures, { slotTimes: ['09:00'] }))
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+      await expect(
+        appointmentRepository.createAppointment(appointmentData(fixtures, { slotTimes: ['09:15'] }))
+      ).resolves.toMatchObject({ success: true, data: { slots: [{ slotTime: '09:15' }] } });
+    });
+
+    it('should create a Procedure only from the current 15-minute time slot onwards', async () => {
+      const fixtures = await createFixtures();
+      const plan = await createExistingPlan(fixtures);
+
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '08:45', endTime: '09:30' })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:15');
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '09:00', endTime: '09:45' })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:07');
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '09:00', endTime: '09:45' })
+        )
+      ).resolves.toMatchObject({ success: true, data: { startTime: '09:00', endTime: '09:45' } });
+    });
+
+    it('should reschedule a Consultation into the Doctor slot in progress but not an ended one', async () => {
+      const fixtures = await createFixtures();
+      const created = await appointmentRepository.createAppointment(
+        appointmentData(fixtures, { slotTimes: ['09:45'] })
+      );
+      if (!created.success) throw new Error('appointment creation failed');
+      const reschedule = (slotTimes: string[]) =>
+        appointmentRepository.rescheduleAppointment({
+          id: created.data.id,
+          tenantId: fixtures.tenantId,
+          timeZone: 'Asia/Kolkata',
+          bookingPath: 'CONSULTATION',
+          rescheduleReason: 'Patient arrived early',
+          doctorId: fixtures.doctorId,
+          slotDate: '2099-12-31',
+          doctorRotaId: fixtures.rotaId,
+          slotTimes,
+        });
+
+      setTenantTime('09:15');
+      await expect(reschedule(['09:00'])).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+      await expect(reschedule(['09:15'])).resolves.toMatchObject({
+        success: true,
+        data: { slots: [{ slotTime: '09:15', status: 'Booked' }] },
+      });
+    });
+
+    it('should reschedule a Procedure into the current time slot but not an ended one', async () => {
+      const fixtures = await createFixtures();
+      const plan = await createExistingPlan(fixtures);
+      const created = await appointmentRepository.createAppointment(procedureData(fixtures, plan));
+      if (!created.success) throw new Error('appointment creation failed');
+      const reschedule = (startTime: string, endTime: string) =>
+        appointmentRepository.rescheduleAppointment({
+          id: created.data.id,
+          tenantId: fixtures.tenantId,
+          timeZone: 'Asia/Kolkata',
+          bookingPath: 'PROCEDURE',
+          rescheduleReason: 'Patient arrived early',
+          slotDate: '2099-12-31',
+          startTime,
+          endTime,
+        });
+
+      await expect(reschedule('08:45', '09:30')).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+      await expect(reschedule('09:00', '09:45')).resolves.toMatchObject({
+        success: true,
+        data: { startTime: '09:00', endTime: '09:45' },
+      });
     });
   });
 

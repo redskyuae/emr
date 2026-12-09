@@ -193,6 +193,53 @@ describe('rescheduleAppointmentCommand', () => {
     });
   });
 
+  it('should map a Consultation moved to a Doctor slot that has ended to a past-slot error', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: {
+        id: 10,
+        tenantId: 'tenant-1',
+        timeZone: 'Asia/Kolkata',
+        previousDoctorId: null,
+        bookingPath: 'CONSULTATION',
+        rescheduleReason: 'Patient arrived early',
+        doctorId: 2,
+        slotDate: '2026-07-16',
+        doctorRotaId: 8,
+        slotTimes: ['09:00'],
+      },
+    });
+    repo.rescheduleAppointment.mockResolvedValue({ success: false, outcome: 'slot-past' });
+
+    await expect(rescheduleAppointmentCommand('10', {}, 'tenant-1')).resolves.toEqual({
+      success: false,
+      errors: ['Selected Doctor slots cannot be in the past.'],
+    });
+  });
+
+  it('should map a Procedure moved to a time slot that has ended to a past-slot error', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: {
+        id: 10,
+        tenantId: 'tenant-1',
+        timeZone: 'Asia/Kolkata',
+        previousDoctorId: null,
+        bookingPath: 'PROCEDURE',
+        rescheduleReason: 'Patient arrived early',
+        slotDate: '2026-07-16',
+        startTime: '09:00',
+        endTime: '10:00',
+      },
+    });
+    repo.rescheduleAppointment.mockResolvedValue({ success: false, outcome: 'slot-past' });
+
+    await expect(rescheduleAppointmentCommand('10', {}, 'tenant-1')).resolves.toEqual({
+      success: false,
+      errors: ['Procedure time cannot be in the past.'],
+    });
+  });
+
   it('should rethrow unknown repository errors', async () => {
     const error = new Error('database unavailable');
     validate.mockResolvedValue({

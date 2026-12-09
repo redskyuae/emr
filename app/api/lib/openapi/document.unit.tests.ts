@@ -556,3 +556,21 @@ describe('OpenAPI User Audit contract', () => {
     );
   });
 });
+
+describe('OpenAPI Appointment contracts', () => {
+  it('should let the past-slot validation examples match the Create Appointment 400 schema', () => {
+    const content =
+      openApiDocument.paths['/api/v1/appointments'].post.responses['400'].content[
+        'application/json'
+      ];
+
+    expect(content.schema).toHaveProperty('anyOf');
+    expect(content.schema).not.toHaveProperty('oneOf');
+    expect(content.examples.pastDoctorSlots.value.errors).toEqual([
+      'Selected Doctor slots cannot be in the past.',
+    ]);
+    expect(content.examples.pastProcedureTime.value.errors).toEqual([
+      'Procedure time cannot be in the past.',
+    ]);
+  });
+});
