@@ -5849,7 +5849,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Create Appointment',
         description:
-          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment.',
+          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment. Appointments may be booked for the current time: the Doctor slot in progress, or for a Procedure the 15-minute time slot holding the current time in the Tenant Time Zone, is still bookable, and only a slot that has already ended is rejected as past.',
         security: [{ cookieAuth: [] }],
         requestBody: {
           required: true,
@@ -5910,7 +5910,7 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request shape or values are invalid, including a Procedure end time that is not after its start time.',
+              'The request shape or values are invalid, including a Procedure end time that is not after its start time, or Doctor slots or a Procedure time slot that have already ended.',
             content: {
               'application/json': {
                 schema: {
@@ -5922,6 +5922,20 @@ export const openApiDocument = {
                     value: {
                       message: 'Validation failed',
                       errors: ['End time must be after start time'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
                     },
                   },
                 },
@@ -9484,7 +9498,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Reschedule Appointment',
         description:
-          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. A successful reschedule returns the Appointment to the system Scheduled status. Requires `appointment:reschedule`.',
+          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. As when booking, the Appointment may be moved to the current time slot but not to one that has already ended. A successful reschedule returns the Appointment to the system Scheduled status. Requires `appointment:reschedule`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: {
@@ -9512,11 +9526,35 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request is missing a Rescheduling reason, invalid, unchanged, in the past, or selects non-consecutive DoctorSlots.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Validation failed',
-              errors: ['Rescheduling reason is required'],
-            }),
+              'The request is missing a Rescheduling reason, invalid, unchanged, moves to Doctor slots or a Procedure time slot that have already ended, or selects non-consecutive DoctorSlots.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  missingReason: {
+                    summary: 'Missing Rescheduling reason',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Rescheduling reason is required'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
+                    },
+                  },
+                },
+              },
+            },
           },
           '401': responseRef('Unauthorized'),
           '403': permissionForbiddenResponse('appointment:reschedule'),

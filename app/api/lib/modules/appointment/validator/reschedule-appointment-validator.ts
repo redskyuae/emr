@@ -11,7 +11,11 @@ import {
   rescheduleAppointmentSchema,
   type ValidatedRescheduleAppointmentData,
 } from '../schemas/appointment-schema';
-import { isFutureSlotSelection, isValidSlotSelection } from '../schemas/appointment-slot';
+import {
+  isCurrentOrFutureProcedureTime,
+  isCurrentOrFutureSlotSelection,
+  isValidSlotSelection,
+} from '../schemas/appointment-slot';
 
 export async function validateRescheduleAppointment(
   id: unknown,
@@ -102,13 +106,13 @@ export async function validateRescheduleAppointment(
 
   if (
     payloadResult.data.bookingPath === 'PROCEDURE' &&
-    !isFutureSlotSelection(
+    !isCurrentOrFutureProcedureTime(
       payloadResult.data.slotDate,
       payloadResult.data.startTime,
       tenant.timeZone
     )
   ) {
-    return { success: false, errors: ['Procedure time must be in the future.'] };
+    return { success: false, errors: ['Procedure time cannot be in the past.'] };
   }
 
   if (payloadResult.data.bookingPath === 'CONSULTATION') {
@@ -135,13 +139,14 @@ export async function validateRescheduleAppointment(
     }
 
     if (
-      !isFutureSlotSelection(
+      !isCurrentOrFutureSlotSelection(
         payloadResult.data.slotDate,
         payloadResult.data.slotTimes[0],
+        slotContext.durationMinutes,
         tenant.timeZone
       )
     ) {
-      return { success: false, errors: ['Selected Doctor slots must be in the future.'] };
+      return { success: false, errors: ['Selected Doctor slots cannot be in the past.'] };
     }
 
     const reserved = await appointmentRepository.getReservedSlotTimes(

@@ -68,12 +68,49 @@ export function tenantLocalDateTime(now: Date, timeZone: string) {
   };
 }
 
-export function isFutureSlotSelection(
+// Procedure start times are offered in steps of this many minutes (see `getProcedureStartTimes`),
+// so the step holding the current time is the Procedure's current time slot.
+const PROCEDURE_START_TIME_STEP_MINUTES = 15;
+
+// A slot is in the past only once it has ended: the slot in progress is the current time slot
+// and stays bookable, so staff can book an Appointment for the current time.
+function isCurrentOrFutureSlot(
+  slotDate: string,
+  startTime: string,
+  durationMinutes: number,
+  timeZone: string,
+  now: Date
+) {
+  const local = tenantLocalDateTime(now, timeZone);
+
+  if (slotDate !== local.date) {
+    return slotDate > local.date;
+  }
+
+  return minutesFromTime(startTime) + durationMinutes > minutesFromTime(local.time);
+}
+
+export function isCurrentOrFutureSlotSelection(
   slotDate: string,
   firstSlotTime: string,
+  durationMinutes: number,
   timeZone: string,
   now = new Date()
 ) {
-  const local = tenantLocalDateTime(now, timeZone);
-  return `${slotDate}T${firstSlotTime}` > `${local.date}T${local.time}`;
+  return isCurrentOrFutureSlot(slotDate, firstSlotTime, durationMinutes, timeZone, now);
+}
+
+export function isCurrentOrFutureProcedureTime(
+  slotDate: string,
+  startTime: string,
+  timeZone: string,
+  now = new Date()
+) {
+  return isCurrentOrFutureSlot(
+    slotDate,
+    startTime,
+    PROCEDURE_START_TIME_STEP_MINUTES,
+    timeZone,
+    now
+  );
 }

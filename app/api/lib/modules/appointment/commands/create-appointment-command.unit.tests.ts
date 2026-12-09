@@ -213,7 +213,7 @@ describe('createAppointmentCommand', () => {
 
     await expect(createAppointmentCommand({}, 'tenant-1')).resolves.toEqual({
       success: false,
-      errors: ['Procedure time must be in the future.'],
+      errors: ['Procedure time cannot be in the past.'],
     });
   });
 
