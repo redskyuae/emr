@@ -1593,7 +1593,7 @@ describe('Appointment repository', () => {
       ).resolves.toMatchObject({ success: true, data: { startTime: '09:00', endTime: '09:45' } });
     });
 
-    it('should reschedule a Consultation into the Doctor slot in progress but not an ended one', async () => {
+    it('should reschedule a Consultation into a Doctor slot in progress or starting now, but not an ended one', async () => {
       const fixtures = await createFixtures();
       const created = await appointmentRepository.createAppointment(
         appointmentData(fixtures, { slotTimes: ['09:45'] })
@@ -1612,11 +1612,25 @@ describe('Appointment repository', () => {
           slotTimes,
         });
 
+      setTenantTime('09:20');
+      await expect(reschedule(['09:00'])).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
       setTenantTime('09:15');
       await expect(reschedule(['09:00'])).resolves.toEqual({
         success: false,
         outcome: 'slot-past',
       });
+
+      setTenantTime('09:07');
+      await expect(reschedule(['09:00'])).resolves.toMatchObject({
+        success: true,
+        data: { slots: [{ slotTime: '09:00', status: 'Booked' }] },
+      });
+
+      setTenantTime('09:15');
       await expect(reschedule(['09:15'])).resolves.toMatchObject({
         success: true,
         data: { slots: [{ slotTime: '09:15', status: 'Booked' }] },
@@ -1644,6 +1658,14 @@ describe('Appointment repository', () => {
         success: false,
         outcome: 'slot-past',
       });
+
+      setTenantTime('09:15');
+      await expect(reschedule('09:00', '09:45')).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
+      setTenantTime('09:07');
       await expect(reschedule('09:00', '09:45')).resolves.toMatchObject({
         success: true,
         data: { startTime: '09:00', endTime: '09:45' },
