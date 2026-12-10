@@ -118,7 +118,7 @@ sense as a visible one.
 | `$pageview` / `$pageleave` | every page change (path, not query) | the common properties, `is_demo_page`                                                                   |
 | `sign_in_failed`           | the sign-in request is rejected     | `status`, `failure_kind`: `invalid_credentials`, `no_active_tenant`, `multiple_active_tenants`, `other` |
 | `signup_failed`            | the signup request is rejected      | `status`, `failure_kind`: `validation`, `conflict`, `other`                                             |
-| `signed_out`               | just before identity is cleared     | `trigger`: `user`, `stale_tab`, `session_expired`, `tab_storage_unavailable`                            |
+| `signed_out`               | just before identity is cleared     | `trigger`: `user`, `stale_tab`, `idle_timeout`, `session_expired`, `tab_storage_unavailable`            |
 
 `tab_storage_unavailable` is the login or signup form ending the Session it just created because the
 browser blocks tab storage (see the tab marker rules in `CLAUDE.md`).
@@ -279,11 +279,11 @@ sent.
 
 #### Consultation (`/visits/[id]`)
 
-| Event                             | When                                      | Properties                                                                                                                                          |
-| --------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consultation_step_viewed`        | the consultation step (`?step=`) is shown | `step`, `previous_step`: `subjective`, `objective`, `assessment`, `plan`, `review`; `seconds_on_previous_step`; `visit_status`; `is_ayurveda_brand` |
-| `consultation_complete_opened`    | the complete-Visit dialog opens           | `outstanding_item_count`, `outstanding_kinds`: `unsaved_consultation`, `no_vital_signs`, `no_clinical_note`, `draft_clinical_notes`, `no_invoice`   |
-| `consultation_complete_dismissed` | the dialog closes without completing      | `outstanding_item_count` (as when it opened)                                                                                                        |
+| Event                             | When                                      | Properties                                                                                                                                                             |
+| --------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consultation_step_viewed`        | the consultation step (`?step=`) is shown | `step`, `previous_step`: `subjective`, `objective`, `assessment`, `plan`, `review`; `seconds_on_previous_step`; `visit_status`; `is_ayurveda_brand`                    |
+| `consultation_complete_opened`    | the complete-Visit dialog opens           | `outstanding_item_count`, `outstanding_kinds`: `unsaved_consultation`, `unsaved_diagnoses`, `no_vital_signs`, `no_clinical_note`, `draft_clinical_notes`, `no_invoice` |
+| `consultation_complete_dismissed` | the dialog closes without completing      | `outstanding_item_count` (as when it opened)                                                                                                                           |
 
 ### Usage and friction events
 
