@@ -44,6 +44,11 @@ export type SourceSyncQueueOptions = {
   logPayload: boolean;
   log: SourceSyncLog;
   stats: SourceSyncStats;
+  /**
+   * When set (epoch ms), a batch still being applied then stops before its next record and its
+   * delivery is requeued; records already applied are skipped when it comes back.
+   */
+  stopApplyingAt?: number;
 };
 
 /** Message data published as a JSON string arrives as text; published as an object, parsed. */
@@ -122,7 +127,18 @@ async function processBatch(
   const settlements: Settlement[] = [];
 
   // One record at a time, in batch order, so two versions of one record never race.
-  for (const record of batch.records) {
+  for (const [index, record] of batch.records.entries()) {
+    if (options.stopApplyingAt !== undefined && Date.now() >= options.stopApplyingAt) {
+      log({
+        ...summary,
+        level: 'error',
+        settlement: 'requeue',
+        applied: index,
+        note: 'time ran out: requeued, applied records are skipped when it comes back',
+      });
+      return [...settlements, 'requeue'];
+    }
+
     for (const line of await handleSourceSyncRecord(batch.type, record, context)) {
       const counts = line.releasedBy === undefined ? outcomes : released;
       counts[line.outcome] += 1;

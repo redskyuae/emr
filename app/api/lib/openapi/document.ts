@@ -4323,7 +4323,7 @@ export const openApiDocument = {
                         type: 'string',
                         enum: ['empty', 'deadline', 'retry', 'cancelled', 'error'],
                         description:
-                          'empty: nothing left; deadline: time ran out; retry: a batch must be retried later; cancelled: Ably cancelled the consumer; error: applying a batch failed unexpectedly.',
+                          'Read it even on a 200. empty: nothing left; deadline: time ran out, and a batch still being applied 10 seconds later went back to the queue, to be continued by the next call; retry: a record failed for a reason that may clear (such as a dropped database connection), and its batch went back to the queue; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
                       },
                       waitingAtStart: { type: 'integer', minimum: 0 },
                       stats: {
@@ -4381,7 +4381,7 @@ export const openApiDocument = {
           },
           '502': {
             description:
-              'Ably or the database could not be reached. Every change stays in the queue for the next call.',
+              'Ably or the database could not be reached before the drain started. Every change stays in the queue for the next call.',
             content: jsonContent(sourceSyncErrorSchema, {
               message: 'Source Sync drain failed. It will run again.',
               errors: ['Source Sync drain failed. It will run again.'],
@@ -4389,7 +4389,7 @@ export const openApiDocument = {
           },
           '503': {
             description:
-              'CRON_SECRET or a Source Sync setting is missing, or the configured Tenant does not exist.',
+              'CRON_SECRET is not set (the message does not name it), another Source Sync setting is missing (the message names it), or the configured Tenant does not exist.',
             content: jsonContent(sourceSyncErrorSchema, {
               message: 'ABLY_SYNC_QUEUE is required',
               errors: ['ABLY_SYNC_QUEUE is required'],

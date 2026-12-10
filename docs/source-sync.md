@@ -15,8 +15,12 @@ The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 
 Vercel stops a function after its time limit, so on Vercel nothing keeps a queue connection
 open. Instead `GET /api/v1/source-sync/drain` applies whatever is waiting in the queue and stops:
-when the queue is empty, or after about 40 seconds (within the Hobby plan's 60-second limit).
-Anything left waits in the queue for the next call. A scheduler calls it every minute.
+when the queue is empty, or once 40 seconds have passed. It takes no new delivery after that,
+and a batch it is still applying gets 10 more seconds. A batch still unfinished then stops before
+its next record and goes back to the queue, so the drain ends within the Hobby plan's 60-second
+limit. The next call applies that batch from the start: records already applied carry the same
+source version and are skipped, so each call gets further. Anything left waits in the queue for
+the next call. A scheduler calls it every minute.
 
 1. In the Vercel project, under Settings → Environment Variables (Production), set the variables
    in the table below (not `SOURCE_SYNC_LOG_PAYLOAD`) and `CRON_SECRET`, a long random string
@@ -30,11 +34,27 @@ Anything left waits in the queue for the next call. A scheduler calls it every m
    database lock makes the second one return `ran: false`), but the worker does not take part
    in that lock.
 
-The route answers 401 without the secret and 503 when a setting is missing (naming it). It
-answers 502 when Ably or the database could not be reached, and 200 with counts of what was
-applied, never Patient content. Vercel's function logs show the same JSON lines as the worker,
-with `worker: "source-sync-drain"`. A batch that fails for a reason that may clear (the database
-was unreachable) ends that drain and is tried again on the next call.
+The route answers:
+
+- 401 without the secret.
+- 503 when `CRON_SECRET` is not set (`Source Sync drain is not configured.`, without naming it),
+  when another Source Sync setting is missing (naming that setting), or when the configured
+  Tenant does not exist.
+- 502 when Ably or the database could not be reached before the drain started.
+- 200 once the drain ran, with counts of what was applied (never Patient content) and
+  `stoppedBy`. A 200 is not always a clean run: read `stoppedBy`.
+  - `empty`: nothing left in the queue.
+  - `deadline`: time ran out; the next call carries on.
+  - `retry`: a record failed for a reason that may clear, such as the database dropping the
+    connection while it was applied. Its batch went back to the queue and the next call tries
+    it again. A `retry` on call after call means something is wrong.
+  - `error`: Ably dropped the connection, or applying a batch failed unexpectedly. What was not
+    settled is still in the queue.
+  - `cancelled`: Ably cancelled the consumer.
+- 200 with `ran: false` when another drain was still running.
+
+Vercel's function logs show the same JSON lines as the worker, with
+`worker: "source-sync-drain"`.
 
 ## Running the worker
 

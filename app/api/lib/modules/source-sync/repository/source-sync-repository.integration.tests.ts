@@ -61,22 +61,29 @@ describe('sourceSyncRepository removals', () => {
 describe('sourceSyncRepository drain lock', () => {
   it('should let only one drain of a Tenant run at a time', async () => {
     let finishFirst: () => void = () => undefined;
-    const first = sourceSyncRepository.runDrainExclusively(
-      tenantA,
-      () => new Promise<string>((resolve) => (finishFirst = () => resolve('first')))
-    );
-    // Give the first drain time to take the lock.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    expect(await sourceSyncRepository.runDrainExclusively(tenantA, async () => 'second')).toEqual({
-      ran: false,
-    });
-    expect(await sourceSyncRepository.runDrainExclusively(tenantB, async () => 'other')).toEqual({
-      ran: true,
-      result: 'other',
+    let firstHoldsLock: () => void = () => undefined;
+    const locked = new Promise<void>((resolve) => (firstHoldsLock = resolve));
+    // The work runs only once the first drain holds the lock.
+    const first = sourceSyncRepository.runDrainExclusively(tenantA, () => {
+      firstHoldsLock();
+      return new Promise<string>((resolve) => (finishFirst = () => resolve('first')));
     });
 
-    finishFirst();
+    try {
+      await locked;
+
+      expect(await sourceSyncRepository.runDrainExclusively(tenantA, async () => 'second')).toEqual(
+        { ran: false }
+      );
+      expect(await sourceSyncRepository.runDrainExclusively(tenantB, async () => 'other')).toEqual({
+        ran: true,
+        result: 'other',
+      });
+    } finally {
+      finishFirst();
+      await first;
+    }
+
     expect(await first).toEqual({ ran: true, result: 'first' });
     expect(await sourceSyncRepository.runDrainExclusively(tenantA, async () => 'later')).toEqual({
       ran: true,

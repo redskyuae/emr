@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+
 import * as amqp from 'amqplib';
 import type { ConsumeMessage } from 'amqplib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,11 +29,13 @@ const settings: SourceSyncQueueSettings = {
 };
 
 let deliver: (message: ConsumeMessage | null) => void;
-let channel: Record<string, ReturnType<typeof vi.fn>>;
-let connection: Record<string, ReturnType<typeof vi.fn>>;
+type Mocked = EventEmitter & { [method: string]: ReturnType<typeof vi.fn> };
+
+let channel: Mocked;
+let connection: Mocked;
 
 function setUp(waiting: number) {
-  channel = {
+  channel = Object.assign(new EventEmitter(), {
     checkQueue: vi.fn().mockResolvedValue({ messageCount: waiting }),
     prefetch: vi.fn().mockResolvedValue({}),
     consume: vi.fn(async (_queue: string, onMessage: typeof deliver) => {
@@ -39,11 +43,13 @@ function setUp(waiting: number) {
       return { consumerTag: 'c-1' };
     }),
     cancel: vi.fn().mockResolvedValue({}),
-  };
-  connection = {
+  }) as unknown as Mocked;
+  connection = Object.assign(new EventEmitter(), {
     createChannel: vi.fn().mockResolvedValue(channel),
-    close: vi.fn().mockResolvedValue(undefined),
-  };
+    close: vi.fn(async () => {
+      connection.emit('close');
+    }),
+  }) as unknown as Mocked;
   connect.mockResolvedValue(connection as never);
 }
 
@@ -154,6 +160,62 @@ describe('drainSourceSyncQueue', () => {
       error: 'Unexpected TypeError.',
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain('Asha');
+  });
+
+  it('should stop, without throwing, when Ably drops the connection', async () => {
+    setUp(1);
+    const { result, log } = drain();
+    await vi.advanceTimersByTimeAsync(0);
+
+    connection.emit('error', new Error('read ECONNRESET'));
+    connection.emit('close', new Error('read ECONNRESET'));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(await result).toMatchObject({ stoppedBy: 'error' });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith({
+      level: 'error',
+      event: 'connection',
+      error: 'Unexpected Error.',
+    });
+  });
+
+  it('should stop when Ably closes the channel', async () => {
+    setUp(1);
+    const { result } = drain();
+    await vi.advanceTimersByTimeAsync(0);
+
+    channel.emit('close');
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(await result).toMatchObject({ stoppedBy: 'error' });
+  });
+
+  it('should not log its own closing of the connection as a dropped one', async () => {
+    setUp(0);
+    const { result, log } = drain();
+
+    await result;
+
+    expect(connection.close).toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('should give a batch in hand time past the deadline to stop between records', async () => {
+    setUp(1);
+    applyDelivery.mockImplementation(async (options) => {
+      expect(options.stopApplyingAt).toBe(Date.now() + 1_000 + 10_000);
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
+      return 'requeue';
+    });
+    const { result } = drain(1_000);
+    await vi.advanceTimersByTimeAsync(0);
+
+    deliver(message(1));
+    await vi.advanceTimersByTimeAsync(12_500);
+
+    expect(await result).toMatchObject({ stoppedBy: 'deadline' });
+    expect(settle).toHaveBeenCalledWith(channel, message(1), 'requeue', expect.any(Function));
   });
 
   it('should close the connection when reading the queue fails', async () => {

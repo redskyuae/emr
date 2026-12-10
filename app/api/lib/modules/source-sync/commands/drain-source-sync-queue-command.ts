@@ -1,11 +1,9 @@
-import { StatusCodes } from 'http-status-codes';
-
 import type { CommandResult } from '@/app/api/lib/utils/types';
-import { tenantRepository } from '../../tenant/repository/tenant-repository';
 import { drainSourceSyncQueue, type SourceSyncDrainResult } from '../queue/drain-source-sync-queue';
 import type { SourceSyncLog } from '../queue/source-sync-queue-processor';
 import type { SourceSyncQueueSettings } from '../queue/source-sync-queue-settings';
 import { sourceSyncRepository } from '../repository/source-sync-repository';
+import { validateSourceSyncDrain } from '../validator/drain-source-sync-queue-validator';
 
 /** What one scheduled drain did: nothing when another drain was already running. */
 export type SourceSyncDrainOutcome =
@@ -19,18 +17,12 @@ export async function drainSourceSyncQueueCommand(
   settings: SourceSyncQueueSettings,
   { deadline, log }: { deadline: number; log: SourceSyncLog }
 ): Promise<CommandResult<SourceSyncDrainOutcome>> {
-  const tenant = await tenantRepository.getTenantById(settings.tenantId);
+  const validation = await validateSourceSyncDrain(settings, deadline);
 
-  if (!tenant) {
-    return {
-      success: false,
-      errors: [`Tenant ${settings.tenantId} was not found.`],
-      status: StatusCodes.SERVICE_UNAVAILABLE,
-    };
-  }
+  if (!validation.success) return validation;
 
-  const context = { tenantId: tenant.id, timeZone: tenant.timeZone };
-  const run = await sourceSyncRepository.runDrainExclusively(tenant.id, () =>
+  const context = validation.data;
+  const run = await sourceSyncRepository.runDrainExclusively(context.tenantId, () =>
     drainSourceSyncQueue(settings, context, { deadline, log })
   );
 

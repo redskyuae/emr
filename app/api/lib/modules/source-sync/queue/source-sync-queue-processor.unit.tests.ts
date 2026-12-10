@@ -6,6 +6,7 @@ import {
   emptySourceSyncStats,
   processQueueDelivery,
   settleDelivery,
+  type SourceSyncQueueOptions,
 } from './source-sync-queue-processor';
 
 vi.mock('./source-sync-record-handler', () => ({ handleSourceSyncRecord: vi.fn() }));
@@ -44,7 +45,7 @@ function delivery(batch: Record<string, unknown>, wrapper: Record<string, unknow
   } as unknown as ConsumeMessage;
 }
 
-function options(overrides: Record<string, unknown> = {}) {
+function options(overrides: Partial<SourceSyncQueueOptions> = {}): SourceSyncQueueOptions {
   return {
     context,
     clientFilter: 'AyurvedicTest',
@@ -72,6 +73,25 @@ describe('processQueueDelivery', () => {
       ['patients', { a: 2 }, context],
     ]);
     expect(opts.stats).toMatchObject({ deliveries: 1, batches: 1, patients: { updated: 2 } });
+  });
+
+  it('should stop between records and requeue the delivery once its time runs out', async () => {
+    const opts = options({ stopApplyingAt: Date.now() + 60_000 });
+    handle.mockImplementationOnce(async () => {
+      opts.stopApplyingAt = Date.now() - 1;
+      return [line()];
+    });
+
+    const settlement = await processQueueDelivery(
+      opts,
+      delivery({ records: [{ a: 1 }, { a: 2 }] })
+    );
+
+    expect(settlement).toBe('requeue');
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(opts.log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'batch', settlement: 'requeue', applied: 1 })
+    );
   });
 
   it('should requeue a delivery holding a retryable failure', async () => {

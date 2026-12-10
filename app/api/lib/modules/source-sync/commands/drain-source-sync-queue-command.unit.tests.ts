@@ -1,24 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { tenantRepository } from '../../tenant/repository/tenant-repository';
 import { drainSourceSyncQueue } from '../queue/drain-source-sync-queue';
 import { emptySourceSyncStats } from '../queue/source-sync-queue-processor';
 import type { SourceSyncQueueSettings } from '../queue/source-sync-queue-settings';
 import { sourceSyncRepository } from '../repository/source-sync-repository';
+import { validateSourceSyncDrain } from '../validator/drain-source-sync-queue-validator';
 import { drainSourceSyncQueueCommand } from './drain-source-sync-queue-command';
 
-vi.mock('../../tenant/repository/tenant-repository', () => ({
-  tenantRepository: { getTenantById: vi.fn() },
+vi.mock('../validator/drain-source-sync-queue-validator', () => ({
+  validateSourceSyncDrain: vi.fn(),
 }));
 vi.mock('../repository/source-sync-repository', () => ({
   sourceSyncRepository: { runDrainExclusively: vi.fn() },
 }));
 vi.mock('../queue/drain-source-sync-queue', () => ({ drainSourceSyncQueue: vi.fn() }));
 
-const getTenant = vi.mocked(tenantRepository.getTenantById);
+const validate = vi.mocked(validateSourceSyncDrain);
 const runExclusively = vi.mocked(sourceSyncRepository.runDrainExclusively);
 const drain = vi.mocked(drainSourceSyncQueue);
 const settings = { tenantId: 'tenant-1', queueName: 'q' } as SourceSyncQueueSettings;
+const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
 const log = vi.fn();
 const drained = { stoppedBy: 'empty' as const, waitingAtStart: 2, stats: emptySourceSyncStats() };
 
@@ -27,19 +28,22 @@ beforeEach(() => {
 });
 
 describe('drainSourceSyncQueueCommand', () => {
-  it('should refuse a Tenant that does not exist without touching the queue', async () => {
-    getTenant.mockResolvedValue(undefined);
-
-    expect(await drainSourceSyncQueueCommand(settings, { deadline: 1, log })).toEqual({
-      success: false,
+  it('should return a validation failure without taking the lock or touching the queue', async () => {
+    const failure = {
+      success: false as const,
       errors: ['Tenant tenant-1 was not found.'],
       status: 503,
-    });
+    };
+    validate.mockResolvedValue(failure);
+
+    expect(await drainSourceSyncQueueCommand(settings, { deadline: 1, log })).toEqual(failure);
+    expect(validate).toHaveBeenCalledWith(settings, 1);
     expect(runExclusively).not.toHaveBeenCalled();
+    expect(drain).not.toHaveBeenCalled();
   });
 
-  it('should drain the queue into the Tenant, in its time zone, under the drain lock', async () => {
-    getTenant.mockResolvedValue({ id: 'tenant-1', timeZone: 'Asia/Dubai' } as never);
+  it('should drain the queue into the validated Tenant under the drain lock', async () => {
+    validate.mockResolvedValue({ success: true, data: context });
     runExclusively.mockImplementation(async (_tenantId, work) => ({
       ran: true,
       result: await work(),
@@ -50,16 +54,15 @@ describe('drainSourceSyncQueueCommand', () => {
       success: true,
       data: { ran: true, ...drained },
     });
-    expect(runExclusively).toHaveBeenCalledWith('tenant-1', expect.any(Function));
-    expect(drain).toHaveBeenCalledWith(
-      settings,
-      { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' },
-      { deadline: 99, log }
+    expect(validate.mock.invocationCallOrder[0]).toBeLessThan(
+      runExclusively.mock.invocationCallOrder[0]
     );
+    expect(runExclusively).toHaveBeenCalledWith('tenant-1', expect.any(Function));
+    expect(drain).toHaveBeenCalledWith(settings, context, { deadline: 99, log });
   });
 
   it('should do nothing while another drain is running', async () => {
-    getTenant.mockResolvedValue({ id: 'tenant-1', timeZone: 'Asia/Dubai' } as never);
+    validate.mockResolvedValue({ success: true, data: context });
     runExclusively.mockResolvedValue({ ran: false });
 
     expect(await drainSourceSyncQueueCommand(settings, { deadline: 1, log })).toEqual({
