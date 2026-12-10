@@ -14,13 +14,28 @@ The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 ## Running it on Vercel: the scheduled drain
 
 Vercel stops a function after its time limit, so on Vercel nothing keeps a queue connection
-open. Instead `GET /api/v1/source-sync/drain` applies whatever is waiting in the queue and stops:
-when the queue is empty, or once 40 seconds have passed. It takes no new delivery after that,
-and a batch it is still applying gets 10 more seconds. A batch still unfinished then stops before
-its next record and goes back to the queue, so the drain ends within the Hobby plan's 60-second
-limit. The next call applies that batch from the start: records already applied carry the same
-source version and are skipped, so each call gets further. Anything left waits in the queue for
-the next call. A scheduler calls it every minute.
+open. Instead `GET /api/v1/source-sync/drain` applies whatever is waiting in the queue and stops
+when the queue is empty or its time runs out. A scheduler calls it every minute; anything left
+waits in the queue for the next call.
+
+Its limits, and what they do not guarantee:
+
+- It takes no new delivery once 40 seconds have passed. It checks every 200 ms, so a delivery
+  can start up to 200 ms after that.
+- A batch it is still applying gets 10 more seconds. The check runs between records: a batch
+  still unfinished then stops before its next record, and the delivery is requeued.
+- A single record is never cut short. A record that takes long (a Patient releasing many Parked
+  Visits, or a slow database) can carry the drain past Vercel's 60-second limit. Vercel then
+  stops the function before the delivery is settled. Ably normally returns an unsettled delivery
+  to the queue when the connection closes, but that is Ably's behaviour, not something the drain
+  can guarantee.
+- A requeued batch starts again from its first record. Records already applied carry the same
+  source version and are skipped, but each skip still reads the record (and a skipped Patient
+  still tries to release its Parked Visits). A batch whose skipped records alone take longer than
+  the time left would never finish on Vercel. There is no checkpoint inside a batch.
+
+The Source System's batches so far are small (a few records each), well inside these limits. For
+large batches, such as a backfill, run the worker below instead: it has no time limit.
 
 1. In the Vercel project, under Settings → Environment Variables (Production), set the variables
    in the table below (not `SOURCE_SYNC_LOG_PAYLOAD`) and `CRON_SECRET`, a long random string
