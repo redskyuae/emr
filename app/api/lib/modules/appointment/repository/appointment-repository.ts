@@ -62,7 +62,11 @@ import type {
   ValidatedRescheduleAppointmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
-import { isFutureSlotSelection, isValidSlotSelection } from '../schemas/appointment-slot';
+import {
+  isCurrentOrFutureProcedureTime,
+  isCurrentOrFutureSlotSelection,
+  isValidSlotSelection,
+} from '../schemas/appointment-slot';
 
 type SelectExecutor = Pick<typeof db, 'select'>;
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -983,7 +987,14 @@ async function createAppointment(
         return { success: false, outcome: 'slot-invalid' };
       }
 
-      if (!isFutureSlotSelection(data.slotDate, data.slotTimes[0], data.timeZone)) {
+      if (
+        !isCurrentOrFutureSlotSelection(
+          data.slotDate,
+          data.slotTimes[0],
+          slotContext.durationMinutes,
+          data.timeZone
+        )
+      ) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -999,7 +1010,7 @@ async function createAppointment(
         return { success: false, outcome: 'slot-unavailable' };
       }
     } else {
-      if (!isFutureSlotSelection(data.slotDate, data.startTime, data.timeZone)) {
+      if (!isCurrentOrFutureProcedureTime(data.slotDate, data.startTime, data.timeZone)) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -1270,7 +1281,7 @@ async function rescheduleAppointment(
         return { success: false, outcome: 'no-change' };
       }
 
-      if (!isFutureSlotSelection(data.slotDate, data.startTime, data.timeZone)) {
+      if (!isCurrentOrFutureProcedureTime(data.slotDate, data.startTime, data.timeZone)) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -1342,7 +1353,14 @@ async function rescheduleAppointment(
       if (!isValidSlotSelection(slotContext, data.slotTimes)) {
         return { success: false, outcome: 'slot-invalid' };
       }
-      if (!isFutureSlotSelection(data.slotDate, data.slotTimes[0], data.timeZone)) {
+      if (
+        !isCurrentOrFutureSlotSelection(
+          data.slotDate,
+          data.slotTimes[0],
+          slotContext.durationMinutes,
+          data.timeZone
+        )
+      ) {
         return { success: false, outcome: 'slot-past' };
       }
 
