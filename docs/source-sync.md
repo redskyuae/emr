@@ -59,13 +59,21 @@ The route answers:
 - 200 once the drain ran, with counts of what was applied (never Patient content) and
   `stoppedBy`. A 200 is not always a clean run: read `stoppedBy`.
   - `empty`: nothing left in the queue.
-  - `deadline`: time ran out; the next call carries on.
+  - `deadline`: time ran out. What is left waits for the next call, if the scheduler makes one.
   - `retry`: a record failed for a reason that may clear, such as the database dropping the
-    connection while it was applied. Its batch went back to the queue and the next call tries
-    it again. A `retry` on call after call means something is wrong.
-  - `error`: Ably dropped the connection, or applying a batch failed unexpectedly. What was not
-    settled is still in the queue.
+    connection while it was applied. The drain asked Ably to put its batch back in the queue,
+    for the next call to try again. Neither is guaranteed: the request can fail with the
+    connection, and the next call only comes if the scheduler makes it. A `retry` on call after
+    call means something is wrong.
+  - `error`: Ably dropped the connection, or applying a batch failed unexpectedly. Ably normally
+    keeps a delivery the drain did not settle and offers it again, but the drain cannot
+    guarantee that.
   - `cancelled`: Ably cancelled the consumer.
+
+None of these outcomes confirms that a change is still waiting. To check, compare the queue's
+message count in the Ably dashboard, or the Patients and Visits in the EMR, with what the Source
+System sent.
+
 - 200 with `ran: false` when another drain was still running.
 
 Vercel's function logs show the same JSON lines as the worker, with
