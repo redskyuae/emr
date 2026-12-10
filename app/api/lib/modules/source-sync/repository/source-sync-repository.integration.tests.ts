@@ -57,3 +57,30 @@ describe('sourceSyncRepository removals', () => {
     });
   });
 });
+
+describe('sourceSyncRepository drain lock', () => {
+  it('should let only one drain of a Tenant run at a time', async () => {
+    let finishFirst: () => void = () => undefined;
+    const first = sourceSyncRepository.runDrainExclusively(
+      tenantA,
+      () => new Promise<string>((resolve) => (finishFirst = () => resolve('first')))
+    );
+    // Give the first drain time to take the lock.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(await sourceSyncRepository.runDrainExclusively(tenantA, async () => 'second')).toEqual({
+      ran: false,
+    });
+    expect(await sourceSyncRepository.runDrainExclusively(tenantB, async () => 'other')).toEqual({
+      ran: true,
+      result: 'other',
+    });
+
+    finishFirst();
+    expect(await first).toEqual({ ran: true, result: 'first' });
+    expect(await sourceSyncRepository.runDrainExclusively(tenantA, async () => 'later')).toEqual({
+      ran: true,
+      result: 'later',
+    });
+  });
+});

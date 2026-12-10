@@ -1,17 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { applyPatientSyncCommand } from '../../app/api/lib/modules/patient-sync/commands/apply-patient-sync-command';
-import { applyVisitSyncCommand } from '../../app/api/lib/modules/visit-sync/commands/apply-visit-sync-command';
-import { releaseParkedVisitsCommand } from '../../app/api/lib/modules/visit-sync/commands/release-parked-visits-command';
+import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
+import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
+import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-parked-visits-command';
 import { handleSourceSyncRecord } from './source-sync-record-handler';
 
-vi.mock('../../app/api/lib/modules/patient-sync/commands/apply-patient-sync-command', () => ({
+vi.mock('../../patient-sync/commands/apply-patient-sync-command', () => ({
   applyPatientSyncCommand: vi.fn(),
 }));
-vi.mock('../../app/api/lib/modules/visit-sync/commands/apply-visit-sync-command', () => ({
+vi.mock('../../visit-sync/commands/apply-visit-sync-command', () => ({
   applyVisitSyncCommand: vi.fn(),
 }));
-vi.mock('../../app/api/lib/modules/visit-sync/commands/release-parked-visits-command', () => ({
+vi.mock('../../visit-sync/commands/release-parked-visits-command', () => ({
   releaseParkedVisitsCommand: vi.fn(),
 }));
 

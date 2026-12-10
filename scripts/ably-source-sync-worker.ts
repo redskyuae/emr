@@ -25,10 +25,14 @@
  */
 import * as amqp from 'amqplib';
 
-import { sourceSyncBatchSchema } from '../app/api/lib/modules/source-sync/schemas/source-sync-schema';
+import {
+  emptySourceSyncStats,
+  processQueueDelivery,
+  settleDelivery,
+} from '../app/api/lib/modules/source-sync/queue/source-sync-queue-processor';
+import { readSourceSyncQueueSettings } from '../app/api/lib/modules/source-sync/queue/source-sync-queue-settings';
+import { describeError } from '../app/api/lib/modules/source-sync/queue/source-sync-record-handler';
 import { tenantRepository } from '../app/api/lib/modules/tenant/repository/tenant-repository';
-import { decodeAblyQueueDelivery, settlementFor } from './lib/ably-queue-delivery';
-import { describeError, handleSourceSyncRecord } from './lib/source-sync-record-handler';
 
 // A retryable failure (usually the database being unreachable) waits this long before its
 // message goes back to the queue, so the worker does not spin on it.
@@ -36,18 +40,6 @@ const RETRY_DELAY_MS = 5_000;
 
 // How often the worker prints its running totals, so a quiet log still shows it is alive.
 const STATS_INTERVAL_MS = 60_000;
-
-// The most of an undecodable body that payload logging prints.
-const MAX_LOGGED_BODY = 4_000;
-
-type Settlement = Parameters<typeof settlementFor>[0][number];
-type RecordLog = Awaited<ReturnType<typeof handleSourceSyncRecord>>[number];
-
-function requiredEnv(name: string) {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-}
 
 function log(record: Record<string, unknown>) {
   const line = JSON.stringify({ at: new Date().toISOString(), worker: 'source-sync', ...record });
@@ -57,39 +49,8 @@ function log(record: Record<string, unknown>) {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Ably queue credentials are the key itself: its name is the user, its secret the password. */
-function keyCredentials(key: string) {
-  const separator = key.indexOf(':');
-  if (separator <= 0 || separator === key.length - 1) {
-    throw new Error('ABLY_API_KEY must look like <appId>.<keyId>:<secret>');
-  }
-  return { username: key.slice(0, separator), password: key.slice(separator + 1) };
-}
-
-/** Accepts the endpoint as the dashboard shows it or as a bare host; Ably uses TLS on 5671. */
-function queueEndpoint(value: string) {
-  const url = new URL(value.includes('://') ? value : `amqps://${value}`);
-  const vhost = decodeURIComponent(url.pathname.replace(/^\//, '')) || 'shared';
-  return { hostname: url.hostname, port: Number(url.port) || 5671, vhost };
-}
-
-/** Message data published as a JSON string arrives as text; published as an object, parsed. */
-function parseData(data: unknown) {
-  if (typeof data !== 'string') return data;
-
-  try {
-    return JSON.parse(data) as unknown;
-  } catch {
-    return data;
-  }
-}
-
-const queueName = requiredEnv('ABLY_SYNC_QUEUE');
-const tenantId = requiredEnv('SOURCE_SYNC_TENANT_ID');
-const clientFilter = process.env.SOURCE_SYNC_CLIENT?.trim() || undefined;
-const logPayload = process.env.SOURCE_SYNC_LOG_PAYLOAD?.trim().toLowerCase() === 'true';
-const credentials = keyCredentials(requiredEnv('ABLY_API_KEY'));
-const endpoint = queueEndpoint(requiredEnv('ABLY_QUEUE_ENDPOINT'));
+const settings = readSourceSyncQueueSettings();
+const { queueName, tenantId, clientFilter, logPayload, credentials, endpoint } = settings;
 
 const tenant = await tenantRepository.getTenantById(tenantId);
 if (!tenant) throw new Error(`Tenant ${tenantId} was not found`);
@@ -99,165 +60,15 @@ let stopping = false;
 let inFlight = Promise.resolve();
 let consumer: { channel: amqp.Channel; consumerTag: string } | null = null;
 
-const emptyCounts = () => ({
-  created: 0,
-  updated: 0,
-  removed: 0,
-  skipped: 0,
-  parked: 0,
-  failed: 0,
-});
-const stats = {
-  deliveries: 0,
-  batches: 0,
-  patients: emptyCounts(),
-  visits: emptyCounts(),
-  releasedVisits: emptyCounts(),
-};
+const stats = emptySourceSyncStats();
+const options = { context, clientFilter, logPayload, log, stats };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** What one record's lines mean for the delivery holding it. */
-function recordSettlement(line: RecordLog): Settlement {
-  if (line.outcome !== 'failed') return 'ack';
-  if (line.retryable) return 'requeue';
-  // A released Visit that still fails stays parked for the next time its Patient syncs; only
-  // the record the batch itself carried goes to the dead letter queue.
-  return line.releasedBy === undefined ? 'dead-letter' : 'ack';
-}
-
-async function processBatch(deliveryTag: number, data: unknown): Promise<Settlement[]> {
-  const parsed = sourceSyncBatchSchema.safeParse(parseData(data));
-
-  if (!parsed.success) {
-    log({
-      level: 'error',
-      event: 'batch',
-      deliveryTag,
-      settlement: 'dead-letter',
-      errors: parsed.error.issues.map((issue) => issue.message),
-    });
-    return ['dead-letter'];
-  }
-
-  const batch = parsed.data;
-  const summary = {
-    event: 'batch',
-    deliveryTag,
-    type: batch.type,
-    client: batch.client,
-    batchId: batch.batchId,
-    mode: batch.mode,
-    dryRun: batch.dryRun,
-    records: batch.records.length,
-  };
-
-  if (logPayload) {
-    log({ level: 'info', event: 'payload', deliveryTag, records: batch.records });
-  }
-
-  if (clientFilter && batch.client !== clientFilter) {
-    log({
-      ...summary,
-      level: 'error',
-      settlement: 'dead-letter',
-      errors: [`Batch is from client ${batch.client}, not ${clientFilter}.`],
-    });
-    return ['dead-letter'];
-  }
-
-  if (batch.dryRun) {
-    log({ ...summary, level: 'info', settlement: 'ack', note: 'dry run: nothing applied' });
-    return ['ack'];
-  }
-
-  stats.batches += 1;
-  const outcomes = emptyCounts();
-  const released = emptyCounts();
-  const settlements: Settlement[] = [];
-
-  // One record at a time, in batch order, so two versions of one record never race.
-  for (const record of batch.records) {
-    for (const line of await handleSourceSyncRecord(batch.type, record, context)) {
-      const counts = line.releasedBy === undefined ? outcomes : released;
-      counts[line.outcome] += 1;
-      (line.releasedBy !== undefined
-        ? stats.releasedVisits
-        : batch.type === 'patients'
-          ? stats.patients
-          : stats.visits)[line.outcome] += 1;
-      settlements.push(recordSettlement(line));
-
-      if (line.outcome === 'failed') {
-        log({ event: 'record', deliveryTag, batchId: batch.batchId, ...line });
-      }
-    }
-  }
-
-  const settlement = settlementFor(settlements);
-  log({
-    ...summary,
-    level: settlement === 'ack' ? 'info' : 'error',
-    settlement,
-    outcomes,
-    ...(batch.type === 'patients' ? { releasedVisits: released } : {}),
-  });
-
-  return settlements;
-}
-
 async function processDelivery(channel: amqp.Channel, delivery: amqp.ConsumeMessage) {
-  const deliveryTag = delivery.fields.deliveryTag;
-  const headers = Object.keys(delivery.properties.headers ?? {});
-  const enveloped = !headers.some((name) => name.toLowerCase() === 'x-ably-envelope-source');
-
-  stats.deliveries += 1;
-  log({
-    level: 'info',
-    event: 'received',
-    deliveryTag,
-    bytes: delivery.content.length,
-    format: enveloped ? 'enveloped' : 'plain',
-    redelivered: delivery.fields.redelivered,
-  });
-
-  const decoded = await decodeAblyQueueDelivery(delivery);
-
-  if (!decoded.success) {
-    log({
-      level: 'error',
-      event: 'delivery',
-      deliveryTag,
-      settlement: 'dead-letter',
-      error: decoded.error,
-      ...(logPayload
-        ? { body: delivery.content.toString('utf8').slice(0, MAX_LOGGED_BODY), headers }
-        : {}),
-    });
-    settle(channel, delivery, 'dead-letter');
-    return;
-  }
-
-  const settlements: Settlement[] = [];
-
-  for (const message of decoded.messages) {
-    settlements.push(...(await processBatch(deliveryTag, message.data)));
-  }
-
-  const settlement = settlementFor(settlements);
+  const settlement = await processQueueDelivery(options, delivery);
   if (settlement === 'requeue') await sleep(RETRY_DELAY_MS);
-  settle(channel, delivery, settlement);
-}
-
-function settle(channel: amqp.Channel, delivery: amqp.ConsumeMessage, settlement: Settlement) {
-  try {
-    if (settlement === 'ack') channel.ack(delivery);
-    else channel.nack(delivery, false, settlement === 'requeue');
-  } catch (error) {
-    // The channel closed while the batch was being applied. Ably redelivers it on the next
-    // connection, and each record's source version makes applying it again a no-op.
-    log({ level: 'error', event: 'settle', settlement, error: errorMessage(error) });
-  }
+  settleDelivery(channel, delivery, settlement, log);
 }
 
 let connectionDown = false;

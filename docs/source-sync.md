@@ -11,6 +11,31 @@ applies every record to one Tenant:
 
 The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 
+## Running it on Vercel: the scheduled drain
+
+Vercel stops a function after its time limit, so on Vercel nothing keeps a queue connection
+open. Instead `GET /api/v1/source-sync/drain` applies whatever is waiting in the queue and stops:
+when the queue is empty, or after about 40 seconds (within the Hobby plan's 60-second limit).
+Anything left waits in the queue for the next call. A scheduler calls it every minute.
+
+1. In the Vercel project, under Settings → Environment Variables (Production), set the variables
+   in the table below (not `SOURCE_SYNC_LOG_PAYLOAD`) and `CRON_SECRET`, a long random string
+   (`openssl rand -hex 32`). Redeploy.
+2. The Hobby plan runs a Vercel Cron job only once a day, so `vercel.json` schedules one daily
+   call as a backstop. For every minute, use an outside scheduler such as cron-job.org: a job
+   that calls `GET https://<your-domain>/api/v1/source-sync/drain` every minute with the header
+   `Authorization: Bearer <CRON_SECRET>`. On the Pro plan, change the schedule in `vercel.json` to
+   `* * * * *` instead.
+3. Stop any `bun run sync:source` worker reading the same queue. Two drains never overlap (a
+   database lock makes the second one return `ran: false`), but the worker does not take part
+   in that lock.
+
+The route answers 401 without the secret and 503 when a setting is missing (naming it). It
+answers 502 when Ably or the database could not be reached, and 200 with counts of what was
+applied, never Patient content. Vercel's function logs show the same JSON lines as the worker,
+with `worker: "source-sync-drain"`. A batch that fails for a reason that may clear (the database
+was unreachable) ends that drain and is tried again on the next call.
+
 ## Running the worker
 
 ```bash
@@ -26,12 +51,13 @@ bun run sync:source
 | `SOURCE_SYNC_CLIENT`      | no       | Only apply batches whose wrapper names this client; others go to the dead letter queue  |
 | `SOURCE_SYNC_LOG_PAYLOAD` | no       | `true` prints each batch's full content, Patient details included. Local debugging only |
 | `DATABASE_URL`            | yes      | The EMR database                                                                        |
+| `CRON_SECRET`             | drain    | Shared secret the scheduler sends to the drain route; the worker does not use it        |
 
 Run `bun run db:migrate` first: Source Sync needs migrations `0088_visit_source_sync`,
 `0089_patient_source_sync` and `0090_source_sync_removal`.
 
 The worker holds a connection open, so it must run on a host that stays up (a VM, container
-or worker service). It cannot run on Vercel functions. It reconnects on its own after a dropped
+or worker service). It cannot run on Vercel functions: use the scheduled drain above there. It reconnects on its own after a dropped
 connection. It exits with an error when it cannot connect at all, or when Ably cancels its
 consumer or closes its channel while the connection stays up (after settling the batch in hand),
 so run it under a supervisor that restarts it. Run **one** worker per queue: Ably keeps a queue in order only for a

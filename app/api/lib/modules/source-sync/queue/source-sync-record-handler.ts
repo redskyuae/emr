@@ -1,13 +1,10 @@
 import { StatusCodes } from 'http-status-codes';
 
-import { getDatabaseError } from '../../app/api/lib/utils/db-errors';
-import { applyPatientSyncCommand } from '../../app/api/lib/modules/patient-sync/commands/apply-patient-sync-command';
-import {
-  isSourceOperation,
-  type SourceSyncContext,
-} from '../../app/api/lib/modules/source-sync/schemas/source-sync-schema';
-import { applyVisitSyncCommand } from '../../app/api/lib/modules/visit-sync/commands/apply-visit-sync-command';
-import { releaseParkedVisitsCommand } from '../../app/api/lib/modules/visit-sync/commands/release-parked-visits-command';
+import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
+import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
+import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
+import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
+import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-parked-visits-command';
 
 // Conflicts from allocating a Visit Number or Queue Token, or from two workers writing the
 // same Source record at once, clear on a second attempt; the rest are permanent.

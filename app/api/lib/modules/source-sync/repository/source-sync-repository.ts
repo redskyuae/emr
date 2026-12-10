@@ -68,7 +68,28 @@ async function recordRemoval(
   return written.length > 0;
 }
 
+/**
+ * Runs `work` only while no other drain of the Tenant's Source Sync queue is running, so two
+ * overlapping scheduled runs never consume the queue at once. The lock is held by an open
+ * transaction for as long as `work` runs; `work` itself writes on other connections. Returns
+ * `{ ran: false }` without running `work` when another drain holds the lock.
+ */
+async function runDrainExclusively<T>(
+  tenantId: string,
+  work: () => Promise<T>
+): Promise<{ ran: true; result: T } | { ran: false }> {
+  return db.transaction(async (tx) => {
+    const key = `source-sync-drain:${tenantId}`;
+    const { rows } = await tx.execute<{ locked: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtext(${key})) as locked`
+    );
+
+    return rows[0]?.locked ? { ran: true as const, result: await work() } : { ran: false as const };
+  });
+}
+
 export const sourceSyncRepository = {
   findRemoval,
   recordRemoval,
+  runDrainExclusively,
 };
