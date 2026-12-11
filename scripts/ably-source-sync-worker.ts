@@ -31,7 +31,7 @@ import {
   settleDelivery,
 } from '../app/api/lib/modules/source-sync/queue/source-sync-queue-processor';
 import { readSourceSyncQueueSettings } from '../app/api/lib/modules/source-sync/queue/source-sync-queue-settings';
-import { describeError } from '../app/api/lib/modules/source-sync/queue/source-sync-record-handler';
+import { describeError } from '../app/api/lib/utils/db-errors';
 import { tenantRepository } from '../app/api/lib/modules/tenant/repository/tenant-repository';
 
 // A retryable failure (usually the database being unreachable) waits this long before its

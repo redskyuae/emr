@@ -2,12 +2,15 @@ import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
+import { appointment as appointmentTable } from '@/app/db/schema/appointment';
+import { appointmentStatus as appointmentStatusTable } from '@/app/db/schema/appointment-status';
 import { organization } from '@/app/db/schema/auth';
 import { parkedSourceTreatmentRecord as parkedTable } from '@/app/db/schema/parked-source-treatment-record';
 import { patient as patientTable } from '@/app/db/schema/patient';
 import {
   patientTreatmentPlan as planTable,
   patientTreatmentPlanSession as sessionTable,
+  patientTreatmentPlanSessionReservation as reservationTable,
 } from '@/app/db/schema/patient-treatment-plan';
 import {
   treatment as treatmentTable,
@@ -16,6 +19,7 @@ import {
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPlanValues, SyncedSessionValues } from '../schemas/treatment-sync-schema';
 import { treatmentSyncRepository } from './treatment-sync-repository';
@@ -91,6 +95,28 @@ async function createVisit(tenantId: string, patientId: number, sourceId: number
   return row.id;
 }
 
+async function createAppointment(tenantId: string, patientId: number) {
+  const [status] = await db
+    .insert(appointmentStatusTable)
+    .values({ tenantId, name: 'Scheduled', code: 'SCH', category: 'SCHEDULED' })
+    .returning({ id: appointmentStatusTable.id });
+  const [row] = await db
+    .insert(appointmentTable)
+    .values({
+      tenantId,
+      patientId,
+      bookingPath: 'PROCEDURE',
+      bookingNumber: 'APT-1001',
+      appointmentStatusId: status.id,
+      slotDate: '2026-12-15',
+      startTime: '09:00',
+      endTime: '10:00',
+    })
+    .returning({ id: appointmentTable.id });
+
+  return row.id;
+}
+
 function stamp(sourceVersion: number, sourceHash = HASH_1, sourceId = 77): SourceStamp {
   return { sourceId, sourceVersion, sourceHash };
 }
@@ -121,6 +147,7 @@ const completed: SyncedSessionValues = {
   startedVisitId: null,
   startedAt: null,
   durationMinutes: 50,
+  sourceVisitId: null,
 };
 
 async function readPlan(id: number) {
@@ -149,9 +176,12 @@ describe('treatmentSyncRepository lookups', () => {
     await createPatient(tenantB, 'MF3001', 4600);
 
     expect(await treatmentSyncRepository.findPatientIdBySourceId(tenantA, 4512)).toBe(patientId);
-    expect(await treatmentSyncRepository.findPatientIdByMrn(tenantA, 'dh-1042')).toBe(patientId);
+    expect(await treatmentSyncRepository.findPatientByMrn(tenantA, 'dh-1042')).toEqual({
+      id: patientId,
+      sourceId: 4512,
+    });
     expect(await treatmentSyncRepository.findPatientIdBySourceId(tenantA, 4600)).toBeUndefined();
-    expect(await treatmentSyncRepository.findPatientIdByMrn(tenantA, 'MF3001')).toBeUndefined();
+    expect(await treatmentSyncRepository.findPatientByMrn(tenantA, 'MF3001')).toBeUndefined();
   });
 
   it('should match a Treatment by code before name, with its templates in order', async () => {
@@ -178,9 +208,12 @@ describe('treatmentSyncRepository lookups', () => {
   it('should find a synced Visit by source id, not a deleted one', async () => {
     const visitId = await createVisit(tenantA, patientId, 15834);
 
-    expect(await treatmentSyncRepository.findVisitIdBySourceId(tenantA, 15834)).toBe(visitId);
+    expect(await treatmentSyncRepository.findVisitBySourceId(tenantA, 15834)).toEqual({
+      id: visitId,
+      patientId,
+    });
     await db.update(visitTable).set({ isDeleted: true }).where(eq(visitTable.id, visitId));
-    expect(await treatmentSyncRepository.findVisitIdBySourceId(tenantA, 15834)).toBeUndefined();
+    expect(await treatmentSyncRepository.findVisitBySourceId(tenantA, 15834)).toBeUndefined();
   });
 });
 
@@ -315,6 +348,59 @@ describe('treatmentSyncRepository plans', () => {
     ).toBe('updated');
   });
 
+  it('should not drop a session completed in the EMR, or one a Source session holds', async () => {
+    const planId = await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1),
+      planValues(patientId)
+    );
+    const sessions = await readSessions(planId);
+    await db
+      .update(sessionTable)
+      .set({ completionStatus: 'COMPLETED', completionSource: 'LEGACY_IMPORT' })
+      .where(eq(sessionTable.id, sessions[2].id));
+    const shrink = (version: number) =>
+      treatmentSyncRepository.updateSyncedPlan(
+        tenantA,
+        planId,
+        stamp(version),
+        planValues(patientId, { totalSessions: 2 })
+      );
+
+    expect(await shrink(2)).toBe('sessions-in-use');
+
+    await db
+      .update(sessionTable)
+      .set({ completionStatus: 'PENDING', completionSource: null, sourceId: 503 })
+      .where(eq(sessionTable.id, sessions[2].id));
+    expect(await shrink(2)).toBe('sessions-in-use');
+  });
+
+  it('should not drop a booked session, and say so apart from sessions in use', async () => {
+    const planId = await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1),
+      planValues(patientId)
+    );
+    const sessions = await readSessions(planId);
+    const appointmentId = await createAppointment(tenantA, patientId);
+    await db.insert(reservationTable).values({
+      tenantId: tenantA,
+      appointmentId,
+      patientTreatmentPlanSessionId: sessions[2].id,
+    });
+
+    expect(
+      await treatmentSyncRepository.updateSyncedPlan(
+        tenantA,
+        planId,
+        stamp(2),
+        planValues(patientId, { totalSessions: 2 })
+      )
+    ).toBe('sessions-booked');
+    expect(await readPlan(planId)).toMatchObject({ totalSessions: 3, sourceVersion: 1 });
+  });
+
   it('should not drop a session that was completed', async () => {
     const planId = await treatmentSyncRepository.createSyncedPlan(
       tenantA,
@@ -325,7 +411,6 @@ describe('treatmentSyncRepository plans', () => {
     await treatmentSyncRepository.writeSyncedSession(
       tenantA,
       sessions[2].id,
-      null,
       stamp(1, HASH_1, 503),
       completed
     );
@@ -348,9 +433,9 @@ describe('treatmentSyncRepository plans', () => {
       planValues(patientId)
     );
 
-    expect(await treatmentSyncRepository.removeSyncedPlan(tenantA, planId, stamp(2))).toBe(true);
+    expect(await treatmentSyncRepository.deleteSyncedPlan(tenantA, planId, stamp(2))).toBe(true);
     expect(await readPlan(planId)).toMatchObject({ isDeleted: true, sourceVersion: 2 });
-    expect(await treatmentSyncRepository.removeSyncedPlan(tenantA, planId, stamp(2))).toBe(false);
+    expect(await treatmentSyncRepository.deleteSyncedPlan(tenantA, planId, stamp(2))).toBe(false);
     expect(
       await treatmentSyncRepository.updateSyncedPlan(
         tenantA,
@@ -405,7 +490,6 @@ describe('treatmentSyncRepository sessions', () => {
       await treatmentSyncRepository.writeSyncedSession(
         tenantA,
         sessions[0].id,
-        null,
         stamp(1, HASH_1, 501),
         {
           ...completed,
@@ -433,7 +517,7 @@ describe('treatmentSyncRepository sessions', () => {
     const id = sessions[0].id;
     await db.update(sessionTable).set({ durationMinutes: 30 }).where(eq(sessionTable.id, id));
 
-    await treatmentSyncRepository.writeSyncedSession(tenantA, id, null, stamp(2, HASH_1, 501), {
+    await treatmentSyncRepository.writeSyncedSession(tenantA, id, stamp(2, HASH_1, 501), {
       ...completed,
       durationMinutes: null,
     });
@@ -441,7 +525,6 @@ describe('treatmentSyncRepository sessions', () => {
     expect(
       await treatmentSyncRepository.writeSyncedSession(
         tenantA,
-        id,
         id,
         stamp(1, HASH_1, 501),
         completed
@@ -456,7 +539,6 @@ describe('treatmentSyncRepository sessions', () => {
     await treatmentSyncRepository.writeSyncedSession(
       tenantA,
       sessions[0].id,
-      null,
       stamp(1, HASH_1, 501),
       completed
     );
@@ -465,7 +547,6 @@ describe('treatmentSyncRepository sessions', () => {
       await treatmentSyncRepository.writeSyncedSession(
         tenantA,
         sessions[1].id,
-        sessions[0].id,
         stamp(2, HASH_1, 501),
         completed
       )
@@ -484,7 +565,6 @@ describe('treatmentSyncRepository sessions', () => {
     await treatmentSyncRepository.writeSyncedSession(
       tenantA,
       sessions[0].id,
-      null,
       stamp(1, HASH_1, 501),
       completed
     );
@@ -493,7 +573,6 @@ describe('treatmentSyncRepository sessions', () => {
       await treatmentSyncRepository.writeSyncedSession(
         tenantA,
         sessions[0].id,
-        null,
         stamp(1, HASH_1, 502),
         completed
       )
@@ -514,31 +593,215 @@ describe('treatmentSyncRepository sessions', () => {
     await treatmentSyncRepository.writeSyncedSession(
       tenantA,
       sessions[0].id,
-      null,
       stamp(1, HASH_1, 501),
       started
     );
 
-    const error = await treatmentSyncRepository
-      .writeSyncedSession(tenantA, sessions[1].id, null, stamp(1, HASH_1, 502), started)
-      .catch((caught: unknown) => caught);
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[1].id,
+        stamp(1, HASH_1, 502),
+        started
+      )
+    ).toBe('visit-taken');
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[1].id,
+        stamp(1, HASH_1, 502),
+        {
+          ...completed,
+          completedVisitId: visitId,
+        }
+      )
+    ).toBe('visit-taken');
+    // The session that has the Visit can still change.
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[0].id,
+        stamp(2, HASH_1, 501),
+        {
+          ...started,
+          startedAt: new Date('2026-12-08T06:00:00.000Z'),
+        }
+      )
+    ).toBe('updated');
+  });
 
-    expect(getDatabaseError(error)).toMatchObject({
-      code: '23505',
-      constraint: 'patient_treatment_plan_session_tenant_plan_started_visit_idx',
+  it('should complete a session started in a Visit completed meanwhile, and not start one in a cancelled Visit', async () => {
+    const { sessions } = await plan();
+    const finishedAt = new Date('2026-12-08T07:00:00.000Z');
+    // A Patient has one active Visit at a time, so each is closed before the next opens.
+    const completedVisit = await createVisit(tenantA, patientId, 15834);
+    await db
+      .update(visitTable)
+      .set({ status: 'COMPLETED', completedAt: finishedAt })
+      .where(eq(visitTable.id, completedVisit));
+    const cancelledVisit = await createVisit(tenantA, patientId, 15835);
+    await db
+      .update(visitTable)
+      .set({ status: 'CANCELLED', cancelledAt: finishedAt })
+      .where(eq(visitTable.id, cancelledVisit));
+    const startIn = (visitId: number) => ({
+      ...completed,
+      completionStatus: 'PENDING' as const,
+      completionSource: null,
+      completedAt: null,
+      startedVisitId: visitId,
+      startedAt: new Date('2026-12-08T06:00:00.000Z'),
+    });
+
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      startIn(completedVisit)
+    );
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[1].id,
+      stamp(1, HASH_1, 502),
+      startIn(cancelledVisit)
+    );
+
+    const rows = await readSessions(sessions[0].patientTreatmentPlanId);
+    expect(rows[0]).toMatchObject({
+      completionStatus: 'COMPLETED',
+      completionSource: 'VISIT',
+      completedVisitId: completedVisit,
+      completedAt: finishedAt,
+      startedVisitId: null,
+    });
+    expect(rows[1]).toMatchObject({
+      completionStatus: 'PENDING',
+      startedVisitId: null,
+      sourceId: 502,
+    });
+  });
+
+  it('should not write to a row whose plan was removed or which was dropped', async () => {
+    const { planId, sessions } = await plan();
+    await db
+      .update(sessionTable)
+      .set({ isDeleted: true })
+      .where(eq(sessionTable.id, sessions[2].id));
+
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[2].id,
+        stamp(1, HASH_1, 503),
+        completed
+      )
+    ).toBe('taken');
+
+    await db.update(planTable).set({ isDeleted: true }).where(eq(planTable.id, planId));
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[0].id,
+        stamp(1, HASH_1, 501),
+        completed
+      )
+    ).toBe('taken');
+  });
+
+  it('should not move a Source session with a change older than the one its row holds', async () => {
+    const { sessions } = await plan();
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(3, HASH_1, 501),
+      completed
+    );
+
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[1].id,
+        stamp(2, HASH_1, 501),
+        completed
+      )
+    ).toBe('stale');
+
+    const rows = await readSessions(sessions[0].patientTreatmentPlanId);
+    expect(rows.map((s) => [s.sourceId, s.sourceVersion])).toEqual([
+      [501, 3],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it('should link Source-completed sessions to their Visit once it arrives, for their Patient only', async () => {
+    const { sessions } = await plan();
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      {
+        ...completed,
+        sourceVisitId: 15834,
+      }
+    );
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[1].id,
+      stamp(1, HASH_1, 502),
+      {
+        ...completed,
+        sourceVisitId: 15834,
+      }
+    );
+    const otherPatient = await createPatient(tenantA, 'DH-2002', 4513);
+    const otherVisit = await createVisit(tenantA, otherPatient, 15834);
+
+    expect(
+      await treatmentSyncRepository.linkSourceVisitSessions(tenantA, 15834, {
+        id: otherVisit,
+        patientId: otherPatient,
+      })
+    ).toEqual([]);
+
+    const visitId = await createVisit(tenantA, patientId, 15999);
+    // One session of a plan per Visit: the second waits.
+    expect(
+      await treatmentSyncRepository.linkSourceVisitSessions(tenantA, 15834, {
+        id: visitId,
+        patientId,
+      })
+    ).toEqual([501]);
+
+    const rows = await readSessions(sessions[0].patientTreatmentPlanId);
+    expect(rows.map((s) => s.completedVisitId)).toEqual([visitId, null, null]);
+  });
+
+  it('should release a removed Source session and record its removal together', async () => {
+    const { sessions } = await plan();
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      completed
+    );
+
+    await treatmentSyncRepository.releaseSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(2, HASH_1, 501)
+    );
+
+    expect(await sourceSyncRepository.findRemoval(tenantA, 'treatment-session', 501)).toEqual({
+      sourceVersion: 2,
+      sourceHash: HASH_1,
     });
   });
 
   it('should release a removed Source session back to pending, once', async () => {
     const { sessions } = await plan();
     const id = sessions[0].id;
-    await treatmentSyncRepository.writeSyncedSession(
-      tenantA,
-      id,
-      null,
-      stamp(1, HASH_1, 501),
-      completed
-    );
+    await treatmentSyncRepository.writeSyncedSession(tenantA, id, stamp(1, HASH_1, 501), completed);
 
     expect(
       await treatmentSyncRepository.releaseSyncedSession(tenantA, id, stamp(1, HASH_1, 501))
@@ -595,16 +858,56 @@ describe('treatmentSyncRepository parking', () => {
       parked(1, { recordType: 'treatment-session', waitsFor: 'treatment' })
     );
 
-    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(1));
+    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(1), 'upsert');
     expect(
       await db.select().from(parkedTable).where(eq(parkedTable.recordType, 'treatment'))
     ).toHaveLength(1);
 
-    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(2));
+    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(2), 'upsert');
     const left = await db
       .select()
       .from(parkedTable)
       .where(and(eq(parkedTable.tenantId, tenantA)));
     expect(left.map((row) => row.recordType)).toEqual(['treatment-session']);
+  });
+
+  it('should keep a same-version correction parked when an upsert settles, and clear it on a removal', async () => {
+    await treatmentSyncRepository.parkRecord(tenantA, { ...parked(2), stamp: stamp(2, HASH_2) });
+
+    // Version 2 with other content was applied: the parked correction is not settled by it.
+    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(2), 'upsert');
+    expect(await db.select().from(parkedTable)).toHaveLength(1);
+
+    await treatmentSyncRepository.deleteParkedRecord(tenantA, 'treatment', stamp(2), 'removal');
+    expect(await db.select().from(parkedTable)).toHaveLength(0);
+  });
+
+  it('should find the synced treatments of a Patient that have sessions parked for them', async () => {
+    await treatmentSyncRepository.createSyncedPlan(tenantA, stamp(1), planValues(patientId));
+    const other = await createPatient(tenantA, 'DH-2002', 4513);
+    await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1, HASH_1, 78),
+      planValues(other)
+    );
+    const waiting = (sourceId: number, treatmentSourceId: number) => ({
+      recordType: 'treatment-session' as const,
+      stamp: stamp(1, HASH_1, sourceId),
+      waitsFor: 'treatment' as const,
+      waitsForSourceId: treatmentSourceId,
+      mrn: null,
+      message: {},
+    });
+    await treatmentSyncRepository.parkRecord(tenantA, waiting(501, 77));
+    await treatmentSyncRepository.parkRecord(tenantA, waiting(502, 77));
+    await treatmentSyncRepository.parkRecord(tenantA, waiting(503, 78));
+    await treatmentSyncRepository.parkRecord(tenantA, waiting(504, 79));
+
+    expect(
+      await treatmentSyncRepository.findTreatmentsWithParkedSessions(tenantA, patientId)
+    ).toEqual([77]);
+    expect(
+      await treatmentSyncRepository.findTreatmentsWithParkedSessions(tenantB, patientId)
+    ).toEqual([]);
   });
 });

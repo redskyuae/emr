@@ -215,7 +215,7 @@ describe('visitSyncRepository writes', () => {
 
   it('should keep one Visit per Source Visit per Tenant, deleted rows included', async () => {
     const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
-    await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(2));
+    await visitSyncRepository.deleteSyncedVisit(tenantA, id, stamp(2));
 
     const error = await visitSyncRepository
       .createSyncedVisit(tenantA, stamp(3), values(fixtures, { status: 'COMPLETED' }))
@@ -319,8 +319,8 @@ describe('visitSyncRepository writes', () => {
   it('should soft-delete on remove and restore on a newer upsert', async () => {
     const id = await visitSyncRepository.createSyncedVisit(tenantA, stamp(1), values(fixtures));
 
-    expect(await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(1))).toBe(false);
-    expect(await visitSyncRepository.removeSyncedVisit(tenantA, id, stamp(2))).toBe(true);
+    expect(await visitSyncRepository.deleteSyncedVisit(tenantA, id, stamp(1))).toBe(false);
+    expect(await visitSyncRepository.deleteSyncedVisit(tenantA, id, stamp(2))).toBe(true);
 
     const removed = await readVisit(id);
     expect(removed).toMatchObject({ isDeleted: true, sourceVersion: 2 });

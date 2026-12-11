@@ -48,7 +48,11 @@ describe('sourceSyncBatchSchema', () => {
     });
   });
 
-  it('should reject a type other than patients or visits', () => {
+  it.each(['treatments', 'treatment-sessions'])('should accept a %s batch', (type) => {
+    expect(sourceSyncBatchSchema.parse(wrapper(batch, { type }))).toMatchObject({ type });
+  });
+
+  it('should reject a type that is not a Source Sync batch type', () => {
     expect(errorsOf(wrapper(batch, { type: 'appointments' }))).toEqual([
       'type must be patients, visits, treatments or treatment-sessions.',
     ]);

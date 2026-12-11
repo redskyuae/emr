@@ -37,9 +37,11 @@ async function findRemoval(
 async function recordRemoval(
   tenantId: string,
   recordType: SourceRecordType,
-  stamp: SourceStamp
+  stamp: SourceStamp,
+  // A caller's transaction, so the removal commits with the write that needs it.
+  executor: Pick<typeof db, 'insert'> = db
 ): Promise<boolean> {
-  const written = await db
+  const written = await executor
     .insert(sourceSyncRemovalTable)
     .values({
       tenantId,

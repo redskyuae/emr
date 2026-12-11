@@ -49,7 +49,7 @@ async function applyPlan(plan: PatientSyncPlan): Promise<PatientSyncOutcome> {
         : { outcome: 'updated', sourceId, patientId, mrn: plan.values.mrn };
     }
     case 'remove': {
-      const removed = await patientSyncRepository.removeSyncedPatient(
+      const removed = await patientSyncRepository.deleteSyncedPatient(
         plan.tenantId,
         plan.patientId,
         plan.stamp

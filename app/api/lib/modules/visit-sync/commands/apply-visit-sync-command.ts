@@ -61,7 +61,7 @@ async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
       };
     }
     case 'remove': {
-      const removed = await visitSyncRepository.removeSyncedVisit(
+      const removed = await visitSyncRepository.deleteSyncedVisit(
         plan.tenantId,
         plan.visitId,
         plan.stamp

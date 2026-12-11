@@ -132,6 +132,9 @@ export const patientTreatmentPlanSession = pgTable(
     sourceId: integer('source_id'),
     sourceVersion: integer('source_version'),
     sourceHash: varchar('source_hash', { length: 64 }),
+    // The Source Visit a synced session names, kept so a Source completion is linked to that
+    // Visit when it arrives after the session.
+    sourceVisitId: integer('source_visit_id'),
   },
   (table) => ({
     sessionNumberCheck: check(
@@ -175,6 +178,9 @@ export const patientTreatmentPlanSession = pgTable(
     tenantSourceUniqueIdx: uniqueIndex('patient_treatment_plan_session_tenant_source_idx')
       .on(table.tenantId, table.sourceId)
       .where(sql`${table.sourceId} is not null`),
+    tenantSourceVisitIdx: index('patient_treatment_plan_session_tenant_source_visit_idx')
+      .on(table.tenantId, table.sourceVisitId)
+      .where(sql`${table.sourceVisitId} is not null`),
   })
 );
 

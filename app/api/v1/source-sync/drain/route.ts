@@ -9,7 +9,7 @@ import {
   readSourceSyncQueueSettings,
   type SourceSyncQueueSettings,
 } from '@/app/api/lib/modules/source-sync/queue/source-sync-queue-settings';
-import { describeError } from '@/app/api/lib/modules/source-sync/queue/source-sync-record-handler';
+import { describeError } from '@/app/api/lib/utils/db-errors';
 
 // Vercel stops the function after this many seconds (the Hobby plan's limit).
 export const maxDuration = 60;

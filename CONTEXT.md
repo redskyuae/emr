@@ -366,7 +366,7 @@ The one-way flow that applies Source Patient changes, received over Ably, to a T
 
 ## Treatment Sync
 
-The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is newer, and a treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
+The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one stored, or the same with different content (a correction); a removed plan or session comes back only with a strictly higher version. A treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
 
 ## Parked Visit
 

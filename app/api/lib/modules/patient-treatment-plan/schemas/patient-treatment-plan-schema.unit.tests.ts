@@ -126,6 +126,9 @@ describe('Patient Treatment Plan schema', () => {
       modifiedOn: new Date(),
     };
     expect(patientTreatmentPlanSessionSchema.parse(session)).toEqual(session);
+    // A session the Source System completed may have no Visit in the EMR yet.
+    const synced = { ...session, completionSource: 'SOURCE_SYNC', completedAt: new Date() };
+    expect(patientTreatmentPlanSessionSchema.parse(synced)).toEqual(synced);
   });
 
   it('should trim Session plan text and clear empty optional fields', () => {

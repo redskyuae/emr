@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { treatmentSyncRepository } from '../repository/treatment-sync-repository';
 import {
+  validateLinkSourceVisitSessions,
   validateReleaseParkedTreatmentRecords,
   validateTreatmentSessionSync,
   validateTreatmentSync,
@@ -14,10 +15,10 @@ vi.mock('../../source-sync/repository/source-sync-repository', () => ({
 vi.mock('../repository/treatment-sync-repository', () => ({
   treatmentSyncRepository: {
     findTreatment: vi.fn(),
-    findPatientIdByMrn: vi.fn(),
+    findPatientByMrn: vi.fn(),
     findPlanBySourceId: vi.fn(),
     findTargetSession: vi.fn(),
-    findVisitIdBySourceId: vi.fn(),
+    findVisitBySourceId: vi.fn(),
     findSessionBySourceId: vi.fn(),
     findPatientIdBySourceId: vi.fn(),
   },
@@ -122,7 +123,7 @@ describe('validateTreatmentSync', () => {
 
   it('should keep the Source name and code, Repeatable, when no Treatment matches, and stop a Stopped plan', async () => {
     repo.findPatientIdBySourceId.mockResolvedValue(undefined);
-    repo.findPatientIdByMrn.mockResolvedValue(80);
+    repo.findPatientByMrn.mockResolvedValue({ id: 80, sourceId: null });
     repo.findPlanBySourceId.mockResolvedValue(plan);
 
     const result = await validateTreatmentSync(
@@ -147,9 +148,16 @@ describe('validateTreatmentSync', () => {
           sessionStructure: 'REPEATABLE',
           statusOverride: 'STOPPED',
         },
+        // Parked in its place if a booking stops it, to wait for the Patient's next sync.
+        deferred: {
+          recordType: 'treatment',
+          waitsFor: 'patient',
+          waitsForSourceId: 4512,
+          mrn: 'DM1739',
+        },
       },
     });
-    expect(repo.findPatientIdByMrn).toHaveBeenCalledWith('tenant-1', 'DM1739');
+    expect(repo.findPatientByMrn).toHaveBeenCalledWith('tenant-1', 'DM1739');
   });
 
   it('should skip a change no newer than the plan holds', async () => {
@@ -199,6 +207,26 @@ describe('validateTreatmentSync', () => {
     });
   });
 
+  it('should refuse an MRN that belongs to a Patient synced from another Source Patient', async () => {
+    repo.findPatientByMrn.mockResolvedValue({ id: 81, sourceId: 4600 });
+
+    expect(await validateTreatmentSync(message(treatmentData), context)).toEqual({
+      success: false,
+      errors: [
+        'Source treatment 77 names the MRN of a Patient synced from another Source Patient.',
+      ],
+      status: 422,
+    });
+  });
+
+  it('should take an MRN match synced from the same Source Patient', async () => {
+    repo.findPatientByMrn.mockResolvedValue({ id: 81, sourceId: 4512 });
+
+    expect(await validateTreatmentSync(message(treatmentData), context)).toMatchObject({
+      data: { action: 'create', values: { patientId: 81 } },
+    });
+  });
+
   it('should refuse a treatment whose plan belongs to another Patient', async () => {
     repo.findPlanBySourceId.mockResolvedValue({ ...plan, patientId: 81 });
     repo.findPatientIdBySourceId.mockResolvedValue(80);
@@ -234,7 +262,7 @@ describe('validateTreatmentSessionSync', () => {
 
   it('should complete the numbered session from the Source System, linked to its Visit', async () => {
     withTarget();
-    repo.findVisitIdBySourceId.mockResolvedValue(70);
+    repo.findVisitBySourceId.mockResolvedValue({ id: 70, patientId: 80 });
 
     expect(await validateTreatmentSessionSync(message(sessionData), context, now)).toEqual({
       success: true,
@@ -252,6 +280,7 @@ describe('validateTreatmentSessionSync', () => {
           startedVisitId: null,
           startedAt: null,
           durationMinutes: 45,
+          sourceVisitId: 15834,
         },
       },
     });
@@ -266,9 +295,22 @@ describe('validateTreatmentSessionSync', () => {
     });
   });
 
+  it('should refuse a Visit of another Patient', async () => {
+    withTarget();
+    repo.findVisitBySourceId.mockResolvedValue({ id: 70, patientId: 81 });
+
+    expect(await validateTreatmentSessionSync(message(sessionData), context, now)).toEqual({
+      success: false,
+      errors: ['Source treatment session 77 names a Visit of another Patient.'],
+      status: 422,
+    });
+  });
+
   it('should start a session in progress in its Visit, and leave one without a Visit pending', async () => {
     withTarget();
-    repo.findVisitIdBySourceId.mockResolvedValueOnce(70).mockResolvedValueOnce(undefined);
+    repo.findVisitBySourceId
+      .mockResolvedValueOnce({ id: 70, patientId: 80 })
+      .mockResolvedValueOnce(undefined);
     const inProgress = message({ ...sessionData, status: 'InProgress' });
 
     expect(await validateTreatmentSessionSync(inProgress, context, now)).toMatchObject({
@@ -292,7 +334,7 @@ describe('validateTreatmentSessionSync', () => {
     [{ isActive: false }],
   ])('should leave a session pending for %o', async (change) => {
     withTarget();
-    repo.findVisitIdBySourceId.mockResolvedValue(70);
+    repo.findVisitBySourceId.mockResolvedValue({ id: 70, patientId: 80 });
 
     expect(
       await validateTreatmentSessionSync(message({ ...sessionData, ...change }), context, now)
@@ -380,6 +422,20 @@ describe('validateTreatmentSessionSync', () => {
       data: { action: 'skip' },
     });
     expect(findRemoval).toHaveBeenCalledWith('tenant-1', 'treatment-session', 77);
+  });
+});
+
+describe('validateLinkSourceVisitSessions', () => {
+  it('should accept a Source Visit id, and refuse anything else', () => {
+    expect(validateLinkSourceVisitSessions({ visitSourceId: 15834 })).toEqual({
+      success: true,
+      data: { visitSourceId: 15834 },
+    });
+    expect(validateLinkSourceVisitSessions({ visitSourceId: 0 })).toEqual({
+      success: false,
+      errors: ['visitSourceId must be a positive integer.'],
+      status: 400,
+    });
   });
 });
 

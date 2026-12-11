@@ -131,6 +131,21 @@ describe('treatmentSessionSyncMessageSchema', () => {
     });
   });
 
+  it('should accept a session number up to 500, and a date with a year below 100', () => {
+    expect(dataOf(record({ ...session, sessionNumber: 500 }))).toMatchObject({
+      sessionNumber: 500,
+    });
+    expect(dataOf(record({ ...session, sessionDate: '0001-01-01T00:00:00' }))).toMatchObject({
+      sessionDate: '0001-01-01T00:00:00',
+    });
+    expect(
+      errorsOf(
+        treatmentSessionSyncMessageSchema,
+        record({ ...session, sessionDate: '0001-02-30T00:00:00' })
+      )
+    ).toEqual(['sessionDate must be a yyyy-MM-ddTHH:mm:ss date and time.']);
+  });
+
   it('should accept a session with no Visit, status or times', () => {
     expect(
       dataOf(
@@ -148,6 +163,7 @@ describe('treatmentSessionSyncMessageSchema', () => {
 
   it.each([
     [{ sessionNumber: 0 }, 'sessionNumber must be a positive integer.'],
+    [{ sessionNumber: 501 }, 'sessionNumber must be at most 500.'],
     [{ status: 'Done' }, 'status must be Scheduled, InProgress, Completed or Cancelled.'],
     [{ duration: -5 }, 'duration must be a non-negative integer.'],
     [{ endTime: '11:15' }, 'endTime must be a yyyy-MM-ddTHH:mm:ss date and time.'],

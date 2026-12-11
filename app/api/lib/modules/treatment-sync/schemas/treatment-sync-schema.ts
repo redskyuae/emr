@@ -158,6 +158,9 @@ export type TreatmentSyncPlan =
       stamp: SourceStamp;
       planId: number;
       values: SyncedPlanValues;
+      // Parked in its place when only a booked session stops it from dropping sessions, so it
+      // is tried again when its Patient next syncs.
+      deferred: ParkedTreatmentRecord;
     }
   | { action: 'remove'; tenantId: string; stamp: SourceStamp; planId: number };
 
@@ -186,13 +189,16 @@ export type TargetSession = {
 /** The Patient Treatment Plan Session columns Treatment Session Sync owns. */
 export type SyncedSessionValues = {
   completionStatus: 'PENDING' | 'COMPLETED';
-  completionSource: 'SOURCE_SYNC' | null;
+  // VISIT when a session the Source System has in progress lands in a Visit completed meanwhile.
+  completionSource: 'SOURCE_SYNC' | 'VISIT' | null;
   completedVisitId: number | null;
   completedAt: Date | null;
   startedVisitId: number | null;
   startedAt: Date | null;
   // Left as the row holds it when the Source System sends none.
   durationMinutes: number | null;
+  // The Source Visit the session names, linked once the EMR has it.
+  sourceVisitId: number | null;
 };
 
 export type TreatmentSessionSyncPlan =

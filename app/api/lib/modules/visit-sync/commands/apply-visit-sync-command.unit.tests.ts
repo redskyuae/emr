@@ -12,7 +12,7 @@ vi.mock('../repository/visit-sync-repository', () => ({
     deleteParkedVisit: vi.fn(),
     createSyncedVisit: vi.fn(),
     updateSyncedVisit: vi.fn(),
-    removeSyncedVisit: vi.fn(),
+    deleteSyncedVisit: vi.fn(),
   },
 }));
 vi.mock('../../source-sync/repository/source-sync-repository', () => ({
@@ -49,7 +49,7 @@ describe('applyVisitSyncCommand', () => {
     expect(validate).toHaveBeenCalledWith({ any: 'payload' }, context);
     expect(repo.createSyncedVisit).not.toHaveBeenCalled();
     expect(repo.updateSyncedVisit).not.toHaveBeenCalled();
-    expect(repo.removeSyncedVisit).not.toHaveBeenCalled();
+    expect(repo.deleteSyncedVisit).not.toHaveBeenCalled();
     expect(repo.parkVisit).not.toHaveBeenCalled();
     expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
   });
@@ -201,13 +201,13 @@ describe('applyVisitSyncCommand', () => {
       success: true,
       data: { action: 'remove', tenantId: 'tenant-1', stamp, visitId: 55 },
     });
-    repo.removeSyncedVisit.mockResolvedValue(removed);
+    repo.deleteSyncedVisit.mockResolvedValue(removed);
 
     expect(await applyVisitSyncCommand({}, context)).toEqual({
       success: true,
       data: { outcome, sourceId: 901, visitId: 55 },
     });
-    expect(repo.removeSyncedVisit).toHaveBeenCalledWith('tenant-1', 55, stamp);
+    expect(repo.deleteSyncedVisit).toHaveBeenCalledWith('tenant-1', 55, stamp);
   });
 
   it('should map a second Active Visit to a permanent unprocessable failure', async () => {

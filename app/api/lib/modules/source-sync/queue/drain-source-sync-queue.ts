@@ -1,7 +1,7 @@
 import * as amqp from 'amqplib';
 
+import { describeError } from '@/app/api/lib/utils/db-errors';
 import type { SourceSyncContext } from '../schemas/source-sync-schema';
-import { describeError } from './source-sync-record-handler';
 import {
   emptySourceSyncStats,
   processQueueDelivery,
@@ -113,6 +113,8 @@ export async function drainSourceSyncQueue(
 
     while (!stop) {
       await sleep(POLL_MS);
+      // A connection error raised while this poll slept is the reason the drain stops.
+      if (stop) break;
       if (Date.now() >= deadline) stop = 'deadline';
       else if (!busy && Date.now() - quietSince >= IDLE_MS) stop = 'empty';
     }

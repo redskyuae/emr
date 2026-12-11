@@ -34,3 +34,19 @@ export function getDatabaseError(error: unknown): DatabaseError | undefined {
 export function isUniqueConstraintViolation(error: unknown) {
   return getDatabaseError(error)?.code === '23505';
 }
+
+/**
+ * What to log for an unexpected error: its database error code and constraint, or else its
+ * type. Never its message, which for a failed query carries the query's parameters, Patient
+ * details included.
+ */
+export function describeError(error: unknown) {
+  const dbError = getDatabaseError(error);
+
+  if (dbError?.code) {
+    const constraint = dbError.constraint ? ` on ${dbError.constraint}` : '';
+    return `Database error ${dbError.code}${constraint}.`;
+  }
+
+  return `Unexpected ${error instanceof Error ? error.name : typeof error}.`;
+}

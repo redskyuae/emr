@@ -180,6 +180,18 @@ describe('drainSourceSyncQueue', () => {
     });
   });
 
+  it('should report a connection dropped while it waited, even once the deadline has passed', async () => {
+    setUp(1);
+    const { result } = drain(100);
+    await vi.advanceTimersByTimeAsync(50);
+
+    connection.emit('error', new Error('read ECONNRESET'));
+    connection.emit('close', new Error('read ECONNRESET'));
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(await result).toMatchObject({ stoppedBy: 'error' });
+  });
+
   it('should stop when Ably closes the channel', async () => {
     setUp(1);
     const { result } = drain();

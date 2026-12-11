@@ -51,6 +51,18 @@ describe('tenantLocalToInstant', () => {
     );
   });
 
+  it('should drop fractional seconds past the millisecond instead of rounding into the next day', () => {
+    expect(tenantLocalToInstant('2026-12-08T23:59:59.9999999', 'UTC').toISOString()).toBe(
+      '2026-12-08T23:59:59.999Z'
+    );
+  });
+
+  it('should keep a year below 100 as written', () => {
+    expect(tenantLocalToInstant('0001-01-01T00:00:00', 'UTC').toISOString()).toBe(
+      '0001-01-01T00:00:00.000Z'
+    );
+  });
+
   it('should use the offset in force on each side of a daylight-saving change', () => {
     expect(tenantLocalToInstant('2026-03-28T12:00:00', 'Europe/London').toISOString()).toBe(
       '2026-03-28T12:00:00.000Z'

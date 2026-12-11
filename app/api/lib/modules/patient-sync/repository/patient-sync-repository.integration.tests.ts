@@ -87,7 +87,7 @@ beforeEach(async () => {
 describe('patientSyncRepository lookups', () => {
   it('should find a synced Patient by source id within the Tenant, deleted ones included', async () => {
     const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
-    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2));
 
     expect(await patientSyncRepository.findPatientBySourceId(tenantA, 4512)).toEqual({
       id,
@@ -253,7 +253,7 @@ describe('patientSyncRepository activity stamps', () => {
       stamp(1),
       values({ isActive: false })
     );
-    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2));
 
     await patientSyncRepository.updateSyncedPatient(tenantA, id, stamp(3), values());
 
@@ -268,7 +268,7 @@ describe('patientSyncRepository activity stamps', () => {
       values({ isActive: false })
     );
     const { deactivatedAt } = await readPatient(id);
-    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2));
 
     await patientSyncRepository.updateSyncedPatient(
       tenantA,
@@ -353,7 +353,7 @@ describe('patientSyncRepository MRN counter', () => {
       stamp(1),
       values({ mrn: 'mrn-1001' })
     );
-    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2));
     // Start the counter afresh, so registration's first pick is the MRN the deleted Patient holds.
     await db.delete(patientMrnCounterTable).where(eq(patientMrnCounterTable.tenantId, tenantA));
 
@@ -440,7 +440,7 @@ describe('patientSyncRepository writes', () => {
 
   it('should keep one Patient per Source Patient per Tenant, deleted rows included', async () => {
     const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
-    await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2));
+    await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2));
 
     const duplicate = await patientSyncRepository
       .createSyncedPatient(tenantA, stamp(3), values({ mrn: 'MF5555' }))
@@ -498,8 +498,8 @@ describe('patientSyncRepository writes', () => {
   it('should soft-delete on remove and restore on a newer upsert', async () => {
     const id = await patientSyncRepository.createSyncedPatient(tenantA, stamp(1), values());
 
-    expect(await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(1))).toBe(false);
-    expect(await patientSyncRepository.removeSyncedPatient(tenantA, id, stamp(2))).toBe(true);
+    expect(await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(1))).toBe(false);
+    expect(await patientSyncRepository.deleteSyncedPatient(tenantA, id, stamp(2))).toBe(true);
     expect(await readPatient(id)).toMatchObject({ isDeleted: true, sourceVersion: 2 });
     expect((await readPatient(id)).deletedOn).toBeInstanceOf(Date);
 

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { parkedSourceTreatmentRecord as parkedTable } from '@/app/db/schema/parked-source-treatment-record';
@@ -13,6 +13,7 @@ import {
   treatmentSession as templateTable,
 } from '@/app/db/schema/treatment';
 import { visit as visitTable } from '@/app/db/schema/visit';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type {
   MatchedTreatment,
@@ -70,9 +71,13 @@ async function findPatientIdBySourceId(
   return row?.id;
 }
 
-async function findPatientIdByMrn(tenantId: string, mrn: string): Promise<number | undefined> {
+/** The live Patient with this MRN, and the Source Patient it was synced from, if any. */
+async function findPatientByMrn(
+  tenantId: string,
+  mrn: string
+): Promise<{ id: number; sourceId: number | null } | undefined> {
   const [row] = await db
-    .select({ id: patientTable.id })
+    .select({ id: patientTable.id, sourceId: patientTable.sourceId })
     .from(patientTable)
     .where(
       and(
@@ -83,15 +88,16 @@ async function findPatientIdByMrn(tenantId: string, mrn: string): Promise<number
     )
     .limit(1);
 
-  return row?.id;
+  return row;
 }
 
-async function findVisitIdBySourceId(
+/** The live Visit synced from this Source Visit, and its Patient. */
+async function findVisitBySourceId(
   tenantId: string,
   visitSourceId: number
-): Promise<number | undefined> {
+): Promise<{ id: number; patientId: number } | undefined> {
   const [row] = await db
-    .select({ id: visitTable.id })
+    .select({ id: visitTable.id, patientId: visitTable.patientId })
     .from(visitTable)
     .where(
       and(
@@ -102,7 +108,7 @@ async function findVisitIdBySourceId(
     )
     .limit(1);
 
-  return row?.id;
+  return row;
 }
 
 /**
@@ -244,6 +250,24 @@ function range(from: number, to: number) {
   return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => from + index);
 }
 
+/**
+ * Locks a live plan for a change to it or to its sessions. Every Treatment Sync write to a
+ * plan's sessions takes this lock first, so a shrink and a session write never interleave.
+ */
+async function lockPlan(tx: Transaction, tenantId: string, planId: number) {
+  const [plan] = await tx
+    .select({
+      isDeleted: planTable.isDeleted,
+      sourceVersion: planTable.sourceVersion,
+      sourceHash: planTable.sourceHash,
+    })
+    .from(planTable)
+    .where(and(eq(planTable.id, planId), eq(planTable.tenantId, tenantId)))
+    .for('update');
+
+  return plan;
+}
+
 /** Creates the plan and one pending session row per planned session, as assignment does. */
 async function createSyncedPlan(
   tenantId: string,
@@ -269,25 +293,22 @@ async function createSyncedPlan(
   });
 }
 
-/** The live session rows above `totalSessions` that a smaller plan would have to drop. */
-async function findSessionsAbove(tx: Transaction, tenantId: string, planId: number, total: number) {
-  return tx
+/**
+ * Why the live session rows above `total` cannot be dropped, if they cannot: `in-use` when one
+ * was started, completed or synced, which no wait changes, or `booked` when the only reason is
+ * an Appointment that has reserved one. The rows are locked first, in id order, and their
+ * reservations read after: booking locks the session row, so a booking that was writing is
+ * committed by the time the reservations are read.
+ */
+async function lockSessionsAbove(tx: Transaction, tenantId: string, planId: number, total: number) {
+  const above = await tx
     .select({
       id: sessionTable.id,
       sourceId: sessionTable.sourceId,
       startedVisitId: sessionTable.startedVisitId,
       completionStatus: sessionTable.completionStatus,
-      reservationId: reservationTable.id,
     })
     .from(sessionTable)
-    .leftJoin(
-      reservationTable,
-      and(
-        eq(reservationTable.patientTreatmentPlanSessionId, sessionTable.id),
-        eq(reservationTable.tenantId, tenantId),
-        eq(reservationTable.isDeleted, false)
-      )
-    )
     .where(
       and(
         eq(sessionTable.tenantId, tenantId),
@@ -295,47 +316,55 @@ async function findSessionsAbove(tx: Transaction, tenantId: string, planId: numb
         eq(sessionTable.isDeleted, false),
         gt(sessionTable.sessionNumber, total)
       )
-    );
+    )
+    .orderBy(asc(sessionTable.id))
+    .for('update');
+
+  const inUse = above.some(
+    (row) =>
+      row.completionStatus !== 'PENDING' || row.startedVisitId !== null || row.sourceId !== null
+  );
+
+  if (inUse) return { ids: [], blocked: 'in-use' as const };
+  if (above.length === 0) return { ids: [], blocked: null };
+
+  const ids = above.map((row) => row.id);
+  const [reserved] = await tx
+    .select({ id: reservationTable.id })
+    .from(reservationTable)
+    .where(
+      and(
+        eq(reservationTable.tenantId, tenantId),
+        inArray(reservationTable.patientTreatmentPlanSessionId, ids),
+        eq(reservationTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return reserved ? { ids: [], blocked: 'booked' as const } : { ids, blocked: null };
 }
 
 /**
  * Writes the Source treatment over its plan, bringing a removed plan back, and adds or drops
  * pending session rows so the plan has exactly `totalSessions`. `stale` means a newer message
- * already reached it; `sessions-in-use` means a session it would drop was started, completed,
- * synced or booked, so nothing is written.
+ * already reached it. Nothing is written when a session it would drop was started, completed or
+ * synced (`sessions-in-use`), or is booked for an Appointment (`sessions-booked`).
  */
 async function updateSyncedPlan(
   tenantId: string,
   planId: number,
   stamp: SourceStamp,
   values: SyncedPlanValues
-): Promise<'updated' | 'stale' | 'sessions-in-use'> {
+): Promise<'updated' | 'stale' | 'sessions-in-use' | 'sessions-booked'> {
   return db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({
-        isDeleted: planTable.isDeleted,
-        sourceVersion: planTable.sourceVersion,
-        sourceHash: planTable.sourceHash,
-      })
-      .from(planTable)
-      .where(and(eq(planTable.id, planId), eq(planTable.tenantId, tenantId)))
-      .for('update');
+    const current = await lockPlan(tx, tenantId, planId);
 
     if (!current || !isNewer(current, stamp)) return 'stale';
 
-    const above = await findSessionsAbove(tx, tenantId, planId, values.totalSessions);
+    const above = await lockSessionsAbove(tx, tenantId, planId, values.totalSessions);
 
-    if (
-      above.some(
-        (row) =>
-          row.completionStatus !== 'PENDING' ||
-          row.startedVisitId !== null ||
-          row.sourceId !== null ||
-          row.reservationId !== null
-      )
-    ) {
-      return 'sessions-in-use';
-    }
+    if (above.blocked === 'in-use') return 'sessions-in-use';
+    if (above.blocked === 'booked') return 'sessions-booked';
 
     const now = new Date();
     await tx
@@ -349,19 +378,11 @@ async function updateSyncedPlan(
       })
       .where(and(eq(planTable.id, planId), eq(planTable.tenantId, tenantId)));
 
-    if (above.length > 0) {
+    if (above.ids.length > 0) {
       await tx
         .update(sessionTable)
         .set({ isDeleted: true, deletedOn: now, modifiedOn: now })
-        .where(
-          and(
-            eq(sessionTable.tenantId, tenantId),
-            inArray(
-              sessionTable.id,
-              above.map((row) => row.id)
-            )
-          )
-        );
+        .where(and(eq(sessionTable.tenantId, tenantId), inArray(sessionTable.id, above.ids)));
     }
 
     const [{ highest }] = await tx
@@ -391,21 +412,13 @@ async function updateSyncedPlan(
  * Soft-deletes the plan; its sessions stay with it, hidden as it is, so a newer upsert brings
  * the plan back whole. Returns false when a newer message already reached it.
  */
-async function removeSyncedPlan(
+async function deleteSyncedPlan(
   tenantId: string,
   planId: number,
   stamp: SourceStamp
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({
-        isDeleted: planTable.isDeleted,
-        sourceVersion: planTable.sourceVersion,
-        sourceHash: planTable.sourceHash,
-      })
-      .from(planTable)
-      .where(and(eq(planTable.id, planId), eq(planTable.tenantId, tenantId)))
-      .for('update');
+    const current = await lockPlan(tx, tenantId, planId);
 
     if (!current || !isNewer(current, stamp)) return false;
 
@@ -499,6 +512,7 @@ const pendingColumns = {
   sourceId: null,
   sourceVersion: null,
   sourceHash: null,
+  sourceVisitId: null,
   startedAt: null,
   startedVisitId: null,
   completedAt: null,
@@ -507,52 +521,138 @@ const pendingColumns = {
   completionStatus: 'PENDING' as const,
 };
 
+/** Whether another live session of the plan was started or completed in this Visit. */
+async function isVisitTaken(
+  tx: Transaction,
+  tenantId: string,
+  planId: number,
+  sessionId: number,
+  visitId: number
+) {
+  const [other] = await tx
+    .select({ id: sessionTable.id })
+    .from(sessionTable)
+    .where(
+      and(
+        eq(sessionTable.tenantId, tenantId),
+        eq(sessionTable.patientTreatmentPlanId, planId),
+        eq(sessionTable.isDeleted, false),
+        ne(sessionTable.id, sessionId),
+        or(eq(sessionTable.startedVisitId, visitId), eq(sessionTable.completedVisitId, visitId))
+      )
+    )
+    .limit(1);
+
+  return other !== undefined;
+}
+
 /**
- * Writes a Source treatment session onto its plan session row. When the Source session was
- * synced to another row before (its number or treatment changed), that row goes back to
- * pending first. Returns `stale` when a newer message already reached the row, and `taken`
- * when another Source session reached it first.
+ * A session the Source System has in progress starts in its Visit only while that Visit is
+ * open, as a local start does. A Visit completed meanwhile completes it, as completing the
+ * Visit would have; a cancelled or deleted one leaves it pending.
+ */
+async function startInOpenVisit(
+  tx: Transaction,
+  tenantId: string,
+  values: SyncedSessionValues
+): Promise<SyncedSessionValues> {
+  if (values.startedVisitId === null) return values;
+
+  const [visit] = await tx
+    .select({ status: visitTable.status, completedAt: visitTable.completedAt })
+    .from(visitTable)
+    .where(
+      and(
+        eq(visitTable.id, values.startedVisitId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .for('update');
+
+  if (visit && (visit.status === 'CHECKED_IN' || visit.status === 'IN_CONSULTATION')) {
+    return values;
+  }
+
+  const notStarted = { ...values, startedVisitId: null, startedAt: null };
+
+  if (visit?.status === 'COMPLETED' && visit.completedAt) {
+    return {
+      ...notStarted,
+      completionStatus: 'COMPLETED',
+      completionSource: 'VISIT',
+      completedVisitId: values.startedVisitId,
+      completedAt: visit.completedAt,
+    };
+  }
+
+  return notStarted;
+}
+
+type SessionWrite = 'updated' | 'stale' | 'taken' | 'visit-taken';
+
+/**
+ * Writes a Source treatment session onto its plan session row, under its plan's lock. The row
+ * that holds the Source session now (when its number or treatment changed) is locked and
+ * checked too, and returns to pending once the session moves off it. Returns `stale` when a
+ * newer message already reached the Source session, `taken` when the row changed since it was
+ * validated (another Source session holds it, or it or its plan was removed), and
+ * `visit-taken` when another session of the plan already has the Visit.
  */
 async function writeSyncedSession(
   tenantId: string,
   targetId: number,
-  previousId: number | null,
   stamp: SourceStamp,
   values: SyncedSessionValues
-): Promise<'updated' | 'stale' | 'taken'> {
-  return db.transaction(async (tx) => {
-    const [current] = await tx
-      .select({
-        sourceId: sessionTable.sourceId,
-        sourceVersion: sessionTable.sourceVersion,
-        sourceHash: sessionTable.sourceHash,
-      })
+): Promise<SessionWrite> {
+  return db.transaction(async (tx): Promise<SessionWrite> => {
+    const [located] = await tx
+      .select({ planId: sessionTable.patientTreatmentPlanId })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.id, targetId), eq(sessionTable.tenantId, tenantId)));
+
+    if (!located) return 'taken';
+
+    const plan = await lockPlan(tx, tenantId, located.planId);
+    const [target] = await tx
+      .select({ sourceId: sessionTable.sourceId, isDeleted: sessionTable.isDeleted })
       .from(sessionTable)
       .where(and(eq(sessionTable.id, targetId), eq(sessionTable.tenantId, tenantId)))
       .for('update');
 
-    // Another Source session reached the row since it was validated.
-    if (current && current.sourceId !== null && current.sourceId !== stamp.sourceId) {
-      return 'taken';
+    if (!plan || plan.isDeleted || !target || target.isDeleted) return 'taken';
+    if (target.sourceId !== null && target.sourceId !== stamp.sourceId) return 'taken';
+
+    const [holder] = await tx
+      .select({
+        id: sessionTable.id,
+        isDeleted: sessionTable.isDeleted,
+        sourceVersion: sessionTable.sourceVersion,
+        sourceHash: sessionTable.sourceHash,
+      })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.tenantId, tenantId), eq(sessionTable.sourceId, stamp.sourceId)))
+      .for('update');
+
+    if (holder && !isNewer({ ...holder, isDeleted: false }, stamp)) return 'stale';
+
+    const written = await startInOpenVisit(tx, tenantId, values);
+    const visitId = written.completedVisitId ?? written.startedVisitId;
+
+    if (visitId !== null && (await isVisitTaken(tx, tenantId, located.planId, targetId, visitId))) {
+      return 'visit-taken';
     }
-
-    const stored =
-      current?.sourceId === stamp.sourceId
-        ? { ...current, isDeleted: false }
-        : { sourceVersion: null, sourceHash: null, isDeleted: false };
-
-    if (!current || !isNewer(stored, stamp)) return 'stale';
 
     const now = new Date();
 
-    if (previousId !== null && previousId !== targetId) {
+    if (holder && holder.id !== targetId) {
       await tx
         .update(sessionTable)
         .set({ ...pendingColumns, modifiedOn: now })
-        .where(and(eq(sessionTable.id, previousId), eq(sessionTable.tenantId, tenantId)));
+        .where(and(eq(sessionTable.id, holder.id), eq(sessionTable.tenantId, tenantId)));
     }
 
-    const { durationMinutes, ...state } = values;
+    const { durationMinutes, ...state } = written;
     await tx
       .update(sessionTable)
       .set({
@@ -568,35 +668,108 @@ async function writeSyncedSession(
 }
 
 /**
- * Returns the session row a removed Source session was synced to to pending and frees it of
- * the Source session. Returns false when a newer message already reached it.
+ * Returns the session row a removed Source session was synced to to pending, frees it of the
+ * Source session and records the removal, all at once: older upserts delivered after it are
+ * skipped. Returns false, writing nothing, when a newer message already reached the row.
  */
 async function releaseSyncedSession(
   tenantId: string,
   sessionId: number,
   stamp: SourceStamp
 ): Promise<boolean> {
-  const [released] = await db
-    .update(sessionTable)
-    .set({ ...pendingColumns, modifiedOn: new Date() })
-    .where(
-      and(
-        eq(sessionTable.id, sessionId),
-        eq(sessionTable.tenantId, tenantId),
-        eq(sessionTable.sourceId, stamp.sourceId),
-        or(
-          isNull(sessionTable.sourceVersion),
-          sql`${sessionTable.sourceVersion} < ${stamp.sourceVersion}`,
-          and(
-            eq(sessionTable.sourceVersion, stamp.sourceVersion),
-            sql`${sessionTable.sourceHash} is distinct from ${stamp.sourceHash}`
+  return db.transaction(async (tx) => {
+    const [released] = await tx
+      .update(sessionTable)
+      .set({ ...pendingColumns, modifiedOn: new Date() })
+      .where(
+        and(
+          eq(sessionTable.id, sessionId),
+          eq(sessionTable.tenantId, tenantId),
+          eq(sessionTable.sourceId, stamp.sourceId),
+          or(
+            isNull(sessionTable.sourceVersion),
+            lt(sessionTable.sourceVersion, stamp.sourceVersion),
+            and(
+              eq(sessionTable.sourceVersion, stamp.sourceVersion),
+              sql`${sessionTable.sourceHash} is distinct from ${stamp.sourceHash}`
+            )
           )
         )
       )
-    )
-    .returning({ id: sessionTable.id });
+      .returning({ id: sessionTable.id });
 
-  return released !== undefined;
+    if (!released) return false;
+
+    await sourceSyncRepository.recordRemoval(tenantId, 'treatment-session', stamp, tx);
+    return true;
+  });
+}
+
+/**
+ * Links the Source-completed sessions that name a Source Visit to that Visit once it is in the
+ * EMR, when it is their plan's Patient's and no other session of the plan has it. Returns the
+ * Source ids of the sessions it linked.
+ */
+async function linkSourceVisitSessions(
+  tenantId: string,
+  visitSourceId: number,
+  visit: { id: number; patientId: number }
+): Promise<number[]> {
+  const candidates = await db
+    .select({ id: sessionTable.id, planId: sessionTable.patientTreatmentPlanId })
+    .from(sessionTable)
+    .innerJoin(
+      planTable,
+      and(
+        eq(planTable.id, sessionTable.patientTreatmentPlanId),
+        eq(planTable.tenantId, tenantId),
+        eq(planTable.patientId, visit.patientId),
+        eq(planTable.isDeleted, false)
+      )
+    )
+    .where(
+      and(
+        eq(sessionTable.tenantId, tenantId),
+        eq(sessionTable.sourceVisitId, visitSourceId),
+        eq(sessionTable.completionSource, 'SOURCE_SYNC'),
+        isNull(sessionTable.completedVisitId),
+        eq(sessionTable.isDeleted, false)
+      )
+    )
+    .orderBy(asc(sessionTable.id));
+
+  const linked: number[] = [];
+
+  for (const candidate of candidates) {
+    const sourceId = await db.transaction(async (tx) => {
+      await lockPlan(tx, tenantId, candidate.planId);
+
+      if (await isVisitTaken(tx, tenantId, candidate.planId, candidate.id, visit.id)) {
+        return null;
+      }
+
+      const [row] = await tx
+        .update(sessionTable)
+        .set({ completedVisitId: visit.id, modifiedOn: new Date() })
+        .where(
+          and(
+            eq(sessionTable.id, candidate.id),
+            eq(sessionTable.tenantId, tenantId),
+            eq(sessionTable.sourceVisitId, visitSourceId),
+            eq(sessionTable.completionSource, 'SOURCE_SYNC'),
+            isNull(sessionTable.completedVisitId),
+            eq(sessionTable.isDeleted, false)
+          )
+        )
+        .returning({ sourceId: sessionTable.sourceId });
+
+      return row?.sourceId ?? null;
+    });
+
+    if (sourceId !== null) linked.push(sourceId);
+  }
+
+  return linked;
 }
 
 /**
@@ -652,13 +825,42 @@ async function findParkedWaitingFor(
 }
 
 /**
- * Removes a parked record once a message at least as new was applied. Parked rows are
- * transient sync state, so this is a hard delete (ADR 0012's named exception).
+ * The Source treatments of a Patient's synced plans that have sessions parked for them. A
+ * Patient's sync releases those sessions too, so a release that failed part-way resumes when
+ * the Patient is redelivered, whether or not its treatment was still parked.
+ */
+async function findTreatmentsWithParkedSessions(
+  tenantId: string,
+  patientId: number
+): Promise<number[]> {
+  const rows = await db
+    .selectDistinct({ sourceId: planTable.sourceId })
+    .from(parkedTable)
+    .innerJoin(
+      planTable,
+      and(
+        eq(planTable.tenantId, tenantId),
+        eq(planTable.sourceId, parkedTable.waitsForSourceId),
+        eq(planTable.patientId, patientId),
+        eq(planTable.isDeleted, false)
+      )
+    )
+    .where(and(eq(parkedTable.tenantId, tenantId), eq(parkedTable.waitsFor, 'treatment')));
+
+  return rows.flatMap((row) => (row.sourceId === null ? [] : [row.sourceId]));
+}
+
+/**
+ * Removes a parked record that an applied message settles. Parked rows are transient sync
+ * state, so this is a hard delete (ADR 0012's named exception). An upsert settles older
+ * versions and the same version with the same content; a same-version correction parked
+ * meanwhile stays. A removal settles every version up to its own.
  */
 async function deleteParkedRecord(
   tenantId: string,
   recordType: ParkedTreatmentRecord['recordType'],
-  stamp: SourceStamp
+  stamp: SourceStamp,
+  settledBy: 'upsert' | 'removal'
 ): Promise<void> {
   await db
     .delete(parkedTable)
@@ -667,7 +869,15 @@ async function deleteParkedRecord(
         eq(parkedTable.tenantId, tenantId),
         eq(parkedTable.recordType, recordType),
         eq(parkedTable.sourceId, stamp.sourceId),
-        lte(parkedTable.sourceVersion, stamp.sourceVersion)
+        settledBy === 'removal'
+          ? lte(parkedTable.sourceVersion, stamp.sourceVersion)
+          : or(
+              lt(parkedTable.sourceVersion, stamp.sourceVersion),
+              and(
+                eq(parkedTable.sourceVersion, stamp.sourceVersion),
+                eq(parkedTable.sourceHash, stamp.sourceHash)
+              )
+            )
       )
     );
 }
@@ -675,17 +885,19 @@ async function deleteParkedRecord(
 export const treatmentSyncRepository = {
   parkRecord,
   findTreatment,
+  findPatientByMrn,
   createSyncedPlan,
   updateSyncedPlan,
-  removeSyncedPlan,
-  findPatientIdByMrn,
+  deleteSyncedPlan,
   findPlanBySourceId,
   findTargetSession,
   writeSyncedSession,
   deleteParkedRecord,
+  findVisitBySourceId,
   releaseSyncedSession,
   findParkedWaitingFor,
-  findVisitIdBySourceId,
   findSessionBySourceId,
   findPatientIdBySourceId,
+  linkSourceVisitSessions,
+  findTreatmentsWithParkedSessions,
 };

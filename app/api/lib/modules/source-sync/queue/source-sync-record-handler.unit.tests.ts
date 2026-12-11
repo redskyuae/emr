@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
 import { applyTreatmentSyncCommand } from '../../treatment-sync/commands/apply-treatment-sync-command';
+import { linkSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-source-visit-sessions-command';
 import { releaseParkedTreatmentRecordsCommand } from '../../treatment-sync/commands/release-parked-treatment-records-command';
 import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
 import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-parked-visits-command';
@@ -16,6 +17,9 @@ vi.mock('../../treatment-sync/commands/apply-treatment-sync-command', () => ({
 }));
 vi.mock('../../treatment-sync/commands/apply-treatment-session-sync-command', () => ({
   applyTreatmentSessionSyncCommand: vi.fn(),
+}));
+vi.mock('../../treatment-sync/commands/link-source-visit-sessions-command', () => ({
+  linkSourceVisitSessionsCommand: vi.fn(),
 }));
 vi.mock('../../treatment-sync/commands/release-parked-treatment-records-command', () => ({
   releaseParkedTreatmentRecordsCommand: vi.fn(),
@@ -33,6 +37,7 @@ const release = vi.mocked(releaseParkedVisitsCommand);
 const applyTreatment = vi.mocked(applyTreatmentSyncCommand);
 const applySession = vi.mocked(applyTreatmentSessionSyncCommand);
 const releaseTreatmentRecords = vi.mocked(releaseParkedTreatmentRecordsCommand);
+const linkSessions = vi.mocked(linkSourceVisitSessionsCommand);
 const treatment = { sourceId: 77, sourceVersion: 2, operation: 'upsert', data: { mrn: 'MF1234' } };
 const session = { sourceId: 501, sourceVersion: 1, operation: 'upsert', data: { mrn: 'MF1234' } };
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
@@ -43,6 +48,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   release.mockResolvedValue({ success: true, data: [] });
   releaseTreatmentRecords.mockResolvedValue({ success: true, data: [] });
+  linkSessions.mockResolvedValue({ success: true, data: [] });
 });
 
 describe('handleSourceSyncRecord', () => {
@@ -205,35 +211,59 @@ describe('handleSourceSyncRecord', () => {
     ]);
   });
 
-  it("should release a Patient's parked treatments and then the sessions parked for each", async () => {
+  it("should log the treatments and sessions a Patient's sync released", async () => {
     applyPatient.mockResolvedValue({
       success: true,
       data: { outcome: 'created', sourceId: 4512, patientId: 80, mrn: 'MF1234' },
     });
-    releaseTreatmentRecords
-      .mockResolvedValueOnce({
-        success: true,
-        data: [
-          { sourceId: 77, success: true, outcome: 'created', emrId: 9 },
-          { sourceId: 78, success: false, errors: ['bad'], status: 422 },
-        ],
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        data: [{ sourceId: 501, success: true, outcome: 'created', emrId: 33 }],
-      });
+    releaseTreatmentRecords.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          record: 'treatment',
+          sourceId: 77,
+          releasedBy: 4512,
+          success: true,
+          outcome: 'created',
+          emrId: 9,
+        },
+        {
+          record: 'treatment',
+          sourceId: 78,
+          releasedBy: 4512,
+          success: false,
+          errors: ['Database error 40P01.'],
+          retryable: true,
+        },
+        {
+          record: 'treatment-session',
+          sourceId: 501,
+          releasedBy: 77,
+          success: true,
+          outcome: 'created',
+          emrId: 33,
+        },
+      ],
+    });
 
     const records = await handleSourceSyncRecord('patients', patient, context);
 
-    expect(releaseTreatmentRecords.mock.calls).toEqual([
-      [{ waitsFor: 'patient', sourceId: 4512, mrn: 'MF1234' }, context],
-      [{ waitsFor: 'treatment', sourceId: 77, mrn: null }, context],
-    ]);
+    expect(releaseTreatmentRecords).toHaveBeenCalledExactlyOnceWith(
+      { waitsFor: 'patient', sourceId: 4512, mrn: 'MF1234' },
+      context
+    );
     expect(records).toMatchObject([
       { record: 'patient', outcome: 'created' },
       { record: 'treatment', sourceId: 77, outcome: 'created', emrId: 9, releasedBy: 4512 },
+      {
+        record: 'treatment',
+        sourceId: 78,
+        outcome: 'failed',
+        retryable: true,
+        errors: ['Database error 40P01.'],
+        releasedBy: 4512,
+      },
       { record: 'treatment-session', sourceId: 501, outcome: 'created', releasedBy: 77 },
-      { record: 'treatment', sourceId: 78, outcome: 'failed', retryable: false, releasedBy: 4512 },
     ]);
   });
 
@@ -244,7 +274,16 @@ describe('handleSourceSyncRecord', () => {
     });
     releaseTreatmentRecords.mockResolvedValue({
       success: true,
-      data: [{ sourceId: 501, success: true, outcome: 'updated', emrId: 33 }],
+      data: [
+        {
+          record: 'treatment-session',
+          sourceId: 501,
+          releasedBy: 77,
+          success: true,
+          outcome: 'updated',
+          emrId: 33,
+        },
+      ],
     });
 
     const records = await handleSourceSyncRecord('treatments', treatment, context);
@@ -259,6 +298,59 @@ describe('handleSourceSyncRecord', () => {
       { record: 'treatment-session', sourceId: 501, outcome: 'updated', releasedBy: 77 },
     ]);
     expect(JSON.stringify(records)).not.toContain('MF1234');
+  });
+
+  it('should link the sessions completed in a Visit once it syncs, or once a Patient releases it', async () => {
+    applyVisit.mockResolvedValue({
+      success: true,
+      data: { outcome: 'created', sourceId: 901, visitId: 70 },
+    });
+    linkSessions.mockResolvedValueOnce({ success: true, data: [501] });
+
+    expect(await handleSourceSyncRecord('visits', visit, context)).toMatchObject([
+      { record: 'visit', sourceId: 901, outcome: 'created' },
+      { record: 'treatment-session', sourceId: 501, outcome: 'updated', releasedBy: 901 },
+    ]);
+    expect(linkSessions).toHaveBeenCalledWith({ visitSourceId: 901 }, context);
+
+    applyPatient.mockResolvedValue({
+      success: true,
+      data: { outcome: 'created', sourceId: 4512, patientId: 80, mrn: null },
+    });
+    release.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          sourceId: 902,
+          success: true,
+          outcome: { outcome: 'created', sourceId: 902, visitId: 71 },
+        },
+      ],
+    });
+    linkSessions.mockRejectedValueOnce(new Error('connection lost'));
+
+    expect(await handleSourceSyncRecord('patients', patient, context)).toMatchObject([
+      { record: 'patient' },
+      { record: 'visit', sourceId: 902, releasedBy: 4512 },
+      { record: 'treatment-session', outcome: 'failed', retryable: true, releasedBy: 902 },
+    ]);
+  });
+
+  it('should not link sessions for a parked, removed or failed Visit', async () => {
+    applyVisit
+      .mockResolvedValueOnce({
+        success: true,
+        data: { outcome: 'parked', sourceId: 901, visitId: null },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { outcome: 'removed', sourceId: 901, visitId: 70 },
+      })
+      .mockResolvedValueOnce({ success: false, errors: ['bad'], status: 422 });
+
+    for (let i = 0; i < 3; i += 1) await handleSourceSyncRecord('visits', visit, context);
+
+    expect(linkSessions).not.toHaveBeenCalled();
   });
 
   it('should not release sessions for a parked, removed or failed treatment', async () => {

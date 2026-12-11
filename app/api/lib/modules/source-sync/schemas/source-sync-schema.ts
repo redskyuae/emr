@@ -40,6 +40,26 @@ export function sourceIdentifier(field: string) {
 // A fractional-seconds suffix is tolerated because .NET serializers emit one when it is non-zero.
 const SOURCE_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?$/;
 
+/**
+ * The UTC instant of a calendar date and time. Unlike Date.UTC, it keeps a year below 100 as
+ * written instead of reading it as 19xx.
+ */
+export function utcDate(
+  year: number,
+  month: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  millisecond = 0
+) {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, millisecond);
+
+  return date;
+}
+
 function isCalendarDateTime(value: string) {
   const match = SOURCE_DATE_TIME_PATTERN.exec(value);
 
@@ -48,7 +68,7 @@ function isCalendarDateTime(value: string) {
   }
 
   const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  const date = utcDate(year, month, day, hour, minute, second);
 
   return (
     date.getUTCFullYear() === year &&

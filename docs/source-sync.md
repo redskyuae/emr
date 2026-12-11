@@ -62,7 +62,10 @@ The route answers:
 - 200 once the drain ran, with counts of what was applied (never Patient content) and
   `stoppedBy`. A 200 is not always a clean run: read `stoppedBy`.
   - `empty`: nothing left in the queue.
-  - `deadline`: time ran out. What is left waits for the next call, if the scheduler makes one.
+  - `deadline`: time ran out. The drain asked Ably to put back a batch still being applied
+    10 seconds later; a batch put back is applied again from its first record. What is left
+    waits for the next call, if the scheduler makes one, and the request to put a batch back
+    can fail with the connection.
   - `retry`: a record failed for a reason that may clear, such as the database dropping the
     connection while it was applied. The drain asked Ably to put its batch back in the queue,
     for the next call to try again. Neither is guaranteed: the request can fail with the
@@ -256,8 +259,11 @@ A Source treatment becomes a **Patient Treatment Plan**. An upsert creates the p
 the one with that `sourceId` (`patient_treatment_plan.source_id`).
 
 **Parked treatments.** A treatment's Patient is found as a Visit's is: by `patientSourceId`, or
-else by `mrn`. When neither exists yet, the treatment is held in
-`parked_source_treatment_record` and applied as soon as Patient Sync applies that Patient.
+else by `mrn`. An `mrn` that belongs to a Patient synced from a different Source Patient is
+refused. When neither exists yet, the treatment is held in `parked_source_treatment_record` and
+applied as soon as Patient Sync applies that Patient. A Patient's sync also applies the sessions
+still parked for any of its treatments, so a release that failed part-way resumes when the
+Patient is delivered again.
 
 | Source treatment field           | EMR Patient Treatment Plan                                                                                                                                                         |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -269,8 +275,9 @@ else by `mrn`. When neither exists yet, the treatment is held in
 | `assignedAt`                     | The plan's creation date, read in the Tenant Time Zone                                                                                                                             |
 
 A later change to `totalSessions` adds pending sessions, or drops sessions above the new count.
-Sessions that were started, completed, synced or booked are never dropped: such a change is
-refused. A removed treatment hides its plan with its sessions; a newer upsert brings them back.
+Sessions that were started, completed or synced are never dropped: such a change is refused.
+When the only obstacle is an Appointment that booked one of them, the change is parked instead
+and tried again on the Patient's next sync, by when the booking may have ended. A removed treatment hides its plan with its sessions; a newer upsert brings them back.
 Not stored: `visitSourceId`, `primaryVisitSourceId`, `startVisitSourceId`, `endVisitSourceId`,
 `detail`.
 
@@ -281,14 +288,15 @@ A Source treatment session lands on the session with its `sessionNumber` in the 
 not arrived, or whose plan has no session of that number yet, is parked and applied when its
 treatment next syncs. Another Source session already on that number is refused.
 
-| Source `status`                                     | EMR session                                                                                                                                                      |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Completed`                                         | Completed, with completion source `SOURCE_SYNC`, at `endTime` (else `startTime`, else `sessionDate`). Linked to the Visit of `visitSourceId` when the EMR has it |
-| `InProgress`                                        | Started in the Visit of `visitSourceId`, at `startTime`. Pending when the EMR does not have that Visit                                                           |
-| `Scheduled`, `Cancelled`, none, or `isActive` false | Pending                                                                                                                                                          |
+| Source `status`                                     | EMR session                                                                                                                                                                                                     |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Completed`                                         | Completed, with completion source `SOURCE_SYNC`, at `endTime` (else `startTime`, else `sessionDate`). Linked to the Visit of `visitSourceId` when the EMR has it, or as soon as Visit Sync brings that Visit in |
+| `InProgress`                                        | Started in the Visit of `visitSourceId`, at `startTime`, while that Visit is open. Completed with the Visit if it was completed meanwhile; pending when it was cancelled, or the EMR does not have it           |
+| `Scheduled`, `Cancelled`, none, or `isActive` false | Pending                                                                                                                                                                                                         |
 
-`duration` sets the session's duration when it is more than 0. A Visit delivers at most one
-session of each plan, so a second session started in the same Visit is refused. A removed
+`duration` sets the session's duration when it is more than 0. The Visit must be the plan's
+Patient's. A Visit delivers at most one session of each plan, so a second session started or
+completed in the same Visit is refused. A removed
 session returns to pending. Not stored: `patientSourceId` and `mrn` (the treatment gives the
 Patient) and `therapistName` (the EMR records no Therapist on a plan session).
 

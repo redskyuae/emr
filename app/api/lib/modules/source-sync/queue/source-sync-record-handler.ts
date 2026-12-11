@@ -1,10 +1,11 @@
 import { StatusCodes } from 'http-status-codes';
 
-import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
+import { describeError } from '@/app/api/lib/utils/db-errors';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
 import { applyTreatmentSyncCommand } from '../../treatment-sync/commands/apply-treatment-sync-command';
+import { linkSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-source-visit-sessions-command';
 import { releaseParkedTreatmentRecordsCommand } from '../../treatment-sync/commands/release-parked-treatment-records-command';
 import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
 import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-parked-visits-command';
@@ -54,22 +55,6 @@ function field<T>(payload: unknown, name: string, guard: (value: unknown) => val
 
   const value = (payload as Record<string, unknown>)[name];
   return guard(value) ? value : null;
-}
-
-/**
- * What to log for an unexpected error: its database error code and constraint, or else its
- * type. Never its message, which for a failed query carries the query's parameters, Patient
- * details included.
- */
-export function describeError(error: unknown) {
-  const dbError = getDatabaseError(error);
-
-  if (dbError?.code) {
-    const constraint = dbError.constraint ? ` on ${dbError.constraint}` : '';
-    return `Database error ${dbError.code}${constraint}.`;
-  }
-
-  return `Unexpected ${error instanceof Error ? error.name : typeof error}.`;
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number';
@@ -194,8 +179,8 @@ function releaseFailed(
 
 /**
  * Applies the records parked for one that has just synced: the treatments waiting for a
- * Patient (and then the sessions waiting for each of those), or the sessions waiting for a
- * treatment.
+ * Patient and the sessions waiting for that Patient's treatments, or the sessions waiting for
+ * a treatment. Each released record logs a line naming the record whose sync released it.
  */
 async function releaseParkedTreatmentRecords(
   waitsFor: 'patient' | 'treatment',
@@ -203,8 +188,6 @@ async function releaseParkedTreatmentRecords(
   mrn: string | null,
   context: SourceSyncContext
 ): Promise<SourceSyncLogRecord[]> {
-  const record = waitsFor === 'patient' ? 'treatment' : 'treatment-session';
-
   try {
     const released = await releaseParkedTreatmentRecordsCommand(
       { waitsFor, sourceId, mrn },
@@ -215,31 +198,48 @@ async function releaseParkedTreatmentRecords(
       return [];
     }
 
-    const lines: SourceSyncLogRecord[] = [];
+    return released.data.map((item) => ({
+      ...logRecord(
+        item.record,
+        { sourceId: item.sourceId },
+        item.success
+          ? { success: true, outcome: item.outcome, emrId: item.emrId, retryable: false }
+          : item
+      ),
+      releasedBy: item.releasedBy,
+    }));
+  } catch (error) {
+    return [
+      releaseFailed(waitsFor === 'patient' ? 'treatment' : 'treatment-session', sourceId, error),
+    ];
+  }
+}
 
-    for (const item of released.data) {
-      lines.push({
-        ...logRecord(
-          record,
-          { sourceId: item.sourceId },
-          item.success
-            ? { success: true, outcome: item.outcome, emrId: item.emrId, retryable: false }
-            : { ...item, retryable: item.status === StatusCodes.CONFLICT }
-        ),
-        releasedBy: sourceId,
-      });
+/**
+ * Links the sessions the Source System completed in a Visit to it once Visit Sync has it: a
+ * session can arrive before its Visit.
+ */
+async function linkSourceVisitSessions(
+  visitSourceId: number,
+  context: SourceSyncContext
+): Promise<SourceSyncLogRecord[]> {
+  try {
+    const linked = await linkSourceVisitSessionsCommand({ visitSourceId }, context);
 
-      // A treatment that has just arrived lets the sessions waiting for it in too.
-      if (waitsFor === 'patient' && item.success && item.emrId !== null) {
-        lines.push(
-          ...(await releaseParkedTreatmentRecords('treatment', item.sourceId, null, context))
-        );
-      }
+    if (!linked.success) {
+      return [];
     }
 
-    return lines;
+    return linked.data.map((sessionSourceId) => ({
+      ...logRecord(
+        'treatment-session',
+        { sourceId: sessionSourceId },
+        { success: true, outcome: 'updated', emrId: null, retryable: false }
+      ),
+      releasedBy: visitSourceId,
+    }));
   } catch (error) {
-    return [releaseFailed(record, sourceId, error)];
+    return [releaseFailed('treatment-session', visitSourceId, error)];
   }
 }
 
@@ -256,21 +256,32 @@ async function releaseParkedVisits(
       return [];
     }
 
-    return released.data.map((visit) => ({
-      ...logRecord(
-        'visit',
-        { sourceId: visit.sourceId },
-        visit.success
-          ? {
-              success: true,
-              outcome: visit.outcome.outcome,
-              emrId: visit.outcome.visitId,
-              retryable: false,
-            }
-          : { ...visit, retryable: visit.status === StatusCodes.CONFLICT }
-      ),
-      releasedBy: patientSourceId,
-    }));
+    const lines: SourceSyncLogRecord[] = [];
+
+    for (const visit of released.data) {
+      lines.push({
+        ...logRecord(
+          'visit',
+          { sourceId: visit.sourceId },
+          visit.success
+            ? {
+                success: true,
+                outcome: visit.outcome.outcome,
+                emrId: visit.outcome.visitId,
+                retryable: false,
+              }
+            : { ...visit, retryable: visit.status === StatusCodes.CONFLICT }
+        ),
+        releasedBy: patientSourceId,
+      });
+
+      // A Visit that has just arrived picks up the sessions completed in it.
+      if (visit.success && visit.outcome.visitId !== null) {
+        lines.push(...(await linkSourceVisitSessions(visit.sourceId, context)));
+      }
+    }
+
+    return lines;
   } catch (error) {
     return [releaseFailed('visit', patientSourceId, error)];
   }
@@ -287,7 +298,20 @@ export async function handleSourceSyncRecord(
   context: SourceSyncContext
 ): Promise<SourceSyncLogRecord[]> {
   if (type === 'visits') {
-    return [logRecord('visit', payload, await applyWithRetry(() => applyVisit(payload, context)))];
+    const applied = await applyWithRetry(() => applyVisit(payload, context));
+    const visit = logRecord('visit', payload, applied);
+
+    if (
+      !applied.success ||
+      applied.outcome === 'removed' ||
+      applied.outcome === 'parked' ||
+      applied.emrId === null ||
+      visit.sourceId === null
+    ) {
+      return [visit];
+    }
+
+    return [visit, ...(await linkSourceVisitSessions(visit.sourceId, context))];
   }
 
   if (type === 'treatment-sessions') {

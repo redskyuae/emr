@@ -4323,7 +4323,7 @@ export const openApiDocument = {
                         type: 'string',
                         enum: ['empty', 'deadline', 'retry', 'cancelled', 'error'],
                         description:
-                          'Read it even on a 200. empty: nothing left; deadline: time ran out, and a batch still being applied 10 seconds later went back to the queue, to be continued by the next call; retry: a record failed for a reason that may clear (such as a dropped database connection), and its batch went back to the queue; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
+                          'Read it even on a 200; none of these confirms that a change is still waiting. empty: nothing left; deadline: time ran out, and the drain asked Ably to put back a batch still being applied 10 seconds later. Ably may not get the request if the connection fails, and a batch put back is applied again from its first record by a later call, if the scheduler makes one; retry: a record failed for a reason that may clear (such as a dropped database connection), and the drain asked Ably to put its batch back, with the same limits; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
                       },
                       waitingAtStart: { type: 'integer', minimum: 0 },
                       stats: {

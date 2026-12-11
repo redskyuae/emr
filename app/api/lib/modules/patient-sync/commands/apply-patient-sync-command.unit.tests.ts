@@ -10,7 +10,7 @@ vi.mock('../repository/patient-sync-repository', () => ({
   patientSyncRepository: {
     createSyncedPatient: vi.fn(),
     updateSyncedPatient: vi.fn(),
-    removeSyncedPatient: vi.fn(),
+    deleteSyncedPatient: vi.fn(),
   },
 }));
 vi.mock('../../source-sync/repository/source-sync-repository', () => ({
@@ -45,7 +45,7 @@ describe('applyPatientSyncCommand', () => {
     expect(validate).toHaveBeenCalledWith({ any: 'payload' }, context);
     expect(repo.createSyncedPatient).not.toHaveBeenCalled();
     expect(repo.updateSyncedPatient).not.toHaveBeenCalled();
-    expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
+    expect(repo.deleteSyncedPatient).not.toHaveBeenCalled();
   });
 
   it('should report a skip, with the stored MRN, without writing', async () => {
@@ -97,7 +97,7 @@ describe('applyPatientSyncCommand', () => {
         data: { outcome, sourceId: 4512, patientId: null, mrn: null },
       });
       expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'patient', stamp);
-      expect(repo.removeSyncedPatient).not.toHaveBeenCalled();
+      expect(repo.deleteSyncedPatient).not.toHaveBeenCalled();
     }
   );
 
@@ -137,7 +137,7 @@ describe('applyPatientSyncCommand', () => {
       success: true,
       data: { action: 'remove', tenantId: 'tenant-1', stamp, patientId: 70 },
     });
-    repo.removeSyncedPatient.mockResolvedValue(removed);
+    repo.deleteSyncedPatient.mockResolvedValue(removed);
 
     expect(await applyPatientSyncCommand({}, context)).toEqual({
       success: true,

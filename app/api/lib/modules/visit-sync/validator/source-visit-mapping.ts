@@ -1,3 +1,4 @@
+import { utcDate } from '../../source-sync/schemas/source-sync-schema';
 import type { VisitStatus } from '../../visit/schemas/visit-schema';
 import type { SourceVisit, SyncedVisit } from '../schemas/visit-sync-schema';
 
@@ -19,14 +20,14 @@ function zoneOffsetMs(instantMs: number, timeZone: string) {
   }).formatToParts(new Date(instantMs));
   const value = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((part) => part.type === type)?.value);
-  const wallClockAsUtc = Date.UTC(
+  const wallClockAsUtc = utcDate(
     value('year'),
-    value('month') - 1,
+    value('month'),
     value('day'),
     value('hour'),
     value('minute'),
     value('second')
-  );
+  ).getTime();
 
   return wallClockAsUtc - (instantMs - (((instantMs % 1000) + 1000) % 1000));
 }
@@ -39,18 +40,19 @@ export function tenantLocalToInstant(local: string, timeZone: string): Date {
   const [datePart, timePart] = local.split('T');
   const [year, month, day] = datePart.split('-').map(Number);
   const [hour, minute, secondText] = timePart.split(':');
-  const seconds = Number(secondText);
-  const wholeSeconds = Math.floor(seconds);
-  const milliseconds = Math.round((seconds - wholeSeconds) * 1000);
-  const wallClockAsUtc = Date.UTC(
+  const [wholeSeconds, fraction = ''] = secondText.split('.');
+  // Up to seven fractional digits arrive; the first three are kept, never rounded up, so a time
+  // just before midnight stays on its day.
+  const milliseconds = Number(fraction.slice(0, 3).padEnd(3, '0'));
+  const wallClockAsUtc = utcDate(
     year,
-    month - 1,
+    month,
     day,
     Number(hour),
     Number(minute),
-    wholeSeconds,
+    Number(wholeSeconds),
     milliseconds
-  );
+  ).getTime();
   const firstGuess = wallClockAsUtc - zoneOffsetMs(wallClockAsUtc, timeZone);
 
   return new Date(wallClockAsUtc - zoneOffsetMs(firstGuess, timeZone));

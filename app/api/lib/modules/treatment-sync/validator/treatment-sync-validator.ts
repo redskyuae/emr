@@ -44,18 +44,29 @@ function stampOf(message: { sourceId: number; sourceVersion: number; hash: strin
   };
 }
 
-// The Patient a Source record belongs to: the one Patient Sync brought in under its source id,
-// or else a Patient already in the EMR with its MRN.
+/**
+ * The Patient a Source treatment belongs to: the one Patient Sync brought in under its source
+ * id, or else a Patient already in the EMR with its MRN that no other Source Patient owns.
+ * `other-source` means the MRN belongs to a Patient synced from a different Source Patient.
+ */
 async function resolvePatientId(
   tenantId: string,
   source: { patientSourceId: number; mrn: string | null }
-) {
-  return (
-    (await treatmentSyncRepository.findPatientIdBySourceId(tenantId, source.patientSourceId)) ??
-    (source.mrn
-      ? await treatmentSyncRepository.findPatientIdByMrn(tenantId, source.mrn)
-      : undefined)
+): Promise<number | 'other-source' | undefined> {
+  const synced = await treatmentSyncRepository.findPatientIdBySourceId(
+    tenantId,
+    source.patientSourceId
   );
+
+  if (synced !== undefined || !source.mrn) return synced;
+
+  const byMrn = await treatmentSyncRepository.findPatientByMrn(tenantId, source.mrn);
+
+  if (!byMrn) return undefined;
+
+  return byMrn.sourceId === null || byMrn.sourceId === source.patientSourceId
+    ? byMrn.id
+    : 'other-source';
 }
 
 async function resolvePlanValues(
@@ -129,24 +140,26 @@ export async function validateTreatmentSync(
 
   const source = message.data;
   const patientId = await resolvePatientId(tenantId, source);
+  const parked = {
+    stamp,
+    recordType: 'treatment' as const,
+    waitsFor: 'patient' as const,
+    waitsForSourceId: source.patientSourceId,
+    mrn: source.mrn,
+    // The validated record, not the raw payload: it re-validates to itself on release.
+    message,
+  };
 
   if (patientId === undefined) {
-    return {
-      success: true,
-      data: {
-        action: 'park',
-        tenantId,
-        parked: {
-          stamp,
-          recordType: 'treatment',
-          waitsFor: 'patient',
-          waitsForSourceId: source.patientSourceId,
-          mrn: source.mrn,
-          // The validated record, not the raw payload: it re-validates to itself on release.
-          message,
-        },
-      },
-    };
+    return { success: true, data: { action: 'park', tenantId, parked } };
+  }
+
+  // The MRN names a Patient another Source Patient owns; claiming it would attach the plan
+  // to the wrong Patient, and no later change could move it back.
+  if (patientId === 'other-source') {
+    return unprocessable(
+      `Source treatment ${message.sourceId} names the MRN of a Patient synced from another Source Patient.`
+    );
   }
 
   if (existing && existing.patientId !== patientId) {
@@ -158,7 +171,10 @@ export async function validateTreatmentSync(
   const values = await resolvePlanValues(source, patientId, context);
 
   return existing
-    ? { success: true, data: { action: 'update', tenantId, stamp, planId: existing.id, values } }
+    ? {
+        success: true,
+        data: { action: 'update', tenantId, stamp, planId: existing.id, values, deferred: parked },
+      }
     : { success: true, data: { action: 'create', tenantId, stamp, values } };
 }
 
@@ -184,6 +200,7 @@ function resolveSessionValues(
     startedVisitId: null,
     startedAt: null,
     durationMinutes: source.duration ? source.duration : null,
+    sourceVisitId: source.visitSourceId ?? null,
   };
 
   if (status === 'Completed') {
@@ -280,9 +297,17 @@ export async function validateTreatmentSessionSync(
     );
   }
 
-  const visitId = source.visitSourceId
-    ? await treatmentSyncRepository.findVisitIdBySourceId(tenantId, source.visitSourceId)
+  // A Visit the EMR does not have yet is linked when it arrives; one it has must be the plan's
+  // Patient's, or completing it would complete another Patient's session.
+  const visit = source.visitSourceId
+    ? await treatmentSyncRepository.findVisitBySourceId(tenantId, source.visitSourceId)
     : undefined;
+
+  if (visit && plan && visit.patientId !== plan.patientId) {
+    return unprocessable(
+      `Source treatment session ${message.sourceId} names a Visit of another Patient.`
+    );
+  }
 
   return {
     success: true,
@@ -292,9 +317,20 @@ export async function validateTreatmentSessionSync(
       stamp,
       targetId: target.id,
       previousId: existing?.id ?? null,
-      values: resolveSessionValues(source, visitId ?? null, context.timeZone, now),
+      values: resolveSessionValues(source, visit?.id ?? null, context.timeZone, now),
     },
   };
+}
+
+const linkInputSchema = z.object({ visitSourceId: sourceIdentifier('visitSourceId') });
+
+/** Checks the Source Visit whose Source-completed sessions are about to be linked to it. */
+export function validateLinkSourceVisitSessions(
+  input: unknown
+): ValidationResult<z.infer<typeof linkInputSchema>> {
+  const parsed = linkInputSchema.safeParse(input);
+
+  return parsed.success ? { success: true, data: parsed.data } : invalid(parsed.error);
 }
 
 const releaseInputSchema = z.object({

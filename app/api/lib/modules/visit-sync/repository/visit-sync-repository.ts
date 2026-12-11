@@ -250,7 +250,7 @@ async function updateSyncedVisit(
 }
 
 /** Soft-deletes the Visit; returns false when a newer message already reached it. */
-async function removeSyncedVisit(
+async function deleteSyncedVisit(
   tenantId: string,
   visitId: number,
   stamp: SourceStamp
@@ -357,7 +357,7 @@ export const visitSyncRepository = {
   parkVisit,
   createSyncedVisit,
   updateSyncedVisit,
-  removeSyncedVisit,
+  deleteSyncedVisit,
   deleteParkedVisit,
   findPatientIdByMrn,
   findVisitBySourceId,

@@ -260,7 +260,7 @@ async function updateSyncedPatient(
 }
 
 /** Soft-deletes the Patient; returns false when a newer message already reached it. */
-async function removeSyncedPatient(
+async function deleteSyncedPatient(
   tenantId: string,
   patientId: number,
   stamp: SourceStamp
@@ -296,6 +296,6 @@ export const patientSyncRepository = {
   findNationalityId,
   createSyncedPatient,
   updateSyncedPatient,
-  removeSyncedPatient,
+  deleteSyncedPatient,
   findPatientBySourceId,
 };
