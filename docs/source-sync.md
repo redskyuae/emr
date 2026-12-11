@@ -1,13 +1,16 @@
 # Source Sync
 
-Source Sync keeps the EMR's Patients and Visits in step with the Source System. The Source
-System publishes each change on Ably channels (for example `MVC:AyurvedicTest:patients` and
-`MVC:AyurvedicTest:visits`), and an Ably queue rule routes both into one Ably Queue. A
+Source Sync keeps the EMR's Patients, Visits and Patient Treatment Plans in step with the Source
+System. The Source System publishes each change on Ably channels (for example
+`MVC:AyurvedicTest:patients` and `MVC:AyurvedicTest:visits`), and an Ably queue rule routes them
+all into one Ably Queue. A
 long-running worker, `scripts/ably-source-sync-worker.ts`, consumes the queue over AMQP and
 applies every record to one Tenant:
 
 - Patients through **Patient Sync**, `applyPatientSyncCommand` (`app/api/lib/modules/patient-sync/`)
 - Visits through **Visit Sync**, `applyVisitSyncCommand` (`app/api/lib/modules/visit-sync/`)
+- Treatments and their sessions through **Treatment Sync**, `applyTreatmentSyncCommand` and
+  `applyTreatmentSessionSyncCommand` (`app/api/lib/modules/treatment-sync/`)
 
 The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 
@@ -136,7 +139,7 @@ Each Ably message is one batch. Its data is a wrapper whose `body` is the batch 
 {
   "schemaVersion": 1,
   "client": "AyurvedicTest", // checked against SOURCE_SYNC_CLIENT when that is set
-  "type": "patients", // patients | visits
+  "type": "patients", // patients | visits | treatments | treatment-sessions
   "sentAt": "2026-12-08T06:30:29.2687342Z",
   "signature": null, // not checked yet: the Source System sends it empty
   "body": "{\"schemaVersion\":1,\"batchId\":\"…\",\"sourceEpoch\":\"…\",\"mode\":\"backfill\",\"dryRun\":false,\"records\":[…]}",
@@ -148,18 +151,18 @@ A batch with `dryRun: true` is acknowledged without applying anything. `mode` (`
 
 ```jsonc
 {
-  "sourceId": 901, // the Source Patient's or Source Visit's id
+  "sourceId": 901, // the Source Patient's, Visit's, treatment's or treatment session's id
   "sourceVersion": 3, // grows with every change to the record
   "hash": "<64 hex characters>", // content hash of data
   "operation": "upsert", // upsert | removed | merged
   "mergedIntoSourceId": null, // required when operation is merged
-  "data": {/* Source Patient or Source Visit, required when operation is upsert */},
+  "data": {/* the Source record, required when operation is upsert */},
 }
 ```
 
 ## How a record is applied
 
-These rules hold for both Patients and Visits:
+These rules hold for Patients and Visits (treatments and sessions differ where their section says):
 
 - **Ordering and repeats.** Each synced row stores `source_id`, `source_version` and
   `source_hash`. A record is applied only when its version is higher than the stored one, or
@@ -246,6 +249,48 @@ in it, as a Visit transition in the EMR does.
 Not stored yet: `visitMode`, `visitClassification`, `clinicianName`, `department`,
 `patientClass`, `tokenNumber`, `facilityCode`, `appointmentSourceId`,
 `doctorAppointmentSourceId`, `parentVisitSourceId`, `isTemporary`.
+
+### Treatments
+
+A Source treatment becomes a **Patient Treatment Plan**. An upsert creates the plan, or updates
+the one with that `sourceId` (`patient_treatment_plan.source_id`).
+
+**Parked treatments.** A treatment's Patient is found as a Visit's is: by `patientSourceId`, or
+else by `mrn`. When neither exists yet, the treatment is held in
+`parked_source_treatment_record` and applied as soon as Patient Sync applies that Patient.
+
+| Source treatment field           | EMR Patient Treatment Plan                                                                                                                                                         |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `patientSourceId`, else `mrn`    | Patient (parked until it exists). A plan never moves to another Patient: a treatment whose Patient changed is refused                                                              |
+| `treatmentCode`, `treatmentName` | Treatment whose code, then name, matches. The plan keeps the Source code and name (one may be missing, not both). With no match the plan has no Treatment and is Repeatable        |
+| `totalSessions`                  | Planned sessions (1 to 500). The plan gets one pending session per planned session, copied from the Treatment's Session templates when one matched, else named after the treatment |
+| `status`                         | `Stopped` stops the plan. NotStarted, InProgress and Completed follow from its sessions, as for any plan                                                                           |
+| `isActive`                       | `false` removes the plan, as `removed` does                                                                                                                                        |
+| `assignedAt`                     | The plan's creation date, read in the Tenant Time Zone                                                                                                                             |
+
+A later change to `totalSessions` adds pending sessions, or drops sessions above the new count.
+Sessions that were started, completed, synced or booked are never dropped: such a change is
+refused. A removed treatment hides its plan with its sessions; a newer upsert brings them back.
+Not stored: `visitSourceId`, `primaryVisitSourceId`, `startVisitSourceId`, `endVisitSourceId`,
+`detail`.
+
+### Treatment sessions
+
+A Source treatment session lands on the session with its `sessionNumber` in the plan of its
+`treatmentSourceId` (`patient_treatment_plan_session.source_id`). A session whose treatment has
+not arrived, or whose plan has no session of that number yet, is parked and applied when its
+treatment next syncs. Another Source session already on that number is refused.
+
+| Source `status`                                     | EMR session                                                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Completed`                                         | Completed, with completion source `SOURCE_SYNC`, at `endTime` (else `startTime`, else `sessionDate`). Linked to the Visit of `visitSourceId` when the EMR has it |
+| `InProgress`                                        | Started in the Visit of `visitSourceId`, at `startTime`. Pending when the EMR does not have that Visit                                                           |
+| `Scheduled`, `Cancelled`, none, or `isActive` false | Pending                                                                                                                                                          |
+
+`duration` sets the session's duration when it is more than 0. A Visit delivers at most one
+session of each plan, so a second session started in the same Visit is refused. A removed
+session returns to pending. Not stored: `patientSourceId` and `mrn` (the treatment gives the
+Patient) and `therapistName` (the EMR records no Therapist on a plan session).
 
 ## Failures
 

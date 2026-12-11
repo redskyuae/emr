@@ -1,0 +1,313 @@
+import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
+
+import type { ValidationResult } from '@/app/api/lib/utils/types';
+import { formatValidationErrors } from '@/app/api/lib/utils/utils';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
+import {
+  isBlockedByRemoval,
+  isStaleChange,
+  sourceIdentifier,
+  type SourceStamp,
+  type SourceSyncContext,
+} from '../../source-sync/schemas/source-sync-schema';
+import { tenantLocalToInstant } from '../../visit-sync/validator/source-visit-mapping';
+import { treatmentSyncRepository } from '../repository/treatment-sync-repository';
+import {
+  treatmentSessionSyncMessageSchema,
+  treatmentSyncMessageSchema,
+  type SourceTreatment,
+  type SourceTreatmentSession,
+  type SyncedPlanValues,
+  type SyncedSessionValues,
+  type TreatmentSessionSyncPlan,
+  type TreatmentSyncPlan,
+} from '../schemas/treatment-sync-schema';
+
+function invalid(error: z.ZodError): ValidationResult<never> {
+  return {
+    success: false,
+    errors: formatValidationErrors(error),
+    status: StatusCodes.BAD_REQUEST,
+  };
+}
+
+function unprocessable(error: string): ValidationResult<never> {
+  return { success: false, errors: [error], status: StatusCodes.UNPROCESSABLE_ENTITY };
+}
+
+function stampOf(message: { sourceId: number; sourceVersion: number; hash: string }): SourceStamp {
+  return {
+    sourceId: message.sourceId,
+    sourceHash: message.hash,
+    sourceVersion: message.sourceVersion,
+  };
+}
+
+// The Patient a Source record belongs to: the one Patient Sync brought in under its source id,
+// or else a Patient already in the EMR with its MRN.
+async function resolvePatientId(
+  tenantId: string,
+  source: { patientSourceId: number; mrn: string | null }
+) {
+  return (
+    (await treatmentSyncRepository.findPatientIdBySourceId(tenantId, source.patientSourceId)) ??
+    (source.mrn
+      ? await treatmentSyncRepository.findPatientIdByMrn(tenantId, source.mrn)
+      : undefined)
+  );
+}
+
+async function resolvePlanValues(
+  source: SourceTreatment,
+  patientId: number,
+  context: SourceSyncContext
+): Promise<SyncedPlanValues> {
+  const treatment = await treatmentSyncRepository.findTreatment(
+    context.tenantId,
+    source.treatmentCode,
+    source.treatmentName
+  );
+  // The schema requires a code or a name, so one of each pair is always there.
+  const name = source.treatmentName ?? treatment?.name ?? (source.treatmentCode as string);
+  const code = source.treatmentCode ?? treatment?.code ?? (source.treatmentName as string);
+
+  return {
+    patientId,
+    treatmentName: name,
+    treatmentCode: code,
+    treatmentId: treatment?.id ?? null,
+    templates: treatment?.templates ?? [],
+    totalSessions: source.totalSessions,
+    sessionStructure: treatment?.sessionStructure ?? 'REPEATABLE',
+    // NotStarted, In Progress and Completed follow from the sessions, as for any plan.
+    statusOverride: source.status === 'Stopped' ? 'STOPPED' : null,
+    assignedAt: source.assignedAt
+      ? tenantLocalToInstant(source.assignedAt, context.timeZone)
+      : null,
+  };
+}
+
+/**
+ * Turns one Treatment Sync message into what to write to the Tenant's Patient Treatment Plans.
+ * Stale and repeated messages become a skip. A treatment that is removed, merged or no longer
+ * active removes its plan. One whose Patient has not arrived yet is parked, to be applied when
+ * Patient Sync brings the Patient in.
+ */
+export async function validateTreatmentSync(
+  payload: unknown,
+  context: SourceSyncContext
+): Promise<ValidationResult<TreatmentSyncPlan>> {
+  const parsed = treatmentSyncMessageSchema.safeParse(payload);
+
+  if (!parsed.success) return invalid(parsed.error);
+
+  const message = parsed.data;
+  const { tenantId } = context;
+  const stamp = stampOf(message);
+  const existing = await treatmentSyncRepository.findPlanBySourceId(tenantId, message.sourceId);
+
+  if (existing && isStaleChange(existing, stamp)) {
+    return { success: true, data: { action: 'skip', tenantId, stamp, planId: existing.id } };
+  }
+
+  if (message.operation !== 'upsert' || !message.data.isActive) {
+    // One the EMR never stored still has its removal recorded, so an older upsert delivered
+    // after it cannot create or park the plan again.
+    return existing
+      ? { success: true, data: { action: 'remove', tenantId, stamp, planId: existing.id } }
+      : { success: true, data: { action: 'record-removal', tenantId, stamp } };
+  }
+
+  if (!existing) {
+    const removal = await sourceSyncRepository.findRemoval(tenantId, 'treatment', stamp.sourceId);
+
+    if (removal && isBlockedByRemoval(removal, stamp)) {
+      return { success: true, data: { action: 'skip', tenantId, stamp } };
+    }
+  }
+
+  const source = message.data;
+  const patientId = await resolvePatientId(tenantId, source);
+
+  if (patientId === undefined) {
+    return {
+      success: true,
+      data: {
+        action: 'park',
+        tenantId,
+        parked: {
+          stamp,
+          recordType: 'treatment',
+          waitsFor: 'patient',
+          waitsForSourceId: source.patientSourceId,
+          mrn: source.mrn,
+          // The validated record, not the raw payload: it re-validates to itself on release.
+          message,
+        },
+      },
+    };
+  }
+
+  if (existing && existing.patientId !== patientId) {
+    return unprocessable(
+      `Source treatment ${message.sourceId} belongs to another Patient in the EMR.`
+    );
+  }
+
+  const values = await resolvePlanValues(source, patientId, context);
+
+  return existing
+    ? { success: true, data: { action: 'update', tenantId, stamp, planId: existing.id, values } }
+    : { success: true, data: { action: 'create', tenantId, stamp, values } };
+}
+
+/**
+ * What a session row holds for a Source session's status. A completed session is completed
+ * from the Source System, linked to its Visit when the EMR has it. A session in progress is
+ * started in its Visit, and stays pending without one. Scheduled, cancelled and inactive
+ * sessions are pending.
+ */
+function resolveSessionValues(
+  source: SourceTreatmentSession,
+  visitId: number | null,
+  timeZone: string,
+  now = new Date()
+): SyncedSessionValues {
+  const at = (local: string | null) => (local ? tenantLocalToInstant(local, timeZone) : null);
+  const status = source.isActive ? source.status : 'Cancelled';
+  const pending: SyncedSessionValues = {
+    completionStatus: 'PENDING',
+    completionSource: null,
+    completedVisitId: null,
+    completedAt: null,
+    startedVisitId: null,
+    startedAt: null,
+    durationMinutes: source.duration ? source.duration : null,
+  };
+
+  if (status === 'Completed') {
+    return {
+      ...pending,
+      completionStatus: 'COMPLETED',
+      completionSource: 'SOURCE_SYNC',
+      completedVisitId: visitId,
+      completedAt: at(source.endTime ?? source.startTime ?? source.sessionDate),
+    };
+  }
+
+  if (status === 'InProgress' && visitId !== null) {
+    return {
+      ...pending,
+      startedVisitId: visitId,
+      startedAt: at(source.startTime ?? source.sessionDate) ?? now,
+    };
+  }
+
+  return pending;
+}
+
+/**
+ * Turns one Treatment Session Sync message into what to write. A Source session lands on the
+ * session row with its number in its treatment's plan. One whose treatment has not arrived,
+ * or whose plan has no session of that number yet, is parked until the treatment syncs again.
+ * A removed session returns its row to pending.
+ */
+export async function validateTreatmentSessionSync(
+  payload: unknown,
+  context: SourceSyncContext,
+  now = new Date()
+): Promise<ValidationResult<TreatmentSessionSyncPlan>> {
+  const parsed = treatmentSessionSyncMessageSchema.safeParse(payload);
+
+  if (!parsed.success) return invalid(parsed.error);
+
+  const message = parsed.data;
+  const { tenantId } = context;
+  const stamp = stampOf(message);
+  const existing = await treatmentSyncRepository.findSessionBySourceId(tenantId, message.sourceId);
+
+  if (existing && isStaleChange({ ...existing, isDeleted: false }, stamp)) {
+    return { success: true, data: { action: 'skip', tenantId, stamp, sessionId: existing.id } };
+  }
+
+  if (message.operation !== 'upsert') {
+    return existing
+      ? { success: true, data: { action: 'release', tenantId, stamp, sessionId: existing.id } }
+      : { success: true, data: { action: 'record-removal', tenantId, stamp } };
+  }
+
+  if (!existing) {
+    const removal = await sourceSyncRepository.findRemoval(
+      tenantId,
+      'treatment-session',
+      stamp.sourceId
+    );
+
+    if (removal && isBlockedByRemoval(removal, stamp)) {
+      return { success: true, data: { action: 'skip', tenantId, stamp } };
+    }
+  }
+
+  const source = message.data;
+  const plan = await treatmentSyncRepository.findPlanBySourceId(tenantId, source.treatmentSourceId);
+  const target =
+    plan && !plan.isDeleted
+      ? await treatmentSyncRepository.findTargetSession(tenantId, plan.id, source.sessionNumber)
+      : undefined;
+
+  if (!target) {
+    return {
+      success: true,
+      data: {
+        action: 'park',
+        tenantId,
+        parked: {
+          stamp,
+          recordType: 'treatment-session',
+          waitsFor: 'treatment',
+          waitsForSourceId: source.treatmentSourceId,
+          mrn: null,
+          message,
+        },
+      },
+    };
+  }
+
+  if (target.sourceId !== null && target.sourceId !== message.sourceId) {
+    return unprocessable(
+      `Session ${source.sessionNumber} of Source treatment ${source.treatmentSourceId} is already synced from Source session ${target.sourceId}.`
+    );
+  }
+
+  const visitId = source.visitSourceId
+    ? await treatmentSyncRepository.findVisitIdBySourceId(tenantId, source.visitSourceId)
+    : undefined;
+
+  return {
+    success: true,
+    data: {
+      action: 'write',
+      tenantId,
+      stamp,
+      targetId: target.id,
+      previousId: existing?.id ?? null,
+      values: resolveSessionValues(source, visitId ?? null, context.timeZone, now),
+    },
+  };
+}
+
+const releaseInputSchema = z.object({
+  waitsFor: z.enum(['patient', 'treatment']),
+  sourceId: sourceIdentifier('sourceId'),
+  mrn: z.string().nullable(),
+});
+
+/** Checks the record whose parked treatments or sessions are about to be applied. */
+export function validateReleaseParkedTreatmentRecords(
+  input: unknown
+): ValidationResult<z.infer<typeof releaseInputSchema>> {
+  const parsed = releaseInputSchema.safeParse(input);
+
+  return parsed.success ? { success: true, data: parsed.data } : invalid(parsed.error);
+}

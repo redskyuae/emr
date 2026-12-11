@@ -4,43 +4,11 @@ import {
   flag,
   optionalText,
   sourceIdentifier,
+  sourceDateTime,
   sourceRecordSchema,
   type SourceStamp,
 } from '../../source-sync/schemas/source-sync-schema';
 import type { VisitStatus } from '../../visit/schemas/visit-schema';
-
-// The Source System sends local Tenant wall-clock times with no offset, e.g. 2026-12-08T09:30:00.
-// A fractional-seconds suffix is tolerated because .NET serializers emit one when it is non-zero.
-const SOURCE_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?$/;
-
-function isCalendarDateTime(value: string) {
-  const match = SOURCE_DATE_TIME_PATTERN.exec(value);
-
-  if (!match) {
-    return false;
-  }
-
-  const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day &&
-    date.getUTCHours() === hour &&
-    date.getUTCMinutes() === minute &&
-    date.getUTCSeconds() === second
-  );
-}
-
-function sourceDateTime(field: string) {
-  return z
-    .string({ error: `${field} must be a yyyy-MM-ddTHH:mm:ss date and time.` })
-    .refine(isCalendarDateTime, `${field} must be a yyyy-MM-ddTHH:mm:ss date and time.`)
-    .nullable()
-    .optional()
-    .transform((value) => value ?? null);
-}
 
 // Only the Source Visit fields the EMR stores are validated. The Source System also sends
 // visitMode, visitClassification, clinicianName, department, patientClass, tokenNumber,

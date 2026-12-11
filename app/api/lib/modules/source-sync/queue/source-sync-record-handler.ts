@@ -3,6 +3,9 @@ import { StatusCodes } from 'http-status-codes';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
+import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
+import { applyTreatmentSyncCommand } from '../../treatment-sync/commands/apply-treatment-sync-command';
+import { releaseParkedTreatmentRecordsCommand } from '../../treatment-sync/commands/release-parked-treatment-records-command';
 import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
 import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-parked-visits-command';
 
@@ -10,7 +13,9 @@ import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-pa
 // same Source record at once, clear on a second attempt; the rest are permanent.
 const MAX_ATTEMPTS = 3;
 
-type SourceSyncType = 'patients' | 'visits';
+type SourceSyncType = 'patients' | 'visits' | 'treatments' | 'treatment-sessions';
+
+type RecordKind = 'patient' | 'visit' | 'treatment' | 'treatment-session';
 
 type Outcome = 'created' | 'updated' | 'removed' | 'skipped' | 'parked' | 'failed';
 
@@ -22,7 +27,7 @@ type Outcome = 'created' | 'updated' | 'removed' | 'skipped' | 'parked' | 'faile
  */
 type SourceSyncLogRecord = {
   level: 'info' | 'error';
-  record: 'patient' | 'visit';
+  record: RecordKind;
   sourceId: number | null;
   sourceVersion: number | null;
   operation: string | null;
@@ -90,6 +95,25 @@ async function applyVisit(payload: unknown, context: SourceSyncContext): Promise
     : result;
 }
 
+async function applyTreatment(payload: unknown, context: SourceSyncContext): Promise<Applied> {
+  const result = await applyTreatmentSyncCommand(payload, context);
+
+  return result.success
+    ? { success: true, outcome: result.data.outcome, emrId: result.data.planId }
+    : result;
+}
+
+async function applyTreatmentSession(
+  payload: unknown,
+  context: SourceSyncContext
+): Promise<Applied> {
+  const result = await applyTreatmentSessionSyncCommand(payload, context);
+
+  return result.success
+    ? { success: true, outcome: result.data.outcome, emrId: result.data.sessionId }
+    : result;
+}
+
 /** Applies one record, retrying conflicts; never throws, so one record cannot stop a batch. */
 async function applyWithRetry(
   apply: () => Promise<Applied>
@@ -149,6 +173,76 @@ function logRecord(
       };
 }
 
+function releaseFailed(
+  record: RecordKind,
+  releasedBy: number,
+  error: unknown
+): SourceSyncLogRecord {
+  return {
+    level: 'error',
+    record,
+    sourceId: null,
+    sourceVersion: null,
+    operation: null,
+    outcome: 'failed',
+    emrId: null,
+    retryable: true,
+    errors: [describeError(error)],
+    releasedBy,
+  };
+}
+
+/**
+ * Applies the records parked for one that has just synced: the treatments waiting for a
+ * Patient (and then the sessions waiting for each of those), or the sessions waiting for a
+ * treatment.
+ */
+async function releaseParkedTreatmentRecords(
+  waitsFor: 'patient' | 'treatment',
+  sourceId: number,
+  mrn: string | null,
+  context: SourceSyncContext
+): Promise<SourceSyncLogRecord[]> {
+  const record = waitsFor === 'patient' ? 'treatment' : 'treatment-session';
+
+  try {
+    const released = await releaseParkedTreatmentRecordsCommand(
+      { waitsFor, sourceId, mrn },
+      context
+    );
+
+    if (!released.success) {
+      return [];
+    }
+
+    const lines: SourceSyncLogRecord[] = [];
+
+    for (const item of released.data) {
+      lines.push({
+        ...logRecord(
+          record,
+          { sourceId: item.sourceId },
+          item.success
+            ? { success: true, outcome: item.outcome, emrId: item.emrId, retryable: false }
+            : { ...item, retryable: item.status === StatusCodes.CONFLICT }
+        ),
+        releasedBy: sourceId,
+      });
+
+      // A treatment that has just arrived lets the sessions waiting for it in too.
+      if (waitsFor === 'patient' && item.success && item.emrId !== null) {
+        lines.push(
+          ...(await releaseParkedTreatmentRecords('treatment', item.sourceId, null, context))
+        );
+      }
+    }
+
+    return lines;
+  } catch (error) {
+    return [releaseFailed(record, sourceId, error)];
+  }
+}
+
 /** Applies the Visits parked for a Patient that has just been synced. */
 async function releaseParkedVisits(
   patientSourceId: number,
@@ -178,26 +272,14 @@ async function releaseParkedVisits(
       releasedBy: patientSourceId,
     }));
   } catch (error) {
-    return [
-      {
-        level: 'error',
-        record: 'visit',
-        sourceId: null,
-        sourceVersion: null,
-        operation: null,
-        outcome: 'failed',
-        emrId: null,
-        retryable: true,
-        errors: [describeError(error)],
-        releasedBy: patientSourceId,
-      },
-    ];
+    return [releaseFailed('visit', patientSourceId, error)];
   }
 }
 
 /**
- * Applies one Source Sync record and returns what to log: the record's own line and, for a
- * Patient, one line per parked Visit that it released.
+ * Applies one Source Sync record and returns what to log: the record's own line and one line
+ * per parked record it released (a Patient releases Visits and treatments, a treatment its
+ * sessions).
  */
 export async function handleSourceSyncRecord(
   type: SourceSyncType,
@@ -206,6 +288,32 @@ export async function handleSourceSyncRecord(
 ): Promise<SourceSyncLogRecord[]> {
   if (type === 'visits') {
     return [logRecord('visit', payload, await applyWithRetry(() => applyVisit(payload, context)))];
+  }
+
+  if (type === 'treatment-sessions') {
+    const applied = await applyWithRetry(() => applyTreatmentSession(payload, context));
+    return [logRecord('treatment-session', payload, applied)];
+  }
+
+  if (type === 'treatments') {
+    const applied = await applyWithRetry(() => applyTreatment(payload, context));
+    const treatment = logRecord('treatment', payload, applied);
+
+    // As for a Patient, a redelivered treatment still releases what waits for it.
+    if (
+      !applied.success ||
+      applied.outcome === 'removed' ||
+      applied.outcome === 'parked' ||
+      applied.emrId === null ||
+      treatment.sourceId === null
+    ) {
+      return [treatment];
+    }
+
+    return [
+      treatment,
+      ...(await releaseParkedTreatmentRecords('treatment', treatment.sourceId, null, context)),
+    ];
   }
 
   const applied = await applyWithRetry(() => applyPatient(payload, context));
@@ -223,5 +331,11 @@ export async function handleSourceSyncRecord(
     return [patient];
   }
 
-  return [patient, ...(await releaseParkedVisits(patient.sourceId, applied.mrn ?? null, context))];
+  const mrn = applied.mrn ?? null;
+
+  return [
+    patient,
+    ...(await releaseParkedVisits(patient.sourceId, mrn, context)),
+    ...(await releaseParkedTreatmentRecords('patient', patient.sourceId, mrn, context)),
+  ];
 }

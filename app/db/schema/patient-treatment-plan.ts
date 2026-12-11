@@ -49,6 +49,10 @@ export const patientTreatmentPlan = pgTable(
     legacyVisitId: text('legacy_visit_id'),
     legacyVisitNumber: text('legacy_visit_number'),
     importBatchId: text('import_batch_id'),
+    // Treatment Sync: the Source System treatment this plan mirrors, and the change it holds.
+    sourceId: integer('source_id'),
+    sourceVersion: integer('source_version'),
+    sourceHash: varchar('source_hash', { length: 64 }),
   },
   (table) => ({
     totalSessionsCheck: check(
@@ -83,6 +87,9 @@ export const patientTreatmentPlan = pgTable(
       table.tenantId,
       table.sourceImportBatchId
     ),
+    tenantSourceUniqueIdx: uniqueIndex('patient_treatment_plan_tenant_source_idx')
+      .on(table.tenantId, table.sourceId)
+      .where(sql`${table.sourceId} is not null`),
   })
 );
 
@@ -111,15 +118,20 @@ export const patientTreatmentPlanSession = pgTable(
     completionStatus: varchar('completion_status', { length: 20, enum: ['PENDING', 'COMPLETED'] })
       .notNull()
       .default('PENDING'),
+    // SOURCE_SYNC: completed in the Source System; its Visit is linked when the EMR has it.
     completionSource: varchar('completion_source', {
       length: 20,
-      enum: ['VISIT', 'LEGACY_IMPORT'],
+      enum: ['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC'],
     }),
     completedVisitId: integer('completed_visit_id').references((): AnyPgColumn => visitTable.id),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     // A Session started in a Visit is completed with that Visit, or released if it is cancelled.
     startedVisitId: integer('started_visit_id').references((): AnyPgColumn => visitTable.id),
     startedAt: timestamp('started_at', { withTimezone: true }),
+    // Treatment Sync: the Source System session this row mirrors, and the change it holds.
+    sourceId: integer('source_id'),
+    sourceVersion: integer('source_version'),
+    sourceHash: varchar('source_hash', { length: 64 }),
   },
   (table) => ({
     sessionNumberCheck: check(
@@ -135,6 +147,7 @@ export const patientTreatmentPlanSession = pgTable(
     ${table.completionStatus} = 'COMPLETED' and ${table.completionSource} is not null and (
       (${table.completionSource} = 'VISIT' and ${table.completedVisitId} is not null and ${table.completedAt} is not null)
       or (${table.completionSource} = 'LEGACY_IMPORT' and ${table.completedVisitId} is null)
+      or ${table.completionSource} = 'SOURCE_SYNC'
     )
   )`
     ),
@@ -159,6 +172,9 @@ export const patientTreatmentPlanSession = pgTable(
     )
       .on(table.tenantId, table.patientTreatmentPlanId, table.startedVisitId)
       .where(sql`${table.startedVisitId} is not null and ${table.isDeleted} = false`),
+    tenantSourceUniqueIdx: uniqueIndex('patient_treatment_plan_session_tenant_source_idx')
+      .on(table.tenantId, table.sourceId)
+      .where(sql`${table.sourceId} is not null`),
   })
 );
 

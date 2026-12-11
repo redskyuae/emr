@@ -36,6 +36,39 @@ export function sourceIdentifier(field: string) {
     .max(MAX_SOURCE_INTEGER, `${field} must be at most ${MAX_SOURCE_INTEGER}.`);
 }
 
+// The Source System sends local Tenant wall-clock times with no offset, e.g. 2026-12-08T09:30:00.
+// A fractional-seconds suffix is tolerated because .NET serializers emit one when it is non-zero.
+const SOURCE_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?$/;
+
+function isCalendarDateTime(value: string) {
+  const match = SOURCE_DATE_TIME_PATTERN.exec(value);
+
+  if (!match) {
+    return false;
+  }
+
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day &&
+    date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute &&
+    date.getUTCSeconds() === second
+  );
+}
+
+export function sourceDateTime(field: string) {
+  return z
+    .string({ error: `${field} must be a yyyy-MM-ddTHH:mm:ss date and time.` })
+    .refine(isCalendarDateTime, `${field} must be a yyyy-MM-ddTHH:mm:ss date and time.`)
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null);
+}
+
 const recordFields = {
   sourceId: sourceIdentifier('sourceId'),
   sourceVersion: z
@@ -98,7 +131,7 @@ export function isBlockedByRemoval(removal: { sourceVersion: number }, stamp: So
 }
 
 /** The kinds of Source System record that sync, as `source_sync_removal` names them. */
-export type SourceRecordType = 'patient' | 'visit';
+export type SourceRecordType = 'patient' | 'visit' | 'treatment' | 'treatment-session';
 
 /**
  * Whether a change is no newer than what the EMR already holds: a lower sourceVersion, or the
@@ -121,7 +154,7 @@ export function isStaleChange(
   return stored.isDeleted || stamp.sourceHash === stored.sourceHash;
 }
 
-const SOURCE_SYNC_TYPES = ['patients', 'visits'] as const;
+const SOURCE_SYNC_TYPES = ['patients', 'visits', 'treatments', 'treatment-sessions'] as const;
 
 const batchSchema = z.object(
   {
@@ -141,7 +174,9 @@ const batchSchema = z.object(
 export const sourceSyncBatchSchema = z
   .object(
     {
-      type: z.enum(SOURCE_SYNC_TYPES, { error: 'type must be patients or visits.' }),
+      type: z.enum(SOURCE_SYNC_TYPES, {
+        error: 'type must be patients, visits, treatments or treatment-sessions.',
+      }),
       client: optionalText('client'),
       body: z.string({ error: 'body must be a JSON string.' }),
     },

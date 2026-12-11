@@ -346,7 +346,7 @@ The lifecycle state of a Visit: Checked In, In Consultation, Completed, or Cance
 
 ## Source System
 
-The external hospital information system whose Patients and Visits the EMR mirrors through Patient Sync and Visit Sync. It owns its own identifiers (`sourceId`) and change counters (`sourceVersion`); the EMR never writes back to it.
+The external hospital information system whose Patients, Visits and treatments the EMR mirrors through Patient Sync, Visit Sync and Treatment Sync. It owns its own identifiers (`sourceId`) and change counters (`sourceVersion`); the EMR never writes back to it.
 
 ## Source Visit
 
@@ -363,6 +363,10 @@ A Patient as the Source System describes it, identified by its `sourceId`. A Sou
 ## Patient Sync
 
 The one-way flow that applies Source Patient changes, received over Ably, to a Tenant's Patients. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one the Patient holds, or the same with different content, so only repeats of the content the Patient holds now are skipped, and a removed Patient comes back only with a higher `sourceVersion`. Patient Sync writes only the demographic and contact fields the Source System sends; other Patient details stay as the EMR keeps them. See `docs/source-sync.md`.
+
+## Treatment Sync
+
+The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is newer, and a treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
 
 ## Parked Visit
 

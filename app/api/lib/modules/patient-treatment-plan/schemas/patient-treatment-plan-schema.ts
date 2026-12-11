@@ -122,7 +122,7 @@ export const patientTreatmentPlanSessionSchema = z.object({
   therapistSkill: z.string().nullable(),
   legacyConductionNote: z.string().nullable(),
   completionStatus: z.enum(['PENDING', 'COMPLETED']),
-  completionSource: z.enum(['VISIT', 'LEGACY_IMPORT']).nullable(),
+  completionSource: z.enum(['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC']).nullable(),
   completedVisitId: positiveId('Completed Visit ID').nullable(),
   completedAt: z.date().nullable(),
   startedVisitId: positiveId('Started Visit ID').nullable(),

@@ -4329,7 +4329,7 @@ export const openApiDocument = {
                       stats: {
                         type: 'object',
                         description:
-                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, and Parked Visits released by a Patient.',
+                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
                       },
                     },
                   },
@@ -4359,7 +4359,23 @@ export const openApiDocument = {
                       parked: 0,
                       failed: 0,
                     },
-                    releasedVisits: {
+                    treatments: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 1,
+                      updated: 2,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
                       created: 0,
                       updated: 0,
                       removed: 0,
@@ -14241,7 +14257,10 @@ export const openApiDocument = {
           therapistSkill: { type: ['string', 'null'] },
           legacyConductionNote: { type: ['string', 'null'] },
           completionStatus: { type: 'string', enum: ['PENDING', 'COMPLETED'] },
-          completionSource: { type: ['string', 'null'], enum: ['VISIT', 'LEGACY_IMPORT', null] },
+          completionSource: {
+            type: ['string', 'null'],
+            enum: ['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC', null],
+          },
           completedVisitId: { type: ['integer', 'null'], minimum: 1 },
           completedAt: { type: ['string', 'null'], format: 'date-time' },
           startedVisitId: {

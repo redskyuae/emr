@@ -33,9 +33,20 @@ export function emptySourceSyncStats() {
     batches: 0,
     patients: emptyCounts(),
     visits: emptyCounts(),
-    releasedVisits: emptyCounts(),
+    treatments: emptyCounts(),
+    treatmentSessions: emptyCounts(),
+    // Parked records applied because what they waited for arrived.
+    released: emptyCounts(),
   };
 }
+
+// Which running total a record's own line counts in, by batch type.
+const STATS_KEY = {
+  patients: 'patients',
+  visits: 'visits',
+  treatments: 'treatments',
+  'treatment-sessions': 'treatmentSessions',
+} as const;
 
 /** What processing a delivery needs: the Tenant, the batch filter, and where to log and count. */
 export type SourceSyncQueueOptions = {
@@ -66,8 +77,8 @@ function parseData(data: unknown) {
 function recordSettlement(line: RecordLog): Settlement {
   if (line.outcome !== 'failed') return 'ack';
   if (line.retryable) return 'requeue';
-  // A released Visit that still fails stays parked for the next time its Patient syncs; only
-  // the record the batch itself carried goes to the dead letter queue.
+  // A released record that still fails stays parked for the next time what it waits for
+  // syncs; only the record the batch itself carried goes to the dead letter queue.
   return line.releasedBy === undefined ? 'dead-letter' : 'ack';
 }
 
@@ -142,11 +153,7 @@ async function processBatch(
     for (const line of await handleSourceSyncRecord(batch.type, record, context)) {
       const counts = line.releasedBy === undefined ? outcomes : released;
       counts[line.outcome] += 1;
-      (line.releasedBy !== undefined
-        ? stats.releasedVisits
-        : batch.type === 'patients'
-          ? stats.patients
-          : stats.visits)[line.outcome] += 1;
+      stats[line.releasedBy !== undefined ? 'released' : STATS_KEY[batch.type]][line.outcome] += 1;
       settlements.push(recordSettlement(line));
 
       if (line.outcome === 'failed') {
@@ -161,7 +168,7 @@ async function processBatch(
     level: settlement === 'ack' ? 'info' : 'error',
     settlement,
     outcomes,
-    ...(batch.type === 'patients' ? { releasedVisits: released } : {}),
+    ...(batch.type === 'patients' || batch.type === 'treatments' ? { released } : {}),
   });
 
   return settlements;

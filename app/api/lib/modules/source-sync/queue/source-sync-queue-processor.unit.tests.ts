@@ -94,6 +94,32 @@ describe('processQueueDelivery', () => {
     );
   });
 
+  it('should count treatments, sessions and released records in their own totals', async () => {
+    handle
+      .mockResolvedValueOnce([
+        line({ record: 'treatment', outcome: 'created' }),
+        line({ record: 'treatment-session', outcome: 'created', releasedBy: 77 }),
+      ])
+      .mockResolvedValueOnce([line({ record: 'treatment-session', outcome: 'updated' })]);
+    const opts = options();
+
+    await processQueueDelivery(opts, delivery({ records: [{}] }, { type: 'treatments' }));
+    await processQueueDelivery(opts, delivery({ records: [{}] }, { type: 'treatment-sessions' }));
+
+    expect(handle.mock.calls.map((call) => call[0])).toEqual(['treatments', 'treatment-sessions']);
+    expect(opts.stats).toMatchObject({
+      treatments: { created: 1 },
+      treatmentSessions: { updated: 1 },
+      released: { created: 1 },
+    });
+    expect(opts.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'treatments',
+        released: expect.objectContaining({ created: 1 }),
+      })
+    );
+  });
+
   it('should requeue a delivery holding a retryable failure', async () => {
     handle.mockResolvedValue([line({ outcome: 'failed', retryable: true, errors: ['x'] })]);
 
@@ -110,7 +136,7 @@ describe('processQueueDelivery', () => {
     ]);
     const opts = options();
     expect(await processQueueDelivery(opts, delivery({ records: [{}] }))).toBe('ack');
-    expect(opts.stats.releasedVisits.failed).toBe(1);
+    expect(opts.stats.released.failed).toBe(1);
   });
 
   it('should dead-letter a batch from another client without applying it', async () => {

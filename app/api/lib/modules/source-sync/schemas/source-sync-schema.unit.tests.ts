@@ -50,7 +50,7 @@ describe('sourceSyncBatchSchema', () => {
 
   it('should reject a type other than patients or visits', () => {
     expect(errorsOf(wrapper(batch, { type: 'appointments' }))).toEqual([
-      'type must be patients or visits.',
+      'type must be patients, visits, treatments or treatment-sessions.',
     ]);
   });
 
