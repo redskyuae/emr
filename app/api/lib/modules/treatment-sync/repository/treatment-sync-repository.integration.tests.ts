@@ -777,6 +777,50 @@ describe('treatmentSyncRepository sessions', () => {
     expect(rows.map((s) => s.completedVisitId)).toEqual([visitId, null, null]);
   });
 
+  it("should find the Source Visits a Patient's unlinked sessions name that the EMR now has", async () => {
+    const { sessions } = await plan();
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      {
+        ...completed,
+        sourceVisitId: 15834,
+      }
+    );
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[1].id,
+      stamp(1, HASH_1, 502),
+      {
+        ...completed,
+        sourceVisitId: 15835,
+      }
+    );
+
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantA, patientId)).toEqual(
+      []
+    );
+
+    const visitId = await createVisit(tenantA, patientId, 15834);
+
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantA, patientId)).toEqual([
+      15834,
+    ]);
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantB, patientId)).toEqual(
+      []
+    );
+
+    await treatmentSyncRepository.linkSourceVisitSessions(tenantA, 15834, {
+      id: visitId,
+      patientId,
+    });
+
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantA, patientId)).toEqual(
+      []
+    );
+  });
+
   it('should release a removed Source session and record its removal together', async () => {
     const { sessions } = await plan();
     await treatmentSyncRepository.writeSyncedSession(

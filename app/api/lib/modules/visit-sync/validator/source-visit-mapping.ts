@@ -17,11 +17,15 @@ function zoneOffsetMs(instantMs: number, timeZone: string) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    era: 'short',
   }).formatToParts(new Date(instantMs));
-  const value = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((part) => part.type === type)?.value);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((candidate) => candidate.type === type)?.value;
+  const value = (type: Intl.DateTimeFormatPartTypes) => Number(part(type));
+  // Years count from 1 in each era: 1 BC is year 0 and 2 BC year -1 (proleptic Gregorian).
+  const year = part('era') === 'BC' ? 1 - value('year') : value('year');
   const wallClockAsUtc = utcDate(
-    value('year'),
+    year,
     value('month'),
     value('day'),
     value('hour'),

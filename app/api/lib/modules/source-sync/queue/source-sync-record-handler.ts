@@ -5,6 +5,7 @@ import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patie
 import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
 import { applyTreatmentSyncCommand } from '../../treatment-sync/commands/apply-treatment-sync-command';
+import { linkPatientSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-patient-source-visit-sessions-command';
 import { linkSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-source-visit-sessions-command';
 import { releaseParkedTreatmentRecordsCommand } from '../../treatment-sync/commands/release-parked-treatment-records-command';
 import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
@@ -230,16 +231,41 @@ async function linkSourceVisitSessions(
       return [];
     }
 
-    return linked.data.map((sessionSourceId) => ({
-      ...logRecord(
-        'treatment-session',
-        { sourceId: sessionSourceId },
-        { success: true, outcome: 'updated', emrId: null, retryable: false }
-      ),
-      releasedBy: visitSourceId,
-    }));
+    return linkedLines(visitSourceId, linked.data);
   } catch (error) {
     return [releaseFailed('treatment-session', visitSourceId, error)];
+  }
+}
+
+function linkedLines(visitSourceId: number, sessionSourceIds: number[]): SourceSyncLogRecord[] {
+  return sessionSourceIds.map((sessionSourceId) => ({
+    ...logRecord(
+      'treatment-session',
+      { sourceId: sessionSourceId },
+      { success: true, outcome: 'updated', emrId: null, retryable: false }
+    ),
+    releasedBy: visitSourceId,
+  }));
+}
+
+/**
+ * Links a synced Patient's Source-completed sessions to the Visits the EMR now has for them:
+ * those its parked Visits just brought in, and any whose link failed on an earlier delivery.
+ */
+async function linkPatientSourceVisitSessions(
+  patientSourceId: number,
+  context: SourceSyncContext
+): Promise<SourceSyncLogRecord[]> {
+  try {
+    const linked = await linkPatientSourceVisitSessionsCommand({ patientSourceId }, context);
+
+    if (!linked.success) {
+      return [];
+    }
+
+    return linked.data.flatMap((visit) => linkedLines(visit.visitSourceId, visit.sessionSourceIds));
+  } catch (error) {
+    return [releaseFailed('treatment-session', patientSourceId, error)];
   }
 }
 
@@ -256,32 +282,21 @@ async function releaseParkedVisits(
       return [];
     }
 
-    const lines: SourceSyncLogRecord[] = [];
-
-    for (const visit of released.data) {
-      lines.push({
-        ...logRecord(
-          'visit',
-          { sourceId: visit.sourceId },
-          visit.success
-            ? {
-                success: true,
-                outcome: visit.outcome.outcome,
-                emrId: visit.outcome.visitId,
-                retryable: false,
-              }
-            : { ...visit, retryable: visit.status === StatusCodes.CONFLICT }
-        ),
-        releasedBy: patientSourceId,
-      });
-
-      // A Visit that has just arrived picks up the sessions completed in it.
-      if (visit.success && visit.outcome.visitId !== null) {
-        lines.push(...(await linkSourceVisitSessions(visit.sourceId, context)));
-      }
-    }
-
-    return lines;
+    return released.data.map((visit) => ({
+      ...logRecord(
+        'visit',
+        { sourceId: visit.sourceId },
+        visit.success
+          ? {
+              success: true,
+              outcome: visit.outcome.outcome,
+              emrId: visit.outcome.visitId,
+              retryable: false,
+            }
+          : { ...visit, retryable: visit.status === StatusCodes.CONFLICT }
+      ),
+      releasedBy: patientSourceId,
+    }));
   } catch (error) {
     return [releaseFailed('visit', patientSourceId, error)];
   }
@@ -360,6 +375,7 @@ export async function handleSourceSyncRecord(
   return [
     patient,
     ...(await releaseParkedVisits(patient.sourceId, mrn, context)),
+    ...(await linkPatientSourceVisitSessions(patient.sourceId, context)),
     ...(await releaseParkedTreatmentRecords('patient', patient.sourceId, mrn, context)),
   ];
 }

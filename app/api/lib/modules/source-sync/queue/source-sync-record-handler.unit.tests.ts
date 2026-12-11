@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
 import { applyTreatmentSyncCommand } from '../../treatment-sync/commands/apply-treatment-sync-command';
+import { linkPatientSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-patient-source-visit-sessions-command';
 import { linkSourceVisitSessionsCommand } from '../../treatment-sync/commands/link-source-visit-sessions-command';
 import { releaseParkedTreatmentRecordsCommand } from '../../treatment-sync/commands/release-parked-treatment-records-command';
 import { applyVisitSyncCommand } from '../../visit-sync/commands/apply-visit-sync-command';
@@ -17,6 +18,9 @@ vi.mock('../../treatment-sync/commands/apply-treatment-sync-command', () => ({
 }));
 vi.mock('../../treatment-sync/commands/apply-treatment-session-sync-command', () => ({
   applyTreatmentSessionSyncCommand: vi.fn(),
+}));
+vi.mock('../../treatment-sync/commands/link-patient-source-visit-sessions-command', () => ({
+  linkPatientSourceVisitSessionsCommand: vi.fn(),
 }));
 vi.mock('../../treatment-sync/commands/link-source-visit-sessions-command', () => ({
   linkSourceVisitSessionsCommand: vi.fn(),
@@ -38,6 +42,7 @@ const applyTreatment = vi.mocked(applyTreatmentSyncCommand);
 const applySession = vi.mocked(applyTreatmentSessionSyncCommand);
 const releaseTreatmentRecords = vi.mocked(releaseParkedTreatmentRecordsCommand);
 const linkSessions = vi.mocked(linkSourceVisitSessionsCommand);
+const linkPatientSessions = vi.mocked(linkPatientSourceVisitSessionsCommand);
 const treatment = { sourceId: 77, sourceVersion: 2, operation: 'upsert', data: { mrn: 'MF1234' } };
 const session = { sourceId: 501, sourceVersion: 1, operation: 'upsert', data: { mrn: 'MF1234' } };
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
@@ -49,6 +54,7 @@ beforeEach(() => {
   release.mockResolvedValue({ success: true, data: [] });
   releaseTreatmentRecords.mockResolvedValue({ success: true, data: [] });
   linkSessions.mockResolvedValue({ success: true, data: [] });
+  linkPatientSessions.mockResolvedValue({ success: true, data: [] });
 });
 
 describe('handleSourceSyncRecord', () => {
@@ -327,12 +333,37 @@ describe('handleSourceSyncRecord', () => {
         },
       ],
     });
-    linkSessions.mockRejectedValueOnce(new Error('connection lost'));
+    linkPatientSessions.mockResolvedValueOnce({
+      success: true,
+      data: [{ visitSourceId: 902, sessionSourceIds: [502, 503] }],
+    });
 
     expect(await handleSourceSyncRecord('patients', patient, context)).toMatchObject([
       { record: 'patient' },
       { record: 'visit', sourceId: 902, releasedBy: 4512 },
-      { record: 'treatment-session', outcome: 'failed', retryable: true, releasedBy: 902 },
+      { record: 'treatment-session', sourceId: 502, outcome: 'updated', releasedBy: 902 },
+      { record: 'treatment-session', sourceId: 503, outcome: 'updated', releasedBy: 902 },
+    ]);
+    expect(linkPatientSessions).toHaveBeenCalledWith({ patientSourceId: 4512 }, context);
+  });
+
+  it('should retry failed Visit links when a Patient is delivered again', async () => {
+    applyPatient.mockResolvedValue({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 4512, patientId: 80, mrn: null },
+    });
+    linkPatientSessions.mockRejectedValueOnce(new Error('connection lost')).mockResolvedValueOnce({
+      success: true,
+      data: [{ visitSourceId: 902, sessionSourceIds: [502] }],
+    });
+
+    expect(await handleSourceSyncRecord('patients', patient, context)).toMatchObject([
+      { record: 'patient' },
+      { record: 'treatment-session', outcome: 'failed', retryable: true, releasedBy: 4512 },
+    ]);
+    expect(await handleSourceSyncRecord('patients', patient, context)).toMatchObject([
+      { record: 'patient' },
+      { record: 'treatment-session', sourceId: 502, outcome: 'updated', releasedBy: 902 },
     ]);
   });
 

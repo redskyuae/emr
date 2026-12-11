@@ -10,6 +10,7 @@ import type {
   TreatmentSyncPlan,
 } from '../schemas/treatment-sync-schema';
 import {
+  validateLinkPatientSourceVisitSessions,
   validateLinkSourceVisitSessions,
   validateReleaseParkedTreatmentRecords,
   validateTreatmentSessionSync,
@@ -17,6 +18,7 @@ import {
 } from '../validator/treatment-sync-validator';
 import { applyTreatmentSessionSyncCommand } from './apply-treatment-session-sync-command';
 import { applyTreatmentSyncCommand } from './apply-treatment-sync-command';
+import { linkPatientSourceVisitSessionsCommand } from './link-patient-source-visit-sessions-command';
 import { linkSourceVisitSessionsCommand } from './link-source-visit-sessions-command';
 import { releaseParkedTreatmentRecordsCommand } from './release-parked-treatment-records-command';
 
@@ -25,6 +27,7 @@ vi.mock('../validator/treatment-sync-validator', () => ({
   validateTreatmentSessionSync: vi.fn(),
   validateLinkSourceVisitSessions: vi.fn(),
   validateReleaseParkedTreatmentRecords: vi.fn(),
+  validateLinkPatientSourceVisitSessions: vi.fn(),
 }));
 vi.mock('../../source-sync/repository/source-sync-repository', () => ({
   sourceSyncRepository: { recordRemoval: vi.fn() },
@@ -42,6 +45,7 @@ vi.mock('../repository/treatment-sync-repository', () => ({
     findParkedWaitingFor: vi.fn(),
     findPatientIdBySourceId: vi.fn(),
     linkSourceVisitSessions: vi.fn(),
+    findUnlinkedSourceVisitIds: vi.fn(),
     findTreatmentsWithParkedSessions: vi.fn(),
   },
 }));
@@ -51,6 +55,7 @@ const validatePlan = vi.mocked(validateTreatmentSync);
 const validateSession = vi.mocked(validateTreatmentSessionSync);
 const validateRelease = vi.mocked(validateReleaseParkedTreatmentRecords);
 const validateLink = vi.mocked(validateLinkSourceVisitSessions);
+const validatePatientLink = vi.mocked(validateLinkPatientSourceVisitSessions);
 const recordRemoval = vi.mocked(sourceSyncRepository.recordRemoval);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Kolkata' };
 const stamp = { sourceId: 77, sourceVersion: 2, sourceHash: 'a'.repeat(64) };
@@ -507,5 +512,46 @@ describe('linkSourceVisitSessionsCommand', () => {
       data: [],
     });
     expect(repo.linkSourceVisitSessions).not.toHaveBeenCalled();
+  });
+});
+
+describe('linkPatientSourceVisitSessionsCommand', () => {
+  it('should refuse invalid input without reading the Patient', async () => {
+    validatePatientLink.mockReturnValue({ success: false, errors: ['bad'], status: 400 });
+
+    expect(
+      await linkPatientSourceVisitSessionsCommand({ patientSourceId: 0 }, context)
+    ).toMatchObject({ success: false });
+    expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
+  });
+
+  it('should link nothing for a Patient the EMR does not have', async () => {
+    validatePatientLink.mockReturnValue(ok({ patientSourceId: 4512 }));
+
+    expect(await linkPatientSourceVisitSessionsCommand({ patientSourceId: 4512 }, context)).toEqual(
+      { success: true, data: [] }
+    );
+    expect(repo.findUnlinkedSourceVisitIds).not.toHaveBeenCalled();
+  });
+
+  it("should link each of the Patient's unlinked sessions to the Visit the EMR now has", async () => {
+    validatePatientLink.mockReturnValue(ok({ patientSourceId: 4512 }));
+    repo.findPatientIdBySourceId.mockResolvedValue(80);
+    repo.findUnlinkedSourceVisitIds.mockResolvedValue([901, 902, 903]);
+    repo.findVisitBySourceId
+      .mockResolvedValueOnce({ id: 70, patientId: 80 })
+      .mockResolvedValueOnce({ id: 71, patientId: 80 })
+      .mockResolvedValueOnce(undefined);
+    repo.linkSourceVisitSessions.mockResolvedValueOnce([501, 502]).mockResolvedValueOnce([]);
+
+    expect(await linkPatientSourceVisitSessionsCommand({ patientSourceId: 4512 }, context)).toEqual(
+      { success: true, data: [{ visitSourceId: 901, sessionSourceIds: [501, 502] }] }
+    );
+    expect(repo.findUnlinkedSourceVisitIds).toHaveBeenCalledWith('tenant-1', 80);
+    expect(repo.linkSourceVisitSessions).toHaveBeenCalledTimes(2);
+    expect(repo.linkSourceVisitSessions).toHaveBeenCalledWith('tenant-1', 901, {
+      id: 70,
+      patientId: 80,
+    });
   });
 });

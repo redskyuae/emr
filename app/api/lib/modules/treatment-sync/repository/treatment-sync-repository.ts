@@ -546,29 +546,36 @@ async function isVisitTaken(
   return other !== undefined;
 }
 
-/**
- * A session the Source System has in progress starts in its Visit only while that Visit is
- * open, as a local start does. A Visit completed meanwhile completes it, as completing the
- * Visit would have; a cancelled or deleted one leaves it pending.
- */
-async function startInOpenVisit(
-  tx: Transaction,
-  tenantId: string,
-  values: SyncedSessionValues
-): Promise<SyncedSessionValues> {
-  if (values.startedVisitId === null) return values;
+type LockedVisit = { status: string; completedAt: Date | null } | undefined;
 
+/**
+ * Locks the Visit a session write names. A local start, a Visit's completion and every
+ * Treatment Sync write take this lock before any session row, so a session given a Visit here
+ * and one started in it locally cannot both pass their checks.
+ */
+async function lockVisit(tx: Transaction, tenantId: string, visitId: number): Promise<LockedVisit> {
   const [visit] = await tx
     .select({ status: visitTable.status, completedAt: visitTable.completedAt })
     .from(visitTable)
     .where(
       and(
-        eq(visitTable.id, values.startedVisitId),
+        eq(visitTable.id, visitId),
         eq(visitTable.tenantId, tenantId),
         eq(visitTable.isDeleted, false)
       )
     )
     .for('update');
+
+  return visit;
+}
+
+/**
+ * A session the Source System has in progress starts in its Visit only while that Visit is
+ * open, as a local start does. A Visit completed meanwhile completes it, as completing the
+ * Visit would have; a cancelled or deleted one leaves it pending.
+ */
+function startInOpenVisit(values: SyncedSessionValues, visit: LockedVisit): SyncedSessionValues {
+  if (values.startedVisitId === null) return values;
 
   if (visit && (visit.status === 'CHECKED_IN' || visit.status === 'IN_CONSULTATION')) {
     return values;
@@ -606,6 +613,8 @@ async function writeSyncedSession(
   values: SyncedSessionValues
 ): Promise<SessionWrite> {
   return db.transaction(async (tx): Promise<SessionWrite> => {
+    const namedVisitId = values.completedVisitId ?? values.startedVisitId;
+    const visit = namedVisitId === null ? undefined : await lockVisit(tx, tenantId, namedVisitId);
     const [located] = await tx
       .select({ planId: sessionTable.patientTreatmentPlanId })
       .from(sessionTable)
@@ -636,7 +645,7 @@ async function writeSyncedSession(
 
     if (holder && !isNewer({ ...holder, isDeleted: false }, stamp)) return 'stale';
 
-    const written = await startInOpenVisit(tx, tenantId, values);
+    const written = startInOpenVisit(values, visit);
     const visitId = written.completedVisitId ?? written.startedVisitId;
 
     if (visitId !== null && (await isVisitTaken(tx, tenantId, located.planId, targetId, visitId))) {
@@ -742,6 +751,8 @@ async function linkSourceVisitSessions(
 
   for (const candidate of candidates) {
     const sourceId = await db.transaction(async (tx) => {
+      if (!(await lockVisit(tx, tenantId, visit.id))) return null;
+
       await lockPlan(tx, tenantId, candidate.planId);
 
       if (await isVisitTaken(tx, tenantId, candidate.planId, candidate.id, visit.id)) {
@@ -770,6 +781,45 @@ async function linkSourceVisitSessions(
   }
 
   return linked;
+}
+
+/**
+ * The Source Visits this Patient's Source-completed sessions name that the EMR now has but the
+ * sessions are not linked to yet: what is left when a link failed after its Visit arrived.
+ */
+async function findUnlinkedSourceVisitIds(tenantId: string, patientId: number): Promise<number[]> {
+  const rows = await db
+    .selectDistinct({ visitSourceId: visitTable.sourceId })
+    .from(sessionTable)
+    .innerJoin(
+      planTable,
+      and(
+        eq(planTable.id, sessionTable.patientTreatmentPlanId),
+        eq(planTable.tenantId, tenantId),
+        eq(planTable.patientId, patientId),
+        eq(planTable.isDeleted, false)
+      )
+    )
+    .innerJoin(
+      visitTable,
+      and(
+        eq(visitTable.sourceId, sessionTable.sourceVisitId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.patientId, patientId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .where(
+      and(
+        eq(sessionTable.tenantId, tenantId),
+        eq(sessionTable.completionSource, 'SOURCE_SYNC'),
+        isNull(sessionTable.completedVisitId),
+        eq(sessionTable.isDeleted, false)
+      )
+    )
+    .orderBy(asc(visitTable.sourceId));
+
+  return rows.flatMap((row) => (row.visitSourceId === null ? [] : [row.visitSourceId]));
 }
 
 /**
@@ -899,5 +949,6 @@ export const treatmentSyncRepository = {
   findSessionBySourceId,
   findPatientIdBySourceId,
   linkSourceVisitSessions,
+  findUnlinkedSourceVisitIds,
   findTreatmentsWithParkedSessions,
 };

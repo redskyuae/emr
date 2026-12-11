@@ -63,6 +63,13 @@ describe('tenantLocalToInstant', () => {
     );
   });
 
+  it('should read the era of an early year in a time zone behind UTC', () => {
+    // New York kept local mean time (UTC-4:56:02) then; the first guess falls in 1 BC.
+    expect(tenantLocalToInstant('0001-01-01T00:00:00', 'America/New_York').toISOString()).toBe(
+      '0001-01-01T04:56:02.000Z'
+    );
+  });
+
   it('should use the offset in force on each side of a daylight-saving change', () => {
     expect(tenantLocalToInstant('2026-03-28T12:00:00', 'Europe/London').toISOString()).toBe(
       '2026-03-28T12:00:00.000Z'

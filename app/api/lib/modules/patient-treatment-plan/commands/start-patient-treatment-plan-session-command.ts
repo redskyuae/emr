@@ -6,6 +6,12 @@ import { patientTreatmentPlanRepository } from '../repository/patient-treatment-
 import type { PatientTreatmentPlan } from '../schemas/patient-treatment-plan-schema';
 import { validateStartPatientTreatmentPlanSession } from '../validator/patient-treatment-plan-session-validator';
 
+const visitTaken: CommandResult<PatientTreatmentPlan> = {
+  success: false,
+  status: StatusCodes.CONFLICT,
+  errors: ['This Visit already has a Session of this Patient Treatment Plan.'],
+};
+
 const unavailable: CommandResult<PatientTreatmentPlan> = {
   success: false,
   status: StatusCodes.CONFLICT,
@@ -25,6 +31,8 @@ export async function startPatientTreatmentPlanSessionCommand(
   try {
     const plan = await patientTreatmentPlanRepository.startSession(validationResult.data);
 
+    if (plan === 'visit-taken') return visitTaken;
+
     return plan ? { success: true, data: plan } : unavailable;
   } catch (error) {
     const dbError = getDatabaseError(error);
@@ -34,11 +42,7 @@ export async function startPatientTreatmentPlanSessionCommand(
       dbError?.code === '23505' &&
       dbError.constraint === 'patient_treatment_plan_session_tenant_plan_started_visit_idx'
     ) {
-      return {
-        success: false,
-        status: StatusCodes.CONFLICT,
-        errors: ['This Visit already has a Session of this Patient Treatment Plan.'],
-      };
+      return visitTaken;
     }
 
     throw error;

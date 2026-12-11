@@ -333,6 +333,17 @@ export function validateLinkSourceVisitSessions(
   return parsed.success ? { success: true, data: parsed.data } : invalid(parsed.error);
 }
 
+const patientLinkInputSchema = z.object({ patientSourceId: sourceIdentifier('patientSourceId') });
+
+/** Checks the Source Patient whose unlinked Source-completed sessions are about to be linked. */
+export function validateLinkPatientSourceVisitSessions(
+  input: unknown
+): ValidationResult<z.infer<typeof patientLinkInputSchema>> {
+  const parsed = patientLinkInputSchema.safeParse(input);
+
+  return parsed.success ? { success: true, data: parsed.data } : invalid(parsed.error);
+}
+
 const releaseInputSchema = z.object({
   waitsFor: z.enum(['patient', 'treatment']),
   sourceId: sourceIdentifier('sourceId'),

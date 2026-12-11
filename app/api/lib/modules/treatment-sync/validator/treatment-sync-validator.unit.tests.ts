@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { treatmentSyncRepository } from '../repository/treatment-sync-repository';
 import {
+  validateLinkPatientSourceVisitSessions,
   validateLinkSourceVisitSessions,
   validateReleaseParkedTreatmentRecords,
   validateTreatmentSessionSync,
@@ -434,6 +435,20 @@ describe('validateLinkSourceVisitSessions', () => {
     expect(validateLinkSourceVisitSessions({ visitSourceId: 0 })).toEqual({
       success: false,
       errors: ['visitSourceId must be a positive integer.'],
+      status: 400,
+    });
+  });
+});
+
+describe('validateLinkPatientSourceVisitSessions', () => {
+  it('should accept a Source Patient id, and refuse anything else', () => {
+    expect(validateLinkPatientSourceVisitSessions({ patientSourceId: 4512 })).toEqual({
+      success: true,
+      data: { patientSourceId: 4512 },
+    });
+    expect(validateLinkPatientSourceVisitSessions({ patientSourceId: 0 })).toEqual({
+      success: false,
+      errors: ['patientSourceId must be a positive integer.'],
       status: 400,
     });
   });
