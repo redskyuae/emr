@@ -27,11 +27,14 @@ const sourceTreatmentSchema = z
       mrn: mrnField,
       treatmentCode: optionalText('treatmentCode'),
       treatmentName: optionalText('treatmentName'),
+      // 0 or empty means the treatment has no sessions: Treatment Sync skips it.
       totalSessions: z
-        .number({ error: 'totalSessions must be a positive integer.' })
-        .int('totalSessions must be a positive integer.')
-        .positive('totalSessions must be a positive integer.')
-        .max(MAX_TOTAL_SESSIONS, `totalSessions must be at most ${MAX_TOTAL_SESSIONS}.`),
+        .number({ error: 'totalSessions must be a whole number.' })
+        .int('totalSessions must be a whole number.')
+        .min(0, 'totalSessions must not be negative.')
+        .max(MAX_TOTAL_SESSIONS, `totalSessions must be at most ${MAX_TOTAL_SESSIONS}.`)
+        .nullish()
+        .transform((value) => value ?? 0),
       status: z.enum(['NotStarted', 'InProgress', 'Completed', 'Stopped'], {
         error: 'status must be NotStarted, InProgress, Completed or Stopped.',
       }),

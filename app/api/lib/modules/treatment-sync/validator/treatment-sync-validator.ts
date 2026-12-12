@@ -139,6 +139,17 @@ export async function validateTreatmentSync(
   }
 
   const source = message.data;
+
+  // A treatment with no sessions has nothing to plan, so it is acknowledged without a plan. A
+  // plan the EMR already holds is not emptied: that change is refused for someone to look at.
+  if (source.totalSessions === 0) {
+    return existing
+      ? unprocessable(
+          `Source treatment ${message.sourceId} has no sessions, but the EMR already has a plan for it.`
+        )
+      : { success: true, data: { action: 'skip', tenantId, stamp } };
+  }
+
   const patientId = await resolvePatientId(tenantId, source);
   const parked = {
     stamp,

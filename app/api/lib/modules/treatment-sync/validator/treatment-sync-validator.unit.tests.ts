@@ -80,13 +80,39 @@ beforeEach(() => {
 describe('validateTreatmentSync', () => {
   it('should refuse an invalid message without reading the database', async () => {
     expect(
-      await validateTreatmentSync(message({ ...treatmentData, totalSessions: 0 }), context)
+      await validateTreatmentSync(message({ ...treatmentData, totalSessions: -1 }), context)
     ).toEqual({
       success: false,
-      errors: ['totalSessions must be a positive integer.'],
+      errors: ['totalSessions must not be negative.'],
       status: 400,
     });
     expect(repo.findPlanBySourceId).not.toHaveBeenCalled();
+  });
+
+  it('should skip a new treatment with no sessions without looking for its Patient', async () => {
+    expect(
+      await validateTreatmentSync(message({ ...treatmentData, totalSessions: 0 }), context)
+    ).toEqual({
+      success: true,
+      data: { action: 'skip', tenantId: 'tenant-1', stamp: expect.anything() },
+    });
+    expect(repo.findPatientIdBySourceId).not.toHaveBeenCalled();
+    expect(repo.findPatientByMrn).not.toHaveBeenCalled();
+  });
+
+  it('should refuse to empty a plan the EMR already has', async () => {
+    repo.findPlanBySourceId.mockResolvedValue(plan);
+
+    expect(
+      await validateTreatmentSync(
+        message({ ...treatmentData, totalSessions: null }, { sourceVersion: 3 }),
+        context
+      )
+    ).toEqual({
+      success: false,
+      errors: ['Source treatment 77 has no sessions, but the EMR already has a plan for it.'],
+      status: 422,
+    });
   });
 
   it('should create a plan for a new treatment, named from the matched Treatment', async () => {

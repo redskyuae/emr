@@ -82,6 +82,15 @@ describe('treatmentSyncMessageSchema', () => {
     ).toMatchObject({ operation: 'removed', sourceId: 77 });
   });
 
+  it.each([0, null, undefined])(
+    'should read totalSessions %s as a treatment with no sessions',
+    (totalSessions) => {
+      const parsed = treatmentSyncMessageSchema.parse(record({ ...treatment, totalSessions }));
+
+      expect(parsed).toMatchObject({ operation: 'upsert', data: { totalSessions: 0 } });
+    }
+  );
+
   it('should require a treatment code or name', () => {
     expect(
       errorsOf(
@@ -92,7 +101,8 @@ describe('treatmentSyncMessageSchema', () => {
   });
 
   it.each([
-    [{ totalSessions: 0 }, 'totalSessions must be a positive integer.'],
+    [{ totalSessions: -1 }, 'totalSessions must not be negative.'],
+    [{ totalSessions: 2.5 }, 'totalSessions must be a whole number.'],
     [{ totalSessions: 501 }, 'totalSessions must be at most 500.'],
     [{ status: 'Paused' }, 'status must be NotStarted, InProgress, Completed or Stopped.'],
     [{ isActive: 'yes' }, 'isActive must be true or false.'],
