@@ -33,6 +33,7 @@ import {
   appointmentServiceLabel,
   appointmentTimeRange,
   buildTherapistDayBoard,
+  formatBookingTime,
   formatClockRange,
   formatClockTime,
   formatDuration,
@@ -114,7 +115,7 @@ function StatusLabel({ appointment, className }: { appointment: Appointment; cla
 
 function appointmentSummary(appointment: Appointment) {
   const range = appointmentTimeRange(appointment);
-  const time = range ? formatClockRange(range.startMinutes, range.endMinutes) : 'No time';
+  const time = range ? formatBookingTime(range.startMinutes, range.endMinutes) : 'No time';
 
   return `${time}, ${patientFullName(appointment)}, ${appointmentServiceLabel(appointment)}, ${appointment.appointmentStatus.name}`;
 }
@@ -128,8 +129,8 @@ function ScheduleBlock({
   dayStart: number;
   onOpen: (appointment: Appointment) => void;
 }) {
-  const { appointment, startMinutes, endMinutes, lane, laneCount } = item;
-  const rows = (endMinutes - startMinutes) / DAY_ROW_MINUTES;
+  const { appointment, startMinutes, endMinutes, blockEndMinutes, lane, laneCount } = item;
+  const rows = (blockEndMinutes - startMinutes) / DAY_ROW_MINUTES;
   const compact = rows <= 1;
   const style: CSSProperties = {
     top: rem(((startMinutes - dayStart) / DAY_ROW_MINUTES) * ROW_HEIGHT_REM),
@@ -146,25 +147,38 @@ function ScheduleBlock({
       aria-label={`${appointmentSummary(appointment)}. Open Appointment details`}
       className={cn(
         'focus-visible:ring-ring/50 absolute flex flex-col overflow-hidden rounded-md border border-l-4 px-2 text-left text-xs leading-snug transition-shadow outline-none hover:shadow-sm focus-visible:ring-3',
-        compact ? 'justify-center py-0.5' : 'gap-0.5 py-1.5',
+        compact ? 'justify-center py-0.5 leading-tight' : 'gap-0.5 py-1.5',
         STATUS_STYLE[appointment.appointmentStatus.category].block
       )}
     >
+      {/* The status name and icon sit high on every booking, so even a 15-minute one shows its
+          status in words, not by colour alone (DESIGN.md). */}
       {compact ? (
-        <span className="truncate">
-          <span className="font-semibold">{patientFullName(appointment)}</span>
-          <span className="text-muted-foreground tabular-nums">
-            {' · '}
-            {formatClockTime(startMinutes)}
+        <>
+          <span className="truncate">
+            <span className="font-semibold">{patientFullName(appointment)}</span>
+            <span className="text-muted-foreground tabular-nums">
+              {' · '}
+              {formatClockTime(startMinutes)}
+            </span>
           </span>
-        </span>
+          <StatusLabel appointment={appointment} className="truncate" />
+        </>
       ) : (
         <>
-          <span className="text-foreground line-clamp-2 text-sm font-semibold">
+          <span
+            className={cn(
+              'text-foreground text-sm font-semibold',
+              rows <= 2 ? 'truncate' : 'line-clamp-2'
+            )}
+          >
             {patientFullName(appointment)}
           </span>
-          <span className="text-muted-foreground font-medium tabular-nums">
-            {formatClockRange(startMinutes, endMinutes)}
+          <span className="flex flex-wrap items-center gap-x-2">
+            <span className="text-muted-foreground font-medium tabular-nums">
+              {formatBookingTime(startMinutes, endMinutes)}
+            </span>
+            <StatusLabel appointment={appointment} />
           </span>
           <span className="line-clamp-2">{appointmentServiceLabel(appointment)}</span>
           {rows >= 3 ? (
@@ -173,7 +187,6 @@ function ScheduleBlock({
               {appointment.patient.phone}
             </span>
           ) : null}
-          {rows >= 4 ? <StatusLabel appointment={appointment} /> : null}
         </>
       )}
     </button>
@@ -305,7 +318,7 @@ function AgendaItem({
         className="focus-visible:ring-ring/50 flex w-full flex-col gap-0.5 rounded-sm text-left outline-none focus-visible:ring-3"
       >
         <span className="text-sm font-semibold tabular-nums">
-          {range ? formatClockRange(range.startMinutes, range.endMinutes) : 'No time recorded'}
+          {range ? formatBookingTime(range.startMinutes, range.endMinutes) : 'No time recorded'}
         </span>
         <span className="text-foreground font-medium">{patientFullName(appointment)}</span>
         <span className="text-sm">{appointmentServiceLabel(appointment)}</span>
@@ -470,6 +483,11 @@ export function TherapistDayBoard({
                   <span className="text-xl whitespace-nowrap sm:text-3xl">
                     {formatDuration(board.bookedMinutes)}
                   </span>
+                }
+                hint={
+                  board.unknownEndCount > 0
+                    ? `Leaves out ${board.unknownEndCount} with no recorded end`
+                    : undefined
                 }
                 icon={CiTimer}
               />

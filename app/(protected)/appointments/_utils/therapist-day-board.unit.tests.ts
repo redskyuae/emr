@@ -5,6 +5,7 @@ import {
   appointmentServiceLabel,
   appointmentTimeRange,
   buildTherapistDayBoard,
+  formatBookingTime,
   formatClockRange,
   formatClockTime,
   formatDuration,
@@ -93,14 +94,19 @@ describe('Therapist Day View Appointment details', () => {
     expect(appointmentTimeRange(fromSlots)).toEqual({ startMinutes: 600, endMinutes: 660 });
   });
 
-  it('should give a single slot one 15-minute row', () => {
+  it('should leave the end of a single slot unknown rather than guess its length', () => {
     const singleSlot = appointment({
       startTime: null,
       endTime: null,
       slots: [{ status: 'Booked', slotTime: '11:00' }],
     });
 
-    expect(appointmentTimeRange(singleSlot)).toEqual({ startMinutes: 660, endMinutes: 675 });
+    expect(appointmentTimeRange(singleSlot)).toEqual({ startMinutes: 660, endMinutes: null });
+  });
+
+  it('should say when a booking has no recorded end', () => {
+    expect(formatBookingTime(660, null)).toBe('11:00 AM – end not recorded');
+    expect(formatBookingTime(660, 690)).toBe('11:00 AM – 11:30 AM');
   });
 
   it('should return no range when the Appointment has no time at all', () => {
@@ -224,6 +230,35 @@ describe('buildTherapistDayBoard', () => {
 
     expect(board.dayStart).toBe(7 * 60);
     expect(board.dayEnd).toBe(20 * 60);
+  });
+
+  it('should leave a booking with no recorded end out of booked time but still place it', () => {
+    const board = buildTherapistDayBoard([
+      appointment({ id: 1, startTime: '09:00', endTime: '09:30' }),
+      appointment({
+        id: 2,
+        startTime: null,
+        endTime: null,
+        slots: [{ status: 'Booked', slotTime: '09:15' }],
+      }),
+      appointment({ id: 3, startTime: '09:30', endTime: '10:00' }),
+    ]);
+    const [column] = board.columns;
+
+    expect(column.bookedMinutes).toBe(60);
+    expect(board.unknownEndCount).toBe(1);
+    expect(
+      column.appointments.map(({ appointment: { id }, endMinutes, blockEndMinutes, lane }) => ({
+        id,
+        endMinutes,
+        blockEndMinutes,
+        lane,
+      }))
+    ).toEqual([
+      { id: 1, endMinutes: 570, blockEndMinutes: 570, lane: 0 },
+      { id: 2, endMinutes: null, blockEndMinutes: 570, lane: 1 },
+      { id: 3, endMinutes: 600, blockEndMinutes: 600, lane: 0 },
+    ]);
   });
 
   it('should keep Appointments with no time off the grid', () => {

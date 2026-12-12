@@ -119,6 +119,43 @@ describe('Therapist Day View board', () => {
     expect(block.textContent).toContain('Confirmed');
   });
 
+  it('should name the status in words on short bookings too', () => {
+    renderBoard({
+      appointments: [
+        appointment({ id: 1, startTime: '09:00', endTime: '09:15' }),
+        appointment({
+          id: 2,
+          startTime: '11:00',
+          endTime: '11:30',
+          appointmentStatus: { id: 1, code: 'SCH', category: 'scheduled', name: 'Scheduled' },
+        }),
+      ],
+    });
+
+    const grid = screen.getByRole('region', { name: 'Therapist Day View grid' });
+    const [fifteen, thirty] = within(grid).getAllByRole('button');
+
+    expect(fifteen.textContent).toContain('Confirmed');
+    expect(thirty.textContent).toContain('Scheduled');
+  });
+
+  it('should say a single-slot booking has no recorded end and leave it out of booked time', () => {
+    renderBoard({
+      appointments: [
+        appointment({
+          startTime: null,
+          endTime: null,
+          slots: [{ status: 'Booked', slotTime: '10:00' }],
+        }),
+      ],
+    });
+
+    const agenda = screen.getByRole('list', { name: 'Neethu Appointments' });
+
+    expect(within(agenda).getByText('10:00 AM – end not recorded')).toBeTruthy();
+    expect(screen.getByText('Leaves out 1 with no recorded end')).toBeTruthy();
+  });
+
   it('should open the Appointment when its booking is chosen', async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();

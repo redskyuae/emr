@@ -13,7 +13,10 @@ type ScheduleTherapist = { id: number; name: string };
 type PositionedAppointment = {
   appointment: Appointment;
   startMinutes: number;
-  endMinutes: number;
+  /** Null when no end was recorded (a single slot of an older Consultation Appointment). */
+  endMinutes: number | null;
+  /** Where the booking's box ends on the grid: its end, or one row after its start without one. */
+  blockEndMinutes: number;
   /** Zero-based track inside the column; overlapping Appointments sit side by side. */
   lane: number;
   /** How many tracks the overlapping group this Appointment belongs to needs. */
@@ -26,6 +29,7 @@ export type TherapistDayColumn = {
   appointments: PositionedAppointment[];
   bookedMinutes: number;
   firstStart: number;
+  /** The latest recorded end, or the latest start when that booking has no recorded end. */
   lastEnd: number;
 };
 
@@ -36,6 +40,8 @@ type ScheduleBoard = {
   dayStart: number;
   dayEnd: number;
   bookedMinutes: number;
+  /** Bookings on the grid with no recorded end, which booked time leaves out. */
+  unknownEndCount: number;
   appointmentCount: number;
 };
 
@@ -63,6 +69,13 @@ export function formatClockRange(startMinutes: number, endMinutes: number) {
   return `${formatClockTime(startMinutes)} – ${formatClockTime(endMinutes)}`;
 }
 
+/** A booking's time, saying so rather than guessing when its end was not recorded. */
+export function formatBookingTime(startMinutes: number, endMinutes: number | null) {
+  return endMinutes === null
+    ? `${formatClockTime(startMinutes)} – end not recorded`
+    : formatClockRange(startMinutes, endMinutes);
+}
+
 /** `1 h 30 min`, `45 min` or `2 h`. */
 export function formatDuration(totalMinutes: number) {
   const hours = Math.floor(totalMinutes / 60);
@@ -75,10 +88,13 @@ export function formatDuration(totalMinutes: number) {
 }
 
 /**
- * The Appointment's time on the grid: its start and end time, or else its reserved slots, where
- * the last slot runs as long as the gap between slots (one grid row for a single slot).
+ * The Appointment's time: its start and end time, or else its reserved slots, where the last slot
+ * runs as long as the gap between slots. One slot alone has no length the Appointment records
+ * (older Consultation Appointments keep only slot starts), so its end is null rather than a guess.
  */
-export function appointmentTimeRange(appointment: Appointment) {
+export function appointmentTimeRange(
+  appointment: Appointment
+): { startMinutes: number; endMinutes: number | null } | null {
   if (appointment.startTime && appointment.endTime) {
     const startMinutes = minutesFromTime(appointment.startTime);
     const endMinutes = minutesFromTime(appointment.endTime);
@@ -99,10 +115,9 @@ export function appointmentTimeRange(appointment: Appointment) {
     return null;
   }
 
-  const slotLength =
-    slotMinutes.length > 1 ? slotMinutes[1] - slotMinutes[0] || DAY_ROW_MINUTES : DAY_ROW_MINUTES;
+  const slotLength = slotMinutes.length > 1 ? slotMinutes[1] - slotMinutes[0] : 0;
 
-  return { startMinutes: first, endMinutes: last + slotLength };
+  return { startMinutes: first, endMinutes: slotLength > 0 ? last + slotLength : null };
 }
 
 /** What the Patient is booked for: the Procedure, the Treatment, or the kind of Appointment. */
@@ -143,8 +158,8 @@ function assignLanes(
 
     let lane = laneEnds.findIndex((end) => end <= item.startMinutes);
     if (lane === -1) lane = laneEnds.length;
-    laneEnds[lane] = item.endMinutes;
-    groupEnd = Math.max(groupEnd, item.endMinutes);
+    laneEnds[lane] = item.blockEndMinutes;
+    groupEnd = Math.max(groupEnd, item.blockEndMinutes);
     group.push({ ...item, lane, laneCount: 1 });
   }
 
@@ -190,10 +205,12 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
     const key = therapist ? String(therapist.id) : UNASSIGNED_KEY;
     const entry = byTherapist.get(key) ?? { therapist, items: [] };
 
-    entry.items.push({ appointment, ...range });
+    const blockEndMinutes = range.endMinutes ?? range.startMinutes + DAY_ROW_MINUTES;
+
+    entry.items.push({ appointment, ...range, blockEndMinutes });
     byTherapist.set(key, entry);
     earliest = Math.min(earliest, range.startMinutes);
-    latest = Math.max(latest, range.endMinutes);
+    latest = Math.max(latest, blockEndMinutes);
   }
 
   const columns = [...byTherapist.entries()]
@@ -201,7 +218,7 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
       const sorted = [...items].sort(
         (left, right) =>
           left.startMinutes - right.startMinutes ||
-          left.endMinutes - right.endMinutes ||
+          left.blockEndMinutes - right.blockEndMinutes ||
           left.appointment.id - right.appointment.id
       );
 
@@ -210,11 +227,14 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
         therapist,
         appointments: assignLanes(sorted),
         bookedMinutes: sorted.reduce(
-          (total, { startMinutes, endMinutes }) => total + (endMinutes - startMinutes),
+          (total, { startMinutes, endMinutes }) =>
+            endMinutes === null ? total : total + (endMinutes - startMinutes),
           0
         ),
         firstStart: sorted[0].startMinutes,
-        lastEnd: Math.max(...sorted.map(({ endMinutes }) => endMinutes)),
+        lastEnd: Math.max(
+          ...sorted.map(({ startMinutes, endMinutes }) => endMinutes ?? startMinutes)
+        ),
       };
     })
     .sort((left, right) => {
@@ -230,6 +250,11 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
     dayStart: floorToRow(Math.min(DEFAULT_DAY_START, earliest)),
     dayEnd: Math.min(24 * 60, ceilToRow(Math.max(DEFAULT_DAY_END, latest))),
     bookedMinutes: columns.reduce((total, column) => total + column.bookedMinutes, 0),
+    unknownEndCount: columns.reduce(
+      (total, column) =>
+        total + column.appointments.filter(({ endMinutes }) => endMinutes === null).length,
+      0
+    ),
     appointmentCount: appointments.length,
   };
 }
