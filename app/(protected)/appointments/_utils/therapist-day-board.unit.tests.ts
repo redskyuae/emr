@@ -278,7 +278,7 @@ describe('buildTherapistDayBoard', () => {
     expect(board.firstStart).toBe(540);
   });
 
-  it('should keep the recorded last end when an unknown-end booking starts before it', () => {
+  it('should leave the last end unknown when an unknown-end booking starts before the last recorded end', () => {
     const board = buildTherapistDayBoard([
       appointment({ id: 1, startTime: '09:00', endTime: '11:00' }),
       appointment({
@@ -289,8 +289,8 @@ describe('buildTherapistDayBoard', () => {
       }),
     ]);
 
-    expect(board.columns[0].lastEnd).toBe(660);
-    expect(board.lastEnd).toBe(660);
+    expect(board.columns[0].lastEnd).toBeNull();
+    expect(board.lastEnd).toBeNull();
   });
 
   it('should keep Appointments with no time off the grid', () => {

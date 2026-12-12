@@ -29,7 +29,7 @@ export type TherapistDayColumn = {
   appointments: PositionedAppointment[];
   bookedMinutes: number;
   firstStart: number;
-  /** The latest end, or null when the last booking to finish has no recorded end. */
+  /** The latest end, or null when any booking in the column has no recorded end. */
   lastEnd: number | null;
 };
 
@@ -139,15 +139,12 @@ export function patientFullName(appointment: Appointment) {
   return [firstName, lastName].filter(Boolean).join(' ');
 }
 
-// The last recorded end, unless a booking with no recorded end starts at or after it: then the
-// day's end is not known, and a start must not stand in for it.
-function latestEnd(items: Array<Pick<PositionedAppointment, 'startMinutes' | 'endMinutes'>>) {
-  const latestKnown = Math.max(...items.map(({ endMinutes }) => endMinutes ?? -Infinity));
-  const endsUnknown = items.some(
-    ({ startMinutes, endMinutes }) => endMinutes === null && startMinutes >= latestKnown
-  );
+// The last end, or null when any booking has no recorded end: it could be the one to finish
+// last, so a recorded end must not stand in for the day's.
+function latestEnd(items: Array<Pick<PositionedAppointment, 'endMinutes'>>) {
+  const ends = items.flatMap(({ endMinutes }) => (endMinutes === null ? [] : [endMinutes]));
 
-  return endsUnknown || !Number.isFinite(latestKnown) ? null : latestKnown;
+  return ends.length === 0 || ends.length < items.length ? null : Math.max(...ends);
 }
 
 // Greedy interval colouring: each Appointment takes the first track that is free at its start, and
