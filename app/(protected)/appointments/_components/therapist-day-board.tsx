@@ -408,8 +408,8 @@ export function TherapistDayBoard({
 
   return (
     <section className="space-y-4" aria-labelledby="therapist-day-heading">
-      <div className="flex flex-wrap items-center gap-2 px-1">
-        <CiCalendar className="text-primary size-5" aria-hidden="true" />
+      <div className="flex items-start gap-2 px-1">
+        <CiCalendar className="text-primary mt-1 size-5 shrink-0" aria-hidden="true" />
         <div>
           <h2 id="therapist-day-heading" className="font-heading text-lg font-semibold">
             {dateLabel}
@@ -456,7 +456,7 @@ export function TherapistDayBoard({
             className={cn('space-y-4', isFetching && 'opacity-70 transition-opacity')}
             aria-busy={isFetching}
           >
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
               <StatCard
                 label="Appointments"
                 value={board.appointmentCount}
@@ -466,18 +466,21 @@ export function TherapistDayBoard({
               <StatCard label="Therapists booked" value={therapistCount} icon={PiUsersThreeLight} />
               <StatCard
                 label="Booked time"
-                value={formatDuration(board.bookedMinutes)}
+                value={
+                  <span className="text-xl whitespace-nowrap sm:text-3xl">
+                    {formatDuration(board.bookedMinutes)}
+                  </span>
+                }
                 icon={CiTimer}
               />
               <StatCard
-                label="Day runs"
+                label="First starts"
                 value={
-                  columns.length > 0 ? (
-                    <span className="text-xl">{formatClockRange(firstStart, lastEnd)}</span>
-                  ) : (
-                    'No time'
-                  )
+                  <span className="text-xl whitespace-nowrap sm:text-3xl">
+                    {columns.length > 0 ? formatClockTime(firstStart) : 'No time'}
+                  </span>
                 }
+                hint={columns.length > 0 ? `Last ends ${formatClockTime(lastEnd)}` : undefined}
                 icon={CiClock2}
               />
             </div>
@@ -528,7 +531,7 @@ export function TherapistDayBoard({
 function TherapistDayBoardSkeleton() {
   return (
     <div className="space-y-4" aria-hidden="true">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         {Array.from({ length: 4 }, (_, index) => (
           <StatCardSkeleton key={index} />
         ))}

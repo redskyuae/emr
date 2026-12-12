@@ -169,7 +169,8 @@ describe('Therapist Day View board', () => {
       screen.getByText('Therapists booked').closest('[data-slot="card"]')?.textContent
     ).toContain('2');
     expect(screen.getByText('1 h 30 min')).toBeTruthy();
-    expect(screen.getByText('8:30 AM – 5:00 PM')).toBeTruthy();
+    expect(screen.getByText('8:30 AM')).toBeTruthy();
+    expect(screen.getByText('Last ends 5:00 PM')).toBeTruthy();
   });
 
   it('should list Appointments with no time apart from the grid', () => {
