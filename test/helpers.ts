@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { member, organization, user } from '@/app/db/schema/auth';
@@ -46,4 +46,22 @@ export async function addOrganizationMember(organizationId: string, userId: stri
 // Drizzle write across every module that needs this fixture.
 export async function deactivatePermission(id: number) {
   await db.update(permissionTable).set({ isActive: false }).where(eq(permissionTable.id, id));
+}
+
+/** Waits until another session's query is blocked on a lock, so a race starts in a known order. */
+export async function waitForBlockedQuery() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const result = await db.execute(
+      sql`select 1 from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
+    );
+
+    if (result.rows.length > 0) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error('No query became blocked on a lock.');
 }

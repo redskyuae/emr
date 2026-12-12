@@ -1172,7 +1172,10 @@ describe('Patient Treatment Plan Session plan and start', () => {
       visitId: visit.id,
     });
 
-    expect(started?.sessions.find((session) => session.id === first.id)).toMatchObject({
+    expect(started).not.toBe('visit-taken');
+    const startedPlan = started === 'visit-taken' ? undefined : started;
+
+    expect(startedPlan?.sessions.find((session) => session.id === first.id)).toMatchObject({
       startedVisitId: visit.id,
       startedAt: expect.any(Date),
       completionStatus: 'PENDING',
@@ -1225,6 +1228,28 @@ describe('Patient Treatment Plan Session plan and start', () => {
         constraint: 'patient_treatment_plan_session_tenant_plan_started_visit_idx',
       }),
     });
+  });
+
+  it('should not start a Session in a Visit where another Session of the Plan was completed', async () => {
+    const { patient, plan, first, second } = await setup();
+    const visit = await createVisit(tenantA, patient.id, 'VST-START-TAKEN');
+    await db
+      .update(sessionTable)
+      .set({
+        completionStatus: 'COMPLETED',
+        completionSource: 'SOURCE_SYNC',
+        completedVisitId: visit.id,
+        completedAt: new Date('2026-11-10T06:00:00Z'),
+      })
+      .where(eq(sessionTable.id, first.id));
+
+    await expect(
+      patientTreatmentPlanRepository.startSession({
+        ...target(patient.id, plan.id, second.id),
+        visitId: visit.id,
+      })
+    ).resolves.toBe('visit-taken');
+    expect(await readSession(second.id)).toMatchObject({ startedVisitId: null });
   });
 
   it('should complete Sessions started in a completed Visit with the Visit completion time', async () => {

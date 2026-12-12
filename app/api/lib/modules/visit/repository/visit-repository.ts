@@ -455,6 +455,20 @@ export type CheckInVisitRepositoryResult =
       outcome: 'appointment-ineligible' | 'appointment-status-not-configured';
     };
 
+// The Tenant's next Visit Number (ADR 0028).
+export async function allocateVisitNumber(tx: Transaction, tenantId: string) {
+  const [numberCounter] = await tx
+    .insert(visitNumberCounterTable)
+    .values({ tenantId, lastNumber: 1001 })
+    .onConflictDoUpdate({
+      target: visitNumberCounterTable.tenantId,
+      set: { lastNumber: sql`${visitNumberCounterTable.lastNumber} + 1` },
+    })
+    .returning({ lastNumber: visitNumberCounterTable.lastNumber });
+
+  return formatVisitNumber(numberCounter.lastNumber);
+}
+
 // Each Doctor's day has its own Queue Token sequence; Visits without a Doctor
 // share the Tenant's unassigned sequence for that day (ADR 0029).
 // The counters only count Check-ins, but an amend keeps a Visit's Queue Token
@@ -479,7 +493,7 @@ function highestQueueTokenInUse(
   )`;
 }
 
-async function allocateQueueToken(
+export async function allocateQueueToken(
   tx: Transaction,
   data: Pick<ValidatedCheckInVisitData, 'tenantId' | 'doctorId' | 'visitDate'>
 ) {
@@ -570,22 +584,14 @@ async function runCheckInVisitTransaction(
       lockedAppointmentDoctorId = appointment.doctorId;
     }
 
-    const [numberCounter] = await tx
-      .insert(visitNumberCounterTable)
-      .values({ tenantId: data.tenantId, lastNumber: 1001 })
-      .onConflictDoUpdate({
-        target: visitNumberCounterTable.tenantId,
-        set: { lastNumber: sql`${visitNumberCounterTable.lastNumber} + 1` },
-      })
-      .returning({ lastNumber: visitNumberCounterTable.lastNumber });
-
+    const visitNumber = await allocateVisitNumber(tx, data.tenantId);
     const queueToken = await allocateQueueToken(tx, data);
 
     const [createdVisit] = await tx
       .insert(visitTable)
       .values({
         tenantId: data.tenantId,
-        visitNumber: formatVisitNumber(numberCounter.lastNumber),
+        visitNumber,
         patientId: data.patientId,
         doctorId: data.doctorId,
         visitTypeId: data.visitTypeId,

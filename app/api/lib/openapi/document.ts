@@ -28,6 +28,16 @@ type OpenApiDocument = {
   };
 };
 
+// The { message, errors } body the Source Sync drain answers a failure with.
+const sourceSyncErrorSchema = {
+  type: 'object',
+  required: ['message', 'errors'],
+  properties: {
+    message: { type: 'string' },
+    errors: { type: 'array', items: { type: 'string' } },
+  },
+};
+
 const jsonContent = (schema: unknown, example?: unknown) => ({
   'application/json': {
     schema,
@@ -3588,6 +3598,11 @@ export const openApiDocument = {
     },
     { name: 'Role', description: 'Role management APIs for Tenant Admins.' },
     {
+      name: 'Source Sync',
+      description:
+        'Applies Patient and Visit changes from the Source System, received through the Ably Queue. Called by a scheduler, not by users.',
+    },
+    {
       name: 'Role Assignment',
       description: 'Staff Role Assignment APIs for Tenant Admins.',
     },
@@ -4285,6 +4300,123 @@ export const openApiDocument = {
             content: jsonContent(dataEnvelopeSchema('Tenant')),
           },
           ...authenticatedErrorResponses,
+        },
+      },
+    },
+    '/api/v1/source-sync/drain': {
+      get: {
+        tags: ['Source Sync'],
+        summary: 'Apply waiting Source Sync changes',
+        description:
+          'Applies the Patient and Visit changes waiting in the Source Sync Ably Queue to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, one batch at a time in queue order, until the queue is empty or about 40 seconds have passed; whatever is left waits for the next call. A scheduler calls it every minute with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session: the Tenant comes from the server settings, never from the request. Only one drain runs at a time; an overlapping call returns `ran: false`. The response holds counts only, never Patient or Visit content.',
+        security: [{ cronSecret: [] }],
+        responses: {
+          '200': {
+            description:
+              'The drain ran (counts of what it applied and why it stopped), or another drain was already running.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['ran'],
+                    properties: {
+                      ran: { type: 'boolean' },
+                      reason: { type: 'string', enum: ['another drain is running'] },
+                      stoppedBy: {
+                        type: 'string',
+                        enum: ['empty', 'deadline', 'retry', 'cancelled', 'error'],
+                        description:
+                          'Read it even on a 200; none of these confirms that a change is still waiting. empty: nothing left; deadline: time ran out, and the drain asked Ably to put back a batch still being applied 10 seconds later. Ably may not get the request if the connection fails, and a batch put back is applied again from its first record by a later call, if the scheduler makes one; retry: a record failed for a reason that may clear (such as a dropped database connection), and the drain asked Ably to put its batch back, with the same limits; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
+                      },
+                      waitingAtStart: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  ran: true,
+                  stoppedBy: 'empty',
+                  waitingAtStart: 3,
+                  stats: {
+                    deliveries: 3,
+                    batches: 3,
+                    patients: {
+                      created: 0,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 1,
+                      updated: 2,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '401': {
+            description: 'The Authorization header is missing or does not carry the CRON_SECRET.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '502': {
+            description:
+              'Ably or the database could not be reached before the drain started. Every change stays in the queue for the next call.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync drain failed. It will run again.',
+              errors: ['Source Sync drain failed. It will run again.'],
+            }),
+          },
+          '503': {
+            description:
+              'CRON_SECRET is not set (the message does not name it), another Source Sync setting is missing (the message names it), or the configured Tenant does not exist.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'ABLY_SYNC_QUEUE is required',
+              errors: ['ABLY_SYNC_QUEUE is required'],
+            }),
+          },
         },
       },
     },
@@ -10774,6 +10906,12 @@ export const openApiDocument = {
   },
   components: {
     securitySchemes: {
+      cronSecret: {
+        type: 'http',
+        scheme: 'bearer',
+        description:
+          'The CRON_SECRET server setting, sent as `Authorization: Bearer <CRON_SECRET>` by the scheduler that calls Source Sync.',
+      },
       cookieAuth: {
         type: 'apiKey',
         in: 'cookie',
@@ -14163,7 +14301,10 @@ export const openApiDocument = {
           therapistSkill: { type: ['string', 'null'] },
           legacyConductionNote: { type: ['string', 'null'] },
           completionStatus: { type: 'string', enum: ['PENDING', 'COMPLETED'] },
-          completionSource: { type: ['string', 'null'], enum: ['VISIT', 'LEGACY_IMPORT', null] },
+          completionSource: {
+            type: ['string', 'null'],
+            enum: ['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC', null],
+          },
           completedVisitId: { type: ['integer', 'null'], minimum: 1 },
           completedAt: { type: ['string', 'null'], format: 'date-time' },
           startedVisitId: {

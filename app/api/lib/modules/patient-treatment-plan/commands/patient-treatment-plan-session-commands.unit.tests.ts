@@ -113,6 +113,18 @@ describe('Patient Treatment Plan Session commands', () => {
       ).resolves.toEqual(unavailable);
     });
 
+    it('should return a conflict when another Session of the Plan was completed in the Visit meanwhile', async () => {
+      repo.startSession.mockResolvedValue('visit-taken');
+
+      await expect(
+        startPatientTreatmentPlanSessionCommand(params, { visitId: 5120 })
+      ).resolves.toEqual({
+        success: false,
+        status: 409,
+        errors: ['This Visit already has a Session of this Patient Treatment Plan.'],
+      });
+    });
+
     it('should map the one-Session-per-Plan-per-Visit index violation to a conflict', async () => {
       repo.startSession.mockRejectedValue({
         cause: {

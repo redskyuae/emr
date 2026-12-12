@@ -344,6 +344,34 @@ The permanent, human-facing identifier assigned by the system to a Visit within 
 
 The lifecycle state of a Visit: Checked In, In Consultation, Completed, or Cancelled. Unlike AppointmentStatus, Visit Status is a fixed system-defined set rather than a Tenant-scoped Master — the same values apply to every Tenant.
 
+## Source System
+
+The external hospital information system whose Patients, Visits and treatments the EMR mirrors through Patient Sync, Visit Sync and Treatment Sync. It owns its own identifiers (`sourceId`) and change counters (`sourceVersion`); the EMR never writes back to it.
+
+## Source Visit
+
+A Visit as the Source System describes it, identified by its `sourceId`. A Source Visit maps to exactly one EMR Visit for its whole history, including after it is removed or merged. The EMR Visit keeps its own Visit Number and Queue Token; the Source System's visit number is kept as the legacy visit number.
+
+## Visit Sync
+
+The one-way flow that applies Source Visit changes, received over Ably, to a Tenant's Visits. A change lands only when its `sourceVersion` is higher than the one the Visit holds, or the same with different content (a correction), so older messages, and repeats of the content the Visit holds now, are skipped; a repeat of content that a same-version correction has since replaced lands again. A removed Visit comes back only with a higher `sourceVersion`. The Source System decides whether a Visit is cancelled or finished, and a Visit from an earlier day that it left open is Completed; while today's Visit is open, the EMR's own Visit Status progress is kept. A Source Visit whose Patient the EMR does not have yet becomes a Parked Visit. See `docs/source-sync.md`.
+
+## Source Patient
+
+A Patient as the Source System describes it, identified by its `sourceId`. A Source Patient maps to exactly one EMR Patient for its whole history, including after it is removed or merged. An EMR Patient registered under the same MRN with no Source System link yet becomes that Source Patient's Patient rather than being duplicated.
+
+## Patient Sync
+
+The one-way flow that applies Source Patient changes, received over Ably, to a Tenant's Patients. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one the Patient holds, or the same with different content, so only repeats of the content the Patient holds now are skipped, and a removed Patient comes back only with a higher `sourceVersion`. Patient Sync writes only the demographic and contact fields the Source System sends; other Patient details stay as the EMR keeps them. See `docs/source-sync.md`.
+
+## Treatment Sync
+
+The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one stored, or the same with different content (a correction); a removed plan or session comes back only with a strictly higher version. A treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
+
+## Parked Visit
+
+A Source Visit held back because its Patient has not arrived through Patient Sync and no EMR Patient has its MRN. It is applied as soon as Patient Sync brings in that Patient. A Parked Visit is sync state, not a Visit: it never appears in Visit lists.
+
 ## Doctor Signed
 
 How the Visits list shows an In Consultation Visit once its Doctor has signed a Clinical Note they wrote on it: the Doctor's part of the Visit is done and it waits to be completed. Doctor Signed is not a Visit Status — signing never changes the Visit lifecycle, and the Visit stays an Active Visit until it is completed or cancelled. It is read from the signed Clinical Notes written by the Visit's Doctor (`doctorSignedAt`); a note signed by anyone else, such as a Nursing note, does not make a Visit Doctor Signed.

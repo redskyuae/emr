@@ -1,0 +1,2 @@
+ALTER TABLE "patient_treatment_plan_session" ADD COLUMN "source_visit_id" integer;--> statement-breakpoint
+CREATE INDEX "patient_treatment_plan_session_tenant_source_visit_idx" ON "patient_treatment_plan_session" USING btree ("tenant_id","source_visit_id") WHERE "patient_treatment_plan_session"."source_visit_id" is not null;
