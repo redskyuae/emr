@@ -1,0 +1,564 @@
+'use client';
+
+import Link from 'next/link';
+import type { CSSProperties } from 'react';
+import type { IconType } from 'react-icons';
+import {
+  CiCalendar,
+  CiCircleCheck,
+  CiCircleRemove,
+  CiClock2,
+  CiLogin,
+  CiPhone,
+  CiTimer,
+  CiUser,
+} from 'react-icons/ci';
+import {
+  PiCalendarBlankDuotone,
+  PiMagnifyingGlassDuotone,
+  PiPlusLight,
+  PiUsersThreeLight,
+} from 'react-icons/pi';
+
+import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
+import { EmptyState } from '@/components/app/empty-state';
+import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
+import { StatCard, StatCardSkeleton } from '@/components/app/stat-card';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
+import {
+  DAY_ROW_MINUTES,
+  appointmentServiceLabel,
+  appointmentTimeRange,
+  buildTherapistDayBoard,
+  formatClockRange,
+  formatClockTime,
+  formatDuration,
+  patientFullName,
+  dayRowStarts,
+  type TherapistDayColumn,
+} from '../_utils/therapist-day-board';
+
+// One 15-minute row: tall enough for a name and a time, so a 30-minute session shows its
+// Patient, time, Procedure and phone without opening it.
+const ROW_HEIGHT_REM = 2.5;
+const TIME_COLUMN_REM = 5.5;
+const THERAPIST_COLUMN_REM = 15;
+
+type StatusCategory = Appointment['appointmentStatus']['category'];
+
+// Tinted, never solid (DESIGN.md): the status name and its icon always travel with the colour. The
+// tint is laid over an opaque card fill so the grid's row lines do not show through a booking.
+const STATUS_STYLE: Record<StatusCategory, { block: string; icon: IconType; text: string }> = {
+  scheduled: {
+    icon: CiClock2,
+    text: 'text-warning',
+    block:
+      'border-warning/40 border-l-warning bg-card bg-linear-to-r from-warning/10 to-warning/10',
+  },
+  confirmed: {
+    icon: CiCircleCheck,
+    text: 'text-success',
+    block:
+      'border-success/40 border-l-success bg-card bg-linear-to-r from-success/10 to-success/10',
+  },
+  checked_in: {
+    icon: CiLogin,
+    text: 'text-primary',
+    block:
+      'border-primary/40 border-l-primary bg-card bg-linear-to-r from-primary/10 to-primary/10',
+  },
+  completed: {
+    icon: CiCircleCheck,
+    text: 'text-muted-foreground',
+    block: 'border-border border-l-muted-foreground bg-muted',
+  },
+  cancelled: {
+    icon: CiCircleRemove,
+    text: 'text-destructive',
+    block:
+      'border-destructive/40 border-l-destructive bg-card bg-linear-to-r from-destructive/10 to-destructive/10',
+  },
+  no_show: {
+    icon: CiCircleRemove,
+    text: 'text-destructive',
+    block:
+      'border-destructive/40 border-l-destructive bg-card bg-linear-to-r from-destructive/10 to-destructive/10',
+  },
+};
+
+const LEGEND: Array<{ category: StatusCategory; label: string }> = [
+  { category: 'scheduled', label: 'Scheduled' },
+  { category: 'confirmed', label: 'Confirmed' },
+  { category: 'checked_in', label: 'Checked In' },
+  { category: 'completed', label: 'Completed' },
+];
+
+function rem(value: number) {
+  return `${value}rem`;
+}
+
+function StatusLabel({ appointment, className }: { appointment: Appointment; className?: string }) {
+  const style = STATUS_STYLE[appointment.appointmentStatus.category];
+  const Icon = style.icon;
+
+  return (
+    <span className={cn('inline-flex items-center gap-1 font-medium', style.text, className)}>
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      {appointment.appointmentStatus.name}
+    </span>
+  );
+}
+
+function appointmentSummary(appointment: Appointment) {
+  const range = appointmentTimeRange(appointment);
+  const time = range ? formatClockRange(range.startMinutes, range.endMinutes) : 'No time';
+
+  return `${time}, ${patientFullName(appointment)}, ${appointmentServiceLabel(appointment)}, ${appointment.appointmentStatus.name}`;
+}
+
+function ScheduleBlock({
+  item,
+  dayStart,
+  onOpen,
+}: {
+  item: TherapistDayColumn['appointments'][number];
+  dayStart: number;
+  onOpen: (appointment: Appointment) => void;
+}) {
+  const { appointment, startMinutes, endMinutes, lane, laneCount } = item;
+  const rows = (endMinutes - startMinutes) / DAY_ROW_MINUTES;
+  const compact = rows <= 1;
+  const style: CSSProperties = {
+    top: rem(((startMinutes - dayStart) / DAY_ROW_MINUTES) * ROW_HEIGHT_REM),
+    height: rem(rows * ROW_HEIGHT_REM),
+    left: `calc(${(lane / laneCount) * 100}% + 0.25rem)`,
+    width: `calc(${100 / laneCount}% - 0.5rem)`,
+  };
+
+  return (
+    <button
+      type="button"
+      style={style}
+      onClick={() => onOpen(appointment)}
+      aria-label={`${appointmentSummary(appointment)}. Open Appointment details`}
+      className={cn(
+        'focus-visible:ring-ring/50 absolute flex flex-col overflow-hidden rounded-md border border-l-4 px-2 text-left text-xs leading-snug transition-shadow outline-none hover:shadow-sm focus-visible:ring-3',
+        compact ? 'justify-center py-0.5' : 'gap-0.5 py-1.5',
+        STATUS_STYLE[appointment.appointmentStatus.category].block
+      )}
+    >
+      {compact ? (
+        <span className="truncate">
+          <span className="font-semibold">{patientFullName(appointment)}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {' · '}
+            {formatClockTime(startMinutes)}
+          </span>
+        </span>
+      ) : (
+        <>
+          <span className="text-foreground line-clamp-2 text-sm font-semibold">
+            {patientFullName(appointment)}
+          </span>
+          <span className="text-muted-foreground font-medium tabular-nums">
+            {formatClockRange(startMinutes, endMinutes)}
+          </span>
+          <span className="line-clamp-2">{appointmentServiceLabel(appointment)}</span>
+          {rows >= 3 ? (
+            <span className="text-muted-foreground inline-flex items-center gap-1 tabular-nums">
+              <CiPhone className="size-3.5 shrink-0" aria-hidden="true" />
+              {appointment.patient.phone}
+            </span>
+          ) : null}
+          {rows >= 4 ? <StatusLabel appointment={appointment} /> : null}
+        </>
+      )}
+    </button>
+  );
+}
+
+function columnTitle(column: TherapistDayColumn) {
+  return column.therapist?.name ?? 'No Therapist';
+}
+
+function columnSummary(column: TherapistDayColumn) {
+  const count = column.appointments.length;
+
+  return `${count} ${count === 1 ? 'Appointment' : 'Appointments'} · ${formatDuration(column.bookedMinutes)}`;
+}
+
+function ScheduleGrid({
+  columns,
+  dayStart,
+  dayEnd,
+  onOpen,
+}: {
+  columns: TherapistDayColumn[];
+  dayStart: number;
+  dayEnd: number;
+  onOpen: (appointment: Appointment) => void;
+}) {
+  const rowStarts = dayRowStarts(dayStart, dayEnd);
+  const bodyHeight = rem(rowStarts.length * ROW_HEIGHT_REM);
+  const gridStyle: CSSProperties = {
+    gridTemplateColumns: `${rem(TIME_COLUMN_REM)} repeat(${columns.length}, minmax(${rem(THERAPIST_COLUMN_REM)}, 1fr))`,
+    minWidth: rem(TIME_COLUMN_REM + columns.length * THERAPIST_COLUMN_REM),
+  };
+
+  return (
+    // Scrolls in both directions inside itself, so the Therapist names and the times stay pinned
+    // while the day moves under them.
+    <div
+      role="region"
+      tabIndex={0}
+      aria-label="Therapist Day View grid"
+      className="bg-card focus-visible:ring-ring/50 max-h-[75vh] overflow-auto rounded-xl border outline-none focus-visible:ring-3"
+    >
+      <div className="grid" style={gridStyle}>
+        <div className="bg-muted text-muted-foreground sticky top-0 left-0 z-30 flex items-end border-r border-b px-3 py-3 text-xs font-medium uppercase">
+          Time
+        </div>
+        {columns.map((column) => (
+          <div
+            key={column.key}
+            className="bg-muted sticky top-0 z-20 border-r border-b px-3 py-3 last:border-r-0"
+          >
+            <p className="font-heading truncate text-sm font-semibold">{columnTitle(column)}</p>
+            <p className="text-muted-foreground text-xs tabular-nums">{columnSummary(column)}</p>
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {formatClockRange(column.firstStart, column.lastEnd)}
+            </p>
+          </div>
+        ))}
+
+        <div className="bg-card sticky left-0 z-10 border-r" style={{ height: bodyHeight }}>
+          {rowStarts.map((minutes) => (
+            <div
+              key={minutes}
+              style={{ height: rem(ROW_HEIGHT_REM) }}
+              className={cn(
+                'border-b px-3 pt-1 text-xs tabular-nums',
+                minutes % 60 === 0
+                  ? 'text-foreground font-semibold'
+                  : 'text-muted-foreground border-dashed'
+              )}
+            >
+              {formatClockTime(minutes)}
+            </div>
+          ))}
+        </div>
+
+        {columns.map((column) => (
+          <div
+            key={column.key}
+            role="group"
+            aria-label={`${columnTitle(column)}: ${columnSummary(column)}`}
+            className="relative border-r last:border-r-0"
+            style={{ height: bodyHeight }}
+          >
+            {rowStarts.map((minutes) => (
+              <div
+                key={minutes}
+                aria-hidden="true"
+                style={{ height: rem(ROW_HEIGHT_REM) }}
+                className={cn('border-b', minutes % 60 !== 0 && 'border-dashed')}
+              />
+            ))}
+            {column.appointments.map((item) => (
+              <ScheduleBlock
+                key={item.appointment.id}
+                item={item}
+                dayStart={dayStart}
+                onOpen={onOpen}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AgendaItem({
+  appointment,
+  onOpen,
+}: {
+  appointment: Appointment;
+  onOpen: (appointment: Appointment) => void;
+}) {
+  const range = appointmentTimeRange(appointment);
+
+  return (
+    <li
+      className={cn(
+        'rounded-lg border border-l-4 p-3',
+        STATUS_STYLE[appointment.appointmentStatus.category].block
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onOpen(appointment)}
+        aria-label={`${appointmentSummary(appointment)}. Open Appointment details`}
+        className="focus-visible:ring-ring/50 flex w-full flex-col gap-0.5 rounded-sm text-left outline-none focus-visible:ring-3"
+      >
+        <span className="text-sm font-semibold tabular-nums">
+          {range ? formatClockRange(range.startMinutes, range.endMinutes) : 'No time recorded'}
+        </span>
+        <span className="text-foreground font-medium">{patientFullName(appointment)}</span>
+        <span className="text-sm">{appointmentServiceLabel(appointment)}</span>
+        <span className="text-muted-foreground font-mono text-xs">
+          MRN {appointment.patient.mrn}
+        </span>
+      </button>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <a
+          href={`tel:${appointment.patient.phone}`}
+          className="text-primary inline-flex items-center gap-1 hover:underline"
+          aria-label={`Call ${patientFullName(appointment)} at ${appointment.patient.phone}`}
+        >
+          <CiPhone className="size-3.5" aria-hidden="true" />
+          {appointment.patient.phone}
+        </a>
+        <StatusLabel appointment={appointment} />
+      </div>
+    </li>
+  );
+}
+
+function ScheduleAgenda({
+  columns,
+  onOpen,
+}: {
+  columns: TherapistDayColumn[];
+  onOpen: (appointment: Appointment) => void;
+}) {
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {columns.map((column) => (
+        <Card key={column.key} className="gap-3">
+          <CardHeader>
+            <CardTitle className="text-base">{columnTitle(column)}</CardTitle>
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {columnSummary(column)} · {formatClockRange(column.firstStart, column.lastEnd)}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <ol className="space-y-2" aria-label={`${columnTitle(column)} Appointments`}>
+              {column.appointments.map(({ appointment }) => (
+                <AgendaItem key={appointment.id} appointment={appointment} onOpen={onOpen} />
+              ))}
+            </ol>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function ScheduleLegend() {
+  return (
+    <ul
+      aria-label="Appointment status colours"
+      className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 px-1 text-xs"
+    >
+      {LEGEND.map(({ category, label }) => {
+        const style = STATUS_STYLE[category];
+        const Icon = style.icon;
+
+        return (
+          <li key={category} className="inline-flex items-center gap-1.5">
+            <span className={cn('size-3 rounded-sm border border-l-4', style.block)} />
+            <Icon className={cn('size-3.5', style.text)} aria-hidden="true" />
+            {label}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function TherapistDayBoard({
+  appointments,
+  dateLabel,
+  isLoading,
+  isFetching,
+  isFiltered,
+  canCreate,
+  onOpen,
+}: {
+  appointments: Appointment[];
+  /** The day on show, written out in full. */
+  dateLabel: string;
+  isLoading: boolean;
+  isFetching: boolean;
+  /** A Therapist filter is narrowing the day. */
+  isFiltered: boolean;
+  /** The user may book, so the "nothing booked" state offers Book Appointment. */
+  canCreate: boolean;
+  onOpen: (appointment: Appointment) => void;
+}) {
+  const board = buildTherapistDayBoard(appointments);
+  const therapistCount = board.columns.filter(({ therapist }) => therapist).length;
+  const { columns } = board;
+  const firstStart = Math.min(...columns.map((column) => column.firstStart));
+  const lastEnd = Math.max(...columns.map((column) => column.lastEnd));
+
+  return (
+    <section className="space-y-4" aria-labelledby="therapist-day-heading">
+      <div className="flex flex-wrap items-center gap-2 px-1">
+        <CiCalendar className="text-primary size-5" aria-hidden="true" />
+        <div>
+          <h2 id="therapist-day-heading" className="font-heading text-lg font-semibold">
+            {dateLabel}
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            Each Therapist&apos;s booked Appointments for the day, by time.
+          </p>
+        </div>
+      </div>
+
+      <SkeletonCrossfade isLoading={isLoading} skeleton={<TherapistDayBoardSkeleton />}>
+        {appointments.length === 0 ? (
+          <Card>
+            <CardContent>
+              {isFiltered ? (
+                <EmptyState
+                  tone="neutral"
+                  icon={PiMagnifyingGlassDuotone}
+                  title="No results found"
+                  description="This Therapist has no Appointments booked on this day."
+                />
+              ) : (
+                <EmptyState
+                  tone="teal"
+                  icon={PiCalendarBlankDuotone}
+                  title="No Appointments on this day"
+                  description="Booked Appointments appear here, grouped by Therapist."
+                  actions={
+                    canCreate ? (
+                      <Button type="button" asChild>
+                        <Link href="/appointments/new">
+                          <PiPlusLight className="size-4" />
+                          Book Appointment
+                        </Link>
+                      </Button>
+                    ) : null
+                  }
+                />
+              )}
+            </CardContent>
+          </Card>
+        ) : (
+          <div
+            className={cn('space-y-4', isFetching && 'opacity-70 transition-opacity')}
+            aria-busy={isFetching}
+          >
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                label="Appointments"
+                value={board.appointmentCount}
+                icon={CiCalendar}
+                tone="primary"
+              />
+              <StatCard label="Therapists booked" value={therapistCount} icon={PiUsersThreeLight} />
+              <StatCard
+                label="Booked time"
+                value={formatDuration(board.bookedMinutes)}
+                icon={CiTimer}
+              />
+              <StatCard
+                label="Day runs"
+                value={
+                  columns.length > 0 ? (
+                    <span className="text-xl">{formatClockRange(firstStart, lastEnd)}</span>
+                  ) : (
+                    'No time'
+                  )
+                }
+                icon={CiClock2}
+              />
+            </div>
+
+            <ScheduleLegend />
+
+            {columns.length > 0 ? (
+              <>
+                <div className="hidden lg:block">
+                  <ScheduleGrid
+                    columns={columns}
+                    dayStart={board.dayStart}
+                    dayEnd={board.dayEnd}
+                    onOpen={onOpen}
+                  />
+                </div>
+                <div className="lg:hidden">
+                  <ScheduleAgenda columns={columns} onOpen={onOpen} />
+                </div>
+              </>
+            ) : null}
+
+            {board.unplaced.length > 0 ? (
+              <Card className="gap-3">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <CiUser className="size-4" aria-hidden="true" />
+                    Appointments with no time recorded
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <ol className="grid gap-2 md:grid-cols-2">
+                    {board.unplaced.map((appointment) => (
+                      <AgendaItem key={appointment.id} appointment={appointment} onOpen={onOpen} />
+                    ))}
+                  </ol>
+                </CardContent>
+              </Card>
+            ) : null}
+          </div>
+        )}
+      </SkeletonCrossfade>
+    </section>
+  );
+}
+
+// The board's loading shape: the stat row, the legend and a grid of Therapist columns.
+function TherapistDayBoardSkeleton() {
+  return (
+    <div className="space-y-4" aria-hidden="true">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }, (_, index) => (
+          <StatCardSkeleton key={index} />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-4 px-1">
+        {Array.from({ length: 4 }, (_, index) => (
+          <Skeleton key={index} className="h-4 w-24" />
+        ))}
+      </div>
+      <div className="bg-card overflow-hidden rounded-xl border">
+        <div className="bg-muted flex border-b">
+          <div className="w-22 shrink-0 border-r p-3">
+            <Skeleton className="h-3 w-10" />
+          </div>
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="flex-1 space-y-1.5 border-r p-3 last:border-r-0">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-3 w-40" />
+            </div>
+          ))}
+        </div>
+        {Array.from({ length: 8 }, (_, index) => (
+          <div key={index} className="flex h-10 border-b last:border-b-0">
+            <div className="w-22 shrink-0 border-r px-3 pt-1">
+              <Skeleton className="h-3 w-14" />
+            </div>
+            <div className="flex-1" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

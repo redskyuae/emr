@@ -9,7 +9,7 @@ export default function AppointmentsPageLoader() {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Skeleton
-            className="h-10 w-[28rem] max-w-full rounded-full"
+            className="h-10 w-[42rem] max-w-full rounded-full"
             aria-label="Loading Appointment tabs"
           />
           <Skeleton className="h-9 w-44" aria-label="Loading Book Appointment action" />
