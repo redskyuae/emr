@@ -34,7 +34,6 @@ import {
   appointmentTimeRange,
   buildTherapistDayBoard,
   formatBookingTime,
-  formatClockRange,
   formatClockTime,
   formatDuration,
   patientFullName,
@@ -242,7 +241,7 @@ function ScheduleGrid({
             <p className="font-heading truncate text-sm font-semibold">{columnTitle(column)}</p>
             <p className="text-muted-foreground text-xs tabular-nums">{columnSummary(column)}</p>
             <p className="text-muted-foreground text-xs tabular-nums">
-              {formatClockRange(column.firstStart, column.lastEnd)}
+              {formatBookingTime(column.firstStart, column.lastEnd)}
             </p>
           </div>
         ))}
@@ -355,7 +354,7 @@ function ScheduleAgenda({
           <CardHeader>
             <CardTitle className="text-base">{columnTitle(column)}</CardTitle>
             <p className="text-muted-foreground text-xs tabular-nums">
-              {columnSummary(column)} · {formatClockRange(column.firstStart, column.lastEnd)}
+              {columnSummary(column)} · {formatBookingTime(column.firstStart, column.lastEnd)}
             </p>
           </CardHeader>
           <CardContent>
@@ -416,8 +415,7 @@ export function TherapistDayBoard({
   const board = buildTherapistDayBoard(appointments);
   const therapistCount = board.columns.filter(({ therapist }) => therapist).length;
   const { columns } = board;
-  const firstStart = Math.min(...columns.map((column) => column.firstStart));
-  const lastEnd = Math.max(...columns.map((column) => column.lastEnd));
+  const { firstStart, lastEnd } = board;
 
   return (
     <section className="space-y-4" aria-labelledby="therapist-day-heading">
@@ -495,10 +493,16 @@ export function TherapistDayBoard({
                 label="First starts"
                 value={
                   <span className="text-xl whitespace-nowrap sm:text-3xl">
-                    {columns.length > 0 ? formatClockTime(firstStart) : 'No time'}
+                    {firstStart === null ? 'No time' : formatClockTime(firstStart)}
                   </span>
                 }
-                hint={columns.length > 0 ? `Last ends ${formatClockTime(lastEnd)}` : undefined}
+                hint={
+                  firstStart === null
+                    ? undefined
+                    : lastEnd === null
+                      ? 'Last end not recorded'
+                      : `Last ends ${formatClockTime(lastEnd)}`
+                }
                 icon={CiClock2}
               />
             </div>

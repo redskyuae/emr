@@ -6,7 +6,6 @@ import {
   appointmentTimeRange,
   buildTherapistDayBoard,
   formatBookingTime,
-  formatClockRange,
   formatClockTime,
   formatDuration,
   patientFullName,
@@ -62,7 +61,7 @@ describe('Therapist Day View time formatting', () => {
   });
 
   it('should join a start and an end into one range', () => {
-    expect(formatClockRange(9 * 60, 9 * 60 + 30)).toBe('9:00 AM – 9:30 AM');
+    expect(formatBookingTime(9 * 60, 9 * 60 + 30)).toBe('9:00 AM – 9:30 AM');
   });
 
   it('should write a duration in hours and minutes', () => {
@@ -175,6 +174,8 @@ describe('buildTherapistDayBoard', () => {
     expect(column.bookedMinutes).toBe(105);
     expect(column.firstStart).toBe(540);
     expect(column.lastEnd).toBe(900);
+    expect(board.firstStart).toBe(540);
+    expect(board.lastEnd).toBe(900);
     expect(board.bookedMinutes).toBe(105);
     expect(board.appointmentCount).toBe(2);
   });
@@ -261,11 +262,44 @@ describe('buildTherapistDayBoard', () => {
     ]);
   });
 
+  it('should leave the last end unknown when the last booking has no recorded end', () => {
+    const board = buildTherapistDayBoard([
+      appointment({ id: 1, startTime: '09:00', endTime: '09:30' }),
+      appointment({
+        id: 2,
+        startTime: null,
+        endTime: null,
+        slots: [{ status: 'Booked', slotTime: '10:00' }],
+      }),
+    ]);
+
+    expect(board.columns[0].lastEnd).toBeNull();
+    expect(board.lastEnd).toBeNull();
+    expect(board.firstStart).toBe(540);
+  });
+
+  it('should keep the recorded last end when an unknown-end booking starts before it', () => {
+    const board = buildTherapistDayBoard([
+      appointment({ id: 1, startTime: '09:00', endTime: '11:00' }),
+      appointment({
+        id: 2,
+        startTime: null,
+        endTime: null,
+        slots: [{ status: 'Booked', slotTime: '10:00' }],
+      }),
+    ]);
+
+    expect(board.columns[0].lastEnd).toBe(660);
+    expect(board.lastEnd).toBe(660);
+  });
+
   it('should keep Appointments with no time off the grid', () => {
     const untimed = appointment({ id: 9, startTime: null, endTime: null });
     const board = buildTherapistDayBoard([untimed]);
 
     expect(board.columns).toEqual([]);
+    expect(board.firstStart).toBeNull();
+    expect(board.lastEnd).toBeNull();
     expect(board.unplaced).toEqual([untimed]);
     expect(board.appointmentCount).toBe(1);
   });

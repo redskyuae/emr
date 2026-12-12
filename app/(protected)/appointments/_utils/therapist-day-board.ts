@@ -29,8 +29,8 @@ export type TherapistDayColumn = {
   appointments: PositionedAppointment[];
   bookedMinutes: number;
   firstStart: number;
-  /** The latest recorded end, or the latest start when that booking has no recorded end. */
-  lastEnd: number;
+  /** The latest end, or null when the last booking to finish has no recorded end. */
+  lastEnd: number | null;
 };
 
 type ScheduleBoard = {
@@ -40,6 +40,9 @@ type ScheduleBoard = {
   dayStart: number;
   dayEnd: number;
   bookedMinutes: number;
+  /** The day's first start and last end across every column; null with nothing on the grid. */
+  firstStart: number | null;
+  lastEnd: number | null;
   /** Bookings on the grid with no recorded end, which booked time leaves out. */
   unknownEndCount: number;
   appointmentCount: number;
@@ -65,7 +68,7 @@ export function formatClockTime(totalMinutes: number) {
   return `${hours12}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
-export function formatClockRange(startMinutes: number, endMinutes: number) {
+function formatClockRange(startMinutes: number, endMinutes: number) {
   return `${formatClockTime(startMinutes)} – ${formatClockTime(endMinutes)}`;
 }
 
@@ -134,6 +137,17 @@ export function patientFullName(appointment: Appointment) {
   const { firstName, lastName } = appointment.patient;
 
   return [firstName, lastName].filter(Boolean).join(' ');
+}
+
+// The last recorded end, unless a booking with no recorded end starts at or after it: then the
+// day's end is not known, and a start must not stand in for it.
+function latestEnd(items: Array<Pick<PositionedAppointment, 'startMinutes' | 'endMinutes'>>) {
+  const latestKnown = Math.max(...items.map(({ endMinutes }) => endMinutes ?? -Infinity));
+  const endsUnknown = items.some(
+    ({ startMinutes, endMinutes }) => endMinutes === null && startMinutes >= latestKnown
+  );
+
+  return endsUnknown || !Number.isFinite(latestKnown) ? null : latestKnown;
 }
 
 // Greedy interval colouring: each Appointment takes the first track that is free at its start, and
@@ -232,9 +246,7 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
           0
         ),
         firstStart: sorted[0].startMinutes,
-        lastEnd: Math.max(
-          ...sorted.map(({ startMinutes, endMinutes }) => endMinutes ?? startMinutes)
-        ),
+        lastEnd: latestEnd(sorted),
       };
     })
     .sort((left, right) => {
@@ -244,9 +256,14 @@ export function buildTherapistDayBoard(appointments: Appointment[]): ScheduleBoa
       return left.therapist.name.localeCompare(right.therapist.name);
     });
 
+  const placed = columns.flatMap((column) => column.appointments);
+
   return {
     columns,
     unplaced,
+    firstStart:
+      placed.length > 0 ? Math.min(...placed.map(({ startMinutes }) => startMinutes)) : null,
+    lastEnd: placed.length > 0 ? latestEnd(placed) : null,
     dayStart: floorToRow(Math.min(DEFAULT_DAY_START, earliest)),
     dayEnd: Math.min(24 * 60, ceilToRow(Math.max(DEFAULT_DAY_END, latest))),
     bookedMinutes: columns.reduce((total, column) => total + column.bookedMinutes, 0),

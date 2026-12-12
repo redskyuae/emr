@@ -154,6 +154,13 @@ describe('Therapist Day View board', () => {
 
     expect(within(agenda).getByText('10:00 AM – end not recorded')).toBeTruthy();
     expect(screen.getByText('Leaves out 1 with no recorded end')).toBeTruthy();
+    expect(screen.getByText('Last end not recorded')).toBeTruthy();
+    expect(
+      within(screen.getByRole('region', { name: 'Therapist Day View grid' })).getByText(
+        '10:00 AM – end not recorded'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/10:00 AM – 10:00 AM/)).toBeNull();
   });
 
   it('should open the Appointment when its booking is chosen', async () => {
