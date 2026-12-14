@@ -14,6 +14,7 @@ import {
 import { tenantLocalToInstant } from '../../visit-sync/validator/source-visit-mapping';
 import { treatmentSyncRepository } from '../repository/treatment-sync-repository';
 import {
+  sessionProgress,
   treatmentSessionSyncMessageSchema,
   treatmentSyncMessageSchema,
   type SourceTreatment,
@@ -302,12 +303,6 @@ export async function validateTreatmentSessionSync(
     };
   }
 
-  if (target.sourceId !== null && target.sourceId !== message.sourceId) {
-    return unprocessable(
-      `Session ${source.sessionNumber} of Source treatment ${source.treatmentSourceId} is already synced from Source session ${target.sourceId}.`
-    );
-  }
-
   // A Visit the EMR does not have yet is linked when it arrives; one it has must be the plan's
   // Patient's, or completing it would complete another Patient's session.
   const visit = source.visitSourceId
@@ -320,6 +315,16 @@ export async function validateTreatmentSessionSync(
     );
   }
 
+  const values = resolveSessionValues(source, visit?.id ?? null, context.timeZone, now);
+  const displaces =
+    target.sourceId !== null && target.sourceId !== message.sourceId ? target.sourceId : null;
+
+  // The Source System can send two sessions with one number in a treatment (a session booked
+  // twice, say). The one further along holds the row; the other is skipped, not an error.
+  if (displaces !== null && sessionProgress(values) <= sessionProgress(target)) {
+    return { success: true, data: { action: 'skip', tenantId, stamp } };
+  }
+
   return {
     success: true,
     data: {
@@ -328,7 +333,8 @@ export async function validateTreatmentSessionSync(
       stamp,
       targetId: target.id,
       previousId: existing?.id ?? null,
-      values: resolveSessionValues(source, visit?.id ?? null, context.timeZone, now),
+      displaces,
+      values,
     },
   };
 }

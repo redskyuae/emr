@@ -187,7 +187,22 @@ export type TargetSession = {
   id: number;
   sourceId: number | null;
   isReserved: boolean;
+  completionStatus: 'PENDING' | 'COMPLETED';
+  startedVisitId: number | null;
 };
+
+/**
+ * How far along a session row is: completed, then started in a Visit, then pending. The Source
+ * System can send two sessions with one number in a treatment; the one further along holds it.
+ */
+export function sessionProgress(row: {
+  completionStatus: 'PENDING' | 'COMPLETED';
+  startedVisitId: number | null;
+}) {
+  if (row.completionStatus === 'COMPLETED') return 2;
+
+  return row.startedVisitId === null ? 0 : 1;
+}
 
 /** The Patient Treatment Plan Session columns Treatment Session Sync owns. */
 export type SyncedSessionValues = {
@@ -215,6 +230,8 @@ export type TreatmentSessionSyncPlan =
       targetId: number;
       // The row this Source session was synced to before, when it moved to another one.
       previousId: number | null;
+      // The other Source session holding the row, which this one, further along, replaces.
+      displaces: number | null;
       values: SyncedSessionValues;
     }
   | { action: 'release'; tenantId: string; stamp: SourceStamp; sessionId: number };

@@ -50,7 +50,8 @@ async function applyPlan(plan: TreatmentSessionSyncPlan): Promise<TreatmentSessi
         plan.tenantId,
         plan.targetId,
         plan.stamp,
-        plan.values
+        plan.values,
+        plan.displaces
       );
 
       if (result === 'taken') throw new RowTaken();

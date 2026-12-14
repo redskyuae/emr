@@ -25,6 +25,7 @@ import type {
   SyncedSessionValues,
   TargetSession,
 } from '../schemas/treatment-sync-schema';
+import { sessionProgress } from '../schemas/treatment-sync-schema';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -474,6 +475,8 @@ async function findTargetSession(
       id: sessionTable.id,
       sourceId: sessionTable.sourceId,
       reservationId: reservationTable.id,
+      completionStatus: sessionTable.completionStatus,
+      startedVisitId: sessionTable.startedVisitId,
     })
     .from(sessionTable)
     .innerJoin(
@@ -503,7 +506,13 @@ async function findTargetSession(
     .limit(1);
 
   return row
-    ? { id: row.id, sourceId: row.sourceId, isReserved: row.reservationId !== null }
+    ? {
+        id: row.id,
+        sourceId: row.sourceId,
+        isReserved: row.reservationId !== null,
+        completionStatus: row.completionStatus,
+        startedVisitId: row.startedVisitId,
+      }
     : undefined;
 }
 
@@ -610,7 +619,9 @@ async function writeSyncedSession(
   tenantId: string,
   targetId: number,
   stamp: SourceStamp,
-  values: SyncedSessionValues
+  values: SyncedSessionValues,
+  // The other Source session validated as holding the row, which this one replaces.
+  displaces: number | null = null
 ): Promise<SessionWrite> {
   return db.transaction(async (tx): Promise<SessionWrite> => {
     const namedVisitId = values.completedVisitId ?? values.startedVisitId;
@@ -624,13 +635,26 @@ async function writeSyncedSession(
 
     const plan = await lockPlan(tx, tenantId, located.planId);
     const [target] = await tx
-      .select({ sourceId: sessionTable.sourceId, isDeleted: sessionTable.isDeleted })
+      .select({
+        sourceId: sessionTable.sourceId,
+        isDeleted: sessionTable.isDeleted,
+        completionStatus: sessionTable.completionStatus,
+        startedVisitId: sessionTable.startedVisitId,
+      })
       .from(sessionTable)
       .where(and(eq(sessionTable.id, targetId), eq(sessionTable.tenantId, tenantId)))
       .for('update');
 
     if (!plan || plan.isDeleted || !target || target.isDeleted) return 'taken';
-    if (target.sourceId !== null && target.sourceId !== stamp.sourceId) return 'taken';
+
+    // Another Source session holds the row: only the one validated as further along replaces it.
+    if (
+      target.sourceId !== null &&
+      target.sourceId !== stamp.sourceId &&
+      (target.sourceId !== displaces || sessionProgress(values) <= sessionProgress(target))
+    ) {
+      return 'taken';
+    }
 
     const [holder] = await tx
       .select({

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import { treatmentSyncRepository } from '../repository/treatment-sync-repository';
+import type { TargetSession } from '../schemas/treatment-sync-schema';
 import {
   validateLinkPatientSourceVisitSessions,
   validateLinkSourceVisitSessions,
@@ -269,15 +270,16 @@ describe('validateTreatmentSync', () => {
 describe('validateTreatmentSessionSync', () => {
   const now = new Date('2026-12-11T06:00:00.000Z');
 
-  function withTarget(
-    target: { id: number; sourceId: number | null; isReserved: boolean } = {
+  function withTarget(overrides: Partial<TargetSession> = {}) {
+    repo.findPlanBySourceId.mockResolvedValue(plan);
+    repo.findTargetSession.mockResolvedValue({
       id: 33,
       sourceId: null,
       isReserved: false,
-    }
-  ) {
-    repo.findPlanBySourceId.mockResolvedValue(plan);
-    repo.findTargetSession.mockResolvedValue(target);
+      completionStatus: 'PENDING',
+      startedVisitId: null,
+      ...overrides,
+    });
   }
 
   it('should refuse an invalid message without reading the database', async () => {
@@ -299,6 +301,7 @@ describe('validateTreatmentSessionSync', () => {
         stamp,
         targetId: 33,
         previousId: null,
+        displaces: null,
         values: {
           completionStatus: 'COMPLETED',
           completionSource: 'SOURCE_SYNC',
@@ -386,14 +389,40 @@ describe('validateTreatmentSessionSync', () => {
     }
   });
 
-  it('should refuse a session number another Source session holds', async () => {
-    withTarget({ id: 33, sourceId: 502, isReserved: false });
+  it('should take a session number from a Source session not as far along', async () => {
+    withTarget({ sourceId: 502 });
+    repo.findVisitBySourceId.mockResolvedValue({ id: 70, patientId: 80 });
 
-    expect(await validateTreatmentSessionSync(message(sessionData), context)).toEqual({
-      success: false,
-      errors: ['Session 2 of Source treatment 77 is already synced from Source session 502.'],
-      status: 422,
+    expect(await validateTreatmentSessionSync(message(sessionData), context, now)).toMatchObject({
+      success: true,
+      data: {
+        action: 'write',
+        targetId: 33,
+        displaces: 502,
+        values: { completionStatus: 'COMPLETED' },
+      },
     });
+  });
+
+  it('should skip a session whose number a Source session as far along holds', async () => {
+    withTarget({ sourceId: 502, completionStatus: 'COMPLETED' });
+
+    expect(await validateTreatmentSessionSync(message(sessionData), context, now)).toEqual({
+      success: true,
+      data: { action: 'skip', tenantId: 'tenant-1', stamp },
+    });
+  });
+
+  it('should skip a scheduled session whose number a started Source session holds', async () => {
+    withTarget({ sourceId: 502, startedVisitId: 70 });
+
+    expect(
+      await validateTreatmentSessionSync(
+        message({ ...sessionData, status: 'Scheduled' }),
+        context,
+        now
+      )
+    ).toMatchObject({ success: true, data: { action: 'skip' } });
   });
 
   it('should move a Source session synced before, and skip a stale one', async () => {

@@ -474,6 +474,8 @@ describe('treatmentSyncRepository sessions', () => {
       id: sessions[1].id,
       sourceId: null,
       isReserved: false,
+      completionStatus: 'PENDING',
+      startedVisitId: null,
     });
     expect(await treatmentSyncRepository.findTargetSession(tenantA, planId, 4)).toBeUndefined();
     expect(await treatmentSyncRepository.findTargetSession(tenantB, planId, 2)).toBeUndefined();
@@ -575,6 +577,64 @@ describe('treatmentSyncRepository sessions', () => {
         sessions[0].id,
         stamp(1, HASH_1, 502),
         completed
+      )
+    ).toBe('taken');
+  });
+
+  it('should let a completed Source session replace a pending one holding its row', async () => {
+    const { sessions } = await plan();
+    const pending: SyncedSessionValues = {
+      ...completed,
+      completionStatus: 'PENDING',
+      completionSource: null,
+      completedAt: null,
+    };
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      pending
+    );
+
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[0].id,
+        stamp(1, HASH_1, 502),
+        completed,
+        501
+      )
+    ).toBe('updated');
+    const [row] = await db.select().from(sessionTable).where(eq(sessionTable.id, sessions[0].id));
+    expect(row).toMatchObject({ sourceId: 502, completionStatus: 'COMPLETED' });
+    expect(await treatmentSyncRepository.findSessionBySourceId(tenantA, 501)).toBeUndefined();
+  });
+
+  it('should not replace a Source session as far along, or one it was not validated against', async () => {
+    const { sessions } = await plan();
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      sessions[0].id,
+      stamp(1, HASH_1, 501),
+      completed
+    );
+
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[0].id,
+        stamp(1, HASH_1, 502),
+        completed,
+        501
+      )
+    ).toBe('taken');
+    expect(
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        sessions[0].id,
+        stamp(1, HASH_1, 502),
+        completed,
+        503
       )
     ).toBe('taken');
   });

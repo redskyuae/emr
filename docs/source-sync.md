@@ -291,7 +291,12 @@ Not stored: `visitSourceId`, `primaryVisitSourceId`, `startVisitSourceId`, `endV
 A Source treatment session lands on the session with its `sessionNumber` in the plan of its
 `treatmentSourceId` (`patient_treatment_plan_session.source_id`). A session whose treatment has
 not arrived, or whose plan has no session of that number yet, is parked and applied when its
-treatment next syncs. Another Source session already on that number is refused.
+treatment next syncs.
+
+The Source System can send two sessions with one number in a treatment (a session booked twice,
+or rebooked after a cancellation). The one further along holds the row: completed, then started
+in a Visit, then pending. A session that is no further along than the one holding its number is
+skipped, not failed; it comes back only if the Source System sends it again.
 
 | Source `status`                                     | EMR session                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

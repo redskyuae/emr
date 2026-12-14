@@ -89,6 +89,7 @@ const write: TreatmentSessionSyncPlan = {
   stamp,
   targetId: 33,
   previousId: null,
+  displaces: null,
   values: sessionValues,
 };
 
@@ -258,7 +259,13 @@ describe('applyTreatmentSessionSyncCommand', () => {
     expect(await applyTreatmentSessionSyncCommand(payload, context)).toMatchObject({
       data: { outcome: 'updated' },
     });
-    expect(repo.writeSyncedSession).toHaveBeenCalledWith('tenant-1', 33, stamp, sessionValues);
+    expect(repo.writeSyncedSession).toHaveBeenCalledWith(
+      'tenant-1',
+      33,
+      stamp,
+      sessionValues,
+      null
+    );
     expect(repo.deleteParkedRecord).toHaveBeenCalledWith(
       'tenant-1',
       'treatment-session',
