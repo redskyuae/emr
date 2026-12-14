@@ -143,7 +143,7 @@ describe('validateVisitSync', () => {
     expect(repo.findPatientIdByMrn).not.toHaveBeenCalled();
     expect(repo.findDoctorIdByRegistrationNumber).toHaveBeenCalledWith('tenant-1', 'GA3674');
     expect(repo.findVisitTypeByCodeOrName).toHaveBeenCalledWith('tenant-1', 'Follow Up');
-    expect(repo.findAdmitSourceIdByCodeOrName).toHaveBeenCalledWith('tenant-1', 'Walk-in');
+    expect(repo.findAdmitSourceIdByCodeOrName).toHaveBeenCalledWith('tenant-1', 'walk-in');
   });
 
   it('should skip a message older than the stored Source Visit', async () => {
@@ -310,6 +310,35 @@ describe('validateVisitSync', () => {
       success: true,
       data: { values: { admitSourceId: null } },
     });
+  });
+
+  it('should find the default Admit Source an HL7 admit source name stands for', async () => {
+    repo.findAdmitSourceIdByCodeOrName.mockImplementation(async (_tenantId, key) =>
+      key === 'self' ? 6 : undefined
+    );
+
+    expect(
+      await validateVisitSync(
+        message({ data: sourceVisit({ admitSource: 'Patient/Self/Walk-in' }) }),
+        context,
+        NOW
+      )
+    ).toMatchObject({ success: true, data: { values: { admitSourceId: 6 } } });
+    expect(repo.findAdmitSourceIdByCodeOrName.mock.calls).toEqual([
+      ['tenant-1', 'patient/self/walk-in'],
+      ['tenant-1', 'self'],
+    ]);
+  });
+
+  it('should not look up an admit source that says none is known', async () => {
+    expect(
+      await validateVisitSync(
+        message({ data: sourceVisit({ admitSource: 'Information not available' }) }),
+        context,
+        NOW
+      )
+    ).toMatchObject({ success: true, data: { values: { admitSourceId: null } } });
+    expect(repo.findAdmitSourceIdByCodeOrName).not.toHaveBeenCalled();
   });
 
   it('should fall back to a Patient already in the EMR with the MRN', async () => {

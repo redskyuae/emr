@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SourceVisit } from '../schemas/visit-sync-schema';
 import {
+  admitSourceKeys,
   localDateOf,
   resolveSyncedStatus,
   resolveTransitionTimes,
@@ -34,6 +35,31 @@ function sourceVisit(overrides: Partial<SourceVisit> = {}): SourceVisit {
 const CHECKED_IN_AT = new Date('2026-12-08T05:30:00.000Z');
 const NOW = new Date('2026-12-08T12:00:00.000Z');
 const noTimes = { consultationStartedAt: null, completedAt: null, cancelledAt: null };
+
+describe('admitSourceKeys', () => {
+  it('should look an HL7 admit source up by its own name, then by its default code', () => {
+    expect(admitSourceKeys('Patient/Self/Walk-in')).toEqual(['patient/self/walk-in', 'self']);
+    expect(admitSourceKeys(' Physician referral ')).toEqual(['physician referral', 'docref']);
+    expect(admitSourceKeys('Clinic referral')).toEqual(['clinic referral', 'clinref']);
+    expect(admitSourceKeys('Transfer from a hospital')).toEqual([
+      'transfer from a hospital',
+      'hosptrf',
+    ]);
+    expect(admitSourceKeys('Emergency room')).toEqual(['emergency room', 'emer']);
+    expect(admitSourceKeys('Court/law enforcement')).toEqual(['court/law enforcement', 'other']);
+  });
+
+  it('should look a value with no alias up by itself only', () => {
+    expect(admitSourceKeys('Walk-in')).toEqual(['walk-in']);
+    expect(admitSourceKeys('constructor')).toEqual(['constructor']);
+  });
+
+  it('should give no keys for an empty value or one that says none is known', () => {
+    expect(admitSourceKeys(null)).toEqual([]);
+    expect(admitSourceKeys('  ')).toEqual([]);
+    expect(admitSourceKeys('Information not available')).toEqual([]);
+  });
+});
 
 describe('tenantLocalToInstant', () => {
   it('should read a wall-clock time in the Tenant Time Zone', () => {

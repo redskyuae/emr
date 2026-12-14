@@ -20,6 +20,7 @@ import {
   type VisitSyncPlan,
 } from '../schemas/visit-sync-schema';
 import {
+  admitSourceKeys,
   localDateOf,
   resolveSyncedStatus,
   resolveTransitionTimes,
@@ -51,6 +52,20 @@ async function resolveVisitType(tenantId: string, value: string | null) {
   );
 }
 
+// The Admit Source a Source Visit names, by its own name or code, then by the default code its
+// HL7 name stands for. None when it names nothing the Tenant has.
+async function resolveAdmitSourceId(tenantId: string, value: string | null) {
+  for (const key of admitSourceKeys(value)) {
+    const id = await visitSyncRepository.findAdmitSourceIdByCodeOrName(tenantId, key);
+
+    if (id !== undefined) {
+      return id;
+    }
+  }
+
+  return undefined;
+}
+
 // The Patient a Source Visit belongs to: the one Patient Sync brought in under its source id,
 // or else a Patient already in the EMR with its MRN.
 async function resolvePatientId(tenantId: string, source: SourceVisit) {
@@ -80,9 +95,7 @@ async function resolveSyncedValues(
       ? visitSyncRepository.findDoctorIdByRegistrationNumber(tenantId, source.clinicianLicense)
       : Promise.resolve(undefined),
     resolveVisitType(tenantId, source.visitType),
-    source.admitSource
-      ? visitSyncRepository.findAdmitSourceIdByCodeOrName(tenantId, source.admitSource)
-      : Promise.resolve(undefined),
+    resolveAdmitSourceId(tenantId, source.admitSource),
   ]);
 
   if (!visitType) {

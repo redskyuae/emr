@@ -2,6 +2,43 @@ import { utcDate } from '../../source-sync/schemas/source-sync-schema';
 import type { VisitStatus } from '../../visit/schemas/visit-schema';
 import type { SourceVisit, SyncedVisit } from '../schemas/visit-sync-schema';
 
+// The Source System sends HL7 admit source names (table 0023, plus a walk-in value). Each
+// names a default Admit Source by its code; "Information not available" names none.
+const ADMIT_SOURCE_ALIASES: Record<string, string | null> = {
+  'patient/self/walk-in': 'SELF',
+  'physician referral': 'DOCREF',
+  'clinic referral': 'CLINREF',
+  'transfer from a hospital': 'HOSPTRF',
+  'emergency room': 'EMER',
+  'hmo referral': 'OTHER',
+  'transfer from a skilled nursing facility': 'OTHER',
+  'transfer from another health care facility': 'OTHER',
+  'court/law enforcement': 'OTHER',
+  'information not available': null,
+};
+
+/**
+ * The codes or names to look a Source admit source up by: the value itself first, so an Admit
+ * Source the Tenant named exactly as the Source System wins, then its default code. Empty for
+ * a value that says no admit source is known.
+ */
+export function admitSourceKeys(value: string | null) {
+  const key = value?.trim().toLowerCase() ?? '';
+
+  if (!key) {
+    return [];
+  }
+
+  // Own keys only: a value such as "constructor" must not read Object.prototype.
+  if (!Object.hasOwn(ADMIT_SOURCE_ALIASES, key)) {
+    return [key];
+  }
+
+  const alias = ADMIT_SOURCE_ALIASES[key];
+
+  return alias === null ? [] : [key, alias.toLowerCase()];
+}
+
 type ExistingTimes = Pick<
   SyncedVisit,
   'consultationStartedAt' | 'completedAt' | 'cancelledAt'

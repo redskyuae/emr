@@ -233,12 +233,17 @@ parked and is tried again the next time its Patient syncs.
 | `patientSourceId`, else `mrn`                                  | Patient (parked until it exists); an `mrn` over 20 characters rejects the Visit     |
 | `clinicianLicense`                                             | Doctor with that registration number (required for an OPD Consultation, ADR 0049)   |
 | `visitType`                                                    | VisitType whose code, then name, matches; otherwise the Tenant's `OPD` VisitType    |
-| `admitSource`                                                  | Admit Source whose code or name matches; otherwise empty                            |
+| `admitSource`                                                  | Admit Source whose code or name matches, then the default its HL7 name stands for¹  |
 | `visitDate`                                                    | Visit date and Check-in time, read in the Tenant Time Zone (required)               |
 | `purposeOfVisit`                                               | Purpose of Visit (`chief_complaint`, cut to 500 characters)                         |
 | `isCancelled`, `cancellationReason`                            | Cancelled status and reason                                                         |
 | `isEnded`, `isDischarged`, `isDoctorAssessmentDone`            | Completed status                                                                    |
 | `doctorAssessmentCompletedAt`, `visitEndDate`, `dischargeDate` | Completion time, first one present; `visitEndDate` also gives the cancellation time |
+
+¹ The Source System sends HL7 admit source names. Patient/Self/Walk-in is `SELF`, Physician
+referral `DOCREF`, Clinic referral `CLINREF`, Transfer from a hospital `HOSPTRF`, Emergency room
+`EMER`, and the other HL7 values (HMO referral, other transfers, Court/law enforcement) `OTHER`.
+Information not available, or a value matching no Admit Source, leaves it empty.
 
 The Source System decides whether a Visit is cancelled or finished. A Visit from an earlier day
 (in the Tenant Time Zone) that the Source System left open is Completed, as the Dhathri import
