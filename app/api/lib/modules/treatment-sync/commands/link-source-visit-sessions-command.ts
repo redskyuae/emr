@@ -4,8 +4,9 @@ import { treatmentSyncRepository } from '../repository/treatment-sync-repository
 import { validateLinkSourceVisitSessions } from '../validator/treatment-sync-validator';
 
 /**
- * Links the sessions the Source System completed in a Source Visit to that Visit once Visit
- * Sync has brought it in. Returns the Source ids of the sessions it linked.
+ * Links the sessions the Source System completed in a Source Visit, and the plans it assigned
+ * in it, to that Visit once Visit Sync has brought it in. Returns the Source ids of the
+ * sessions it linked.
  */
 export async function linkSourceVisitSessionsCommand(
   input: { visitSourceId: number },
@@ -19,6 +20,8 @@ export async function linkSourceVisitSessionsCommand(
   const visit = await treatmentSyncRepository.findVisitBySourceId(context.tenantId, visitSourceId);
 
   if (!visit) return { success: true, data: [] };
+
+  await treatmentSyncRepository.linkSourceVisitPlans(context.tenantId, visitSourceId, visit);
 
   return {
     success: true,

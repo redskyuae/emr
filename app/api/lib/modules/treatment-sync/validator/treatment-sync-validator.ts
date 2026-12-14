@@ -75,11 +75,16 @@ async function resolvePlanValues(
   patientId: number,
   context: SourceSyncContext
 ): Promise<SyncedPlanValues> {
-  const treatment = await treatmentSyncRepository.findTreatment(
-    context.tenantId,
-    source.treatmentCode,
-    source.treatmentName
-  );
+  const [treatment, visit] = await Promise.all([
+    treatmentSyncRepository.findTreatment(
+      context.tenantId,
+      source.treatmentCode,
+      source.treatmentName
+    ),
+    source.visitSourceId
+      ? treatmentSyncRepository.findVisitBySourceId(context.tenantId, source.visitSourceId)
+      : Promise.resolve(undefined),
+  ]);
   // The schema requires a code or a name, so one of each pair is always there.
   const name = source.treatmentName ?? treatment?.name ?? (source.treatmentCode as string);
   const code = source.treatmentCode ?? treatment?.code ?? (source.treatmentName as string);
@@ -97,6 +102,10 @@ async function resolvePlanValues(
     assignedAt: source.assignedAt
       ? tenantLocalToInstant(source.assignedAt, context.timeZone)
       : null,
+    sourceVisitId: source.visitSourceId,
+    // A Visit of another Patient is not linked; nor is one the EMR does not have yet, which is
+    // linked when Visit Sync brings it in.
+    assignedVisitId: visit && visit.patientId === patientId ? visit.id : null,
   };
 }
 

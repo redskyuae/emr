@@ -134,6 +134,8 @@ function planValues(
     totalSessions: 3,
     statusOverride: null,
     assignedAt: new Date('2026-12-01T04:30:00.000Z'),
+    sourceVisitId: null,
+    assignedVisitId: null,
     templates: [],
     ...overrides,
   };
@@ -247,6 +249,64 @@ describe('treatmentSyncRepository plans', () => {
       isDeleted: false,
     });
     expect(await treatmentSyncRepository.findPlanBySourceId(tenantB, 77)).toBeUndefined();
+  });
+
+  it('should record the Visit a plan was assigned in, and keep a later link on update', async () => {
+    const planId = await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1),
+      planValues(patientId, { sourceVisitId: 15843 })
+    );
+    expect(await readPlan(planId)).toMatchObject({ sourceVisitId: 15843, assignedVisitId: null });
+
+    const visitId = await createVisit(tenantA, patientId, 15843);
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantA, patientId)).toEqual([
+      15843,
+    ]);
+    expect(
+      await treatmentSyncRepository.linkSourceVisitPlans(tenantB, 15843, { id: visitId, patientId })
+    ).toEqual([]);
+    expect(
+      await treatmentSyncRepository.linkSourceVisitPlans(tenantA, 15843, { id: visitId, patientId })
+    ).toEqual([77]);
+    expect(await readPlan(planId)).toMatchObject({ assignedVisitId: visitId });
+    expect(await treatmentSyncRepository.findUnlinkedSourceVisitIds(tenantA, patientId)).toEqual(
+      []
+    );
+
+    // A newer change naming the same Source Visit keeps the link; another Visit drops it.
+    await treatmentSyncRepository.updateSyncedPlan(
+      tenantA,
+      planId,
+      stamp(2),
+      planValues(patientId, { sourceVisitId: 15843 })
+    );
+    expect(await readPlan(planId)).toMatchObject({ assignedVisitId: visitId });
+    await treatmentSyncRepository.updateSyncedPlan(
+      tenantA,
+      planId,
+      stamp(3),
+      planValues(patientId, { sourceVisitId: 15844 })
+    );
+    expect(await readPlan(planId)).toMatchObject({ sourceVisitId: 15844, assignedVisitId: null });
+  });
+
+  it("should not link a plan to another Patient's Visit", async () => {
+    const other = await createPatient(tenantA, 'DH-2002', 4513);
+    const planId = await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1),
+      planValues(patientId, { sourceVisitId: 15843 })
+    );
+    const visitId = await createVisit(tenantA, other, 15843);
+
+    expect(
+      await treatmentSyncRepository.linkSourceVisitPlans(tenantA, 15843, {
+        id: visitId,
+        patientId: other,
+      })
+    ).toEqual([]);
+    expect(await readPlan(planId)).toMatchObject({ assignedVisitId: null });
   });
 
   it("should copy a Sequenced Treatment's templates into its sessions", async () => {

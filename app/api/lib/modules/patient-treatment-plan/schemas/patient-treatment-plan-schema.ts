@@ -56,6 +56,8 @@ export const assignPatientTreatmentPlanRequestSchema = z
     treatmentId: treatmentIdSchema,
     totalSessions: z.number().int().positive().max(100).optional(),
     additionalSessions: z.number().int().min(0).max(100).optional(),
+    // The Visit the plan is assigned in, when it is assigned from one.
+    visitId: positiveId('Visit ID').optional(),
   })
   .strict();
 
@@ -192,6 +194,7 @@ export type PatientTreatmentPlanRecord = {
   legacyVisitId: string | null;
   legacyVisitNumber: string | null;
   importBatchId: string | null;
+  assignedVisitId: number | null;
   createdOn: Date;
   modifiedOn: Date;
 };

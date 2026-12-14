@@ -6,9 +6,9 @@ import { validateLinkPatientSourceVisitSessions } from '../validator/treatment-s
 type LinkedVisit = { visitSourceId: number; sessionSourceIds: number[] };
 
 /**
- * Links each of a Patient's Source-completed sessions whose Source Visit the EMR now has, so a
- * link that failed after its Visit arrived is retried when the Patient is synced again. Returns
- * the sessions it linked, by Source Visit.
+ * Links each of a Patient's Source-completed sessions, and synced plans, whose Source Visit the
+ * EMR now has, so a link that failed after its Visit arrived is retried when the Patient is
+ * synced again. Returns the sessions it linked, by Source Visit.
  */
 export async function linkPatientSourceVisitSessionsCommand(
   input: { patientSourceId: number },
@@ -36,6 +36,7 @@ export async function linkPatientSourceVisitSessionsCommand(
 
     if (!visit) continue;
 
+    await treatmentSyncRepository.linkSourceVisitPlans(tenantId, visitSourceId, visit);
     const sessionSourceIds = await treatmentSyncRepository.linkSourceVisitSessions(
       tenantId,
       visitSourceId,

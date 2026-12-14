@@ -353,6 +353,7 @@ export function VisitDetailImpl({ visitId }: { visitId: number }) {
         key={captureParam === 'plan' ? 'plan-open' : 'plan-closed'}
         open={captureParam === 'plan'}
         patientId={visit.patient.id}
+        visitId={visit.id}
         onClose={() => void setCaptureParam(null)}
       />
 

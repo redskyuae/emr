@@ -243,7 +243,23 @@ function planColumns(values: SyncedPlanValues) {
     treatmentCode: values.treatmentCode,
     totalSessions: values.totalSessions,
     statusOverride: values.statusOverride,
+    sourceVisitId: values.sourceVisitId,
+    assignedVisitId: values.assignedVisitId,
     sessionStructure: values.sessionStructure,
+  };
+}
+
+// On an update, a Visit linked after the plan was written stays linked while the Source
+// treatment names the same Source Visit.
+function updatedPlanColumns(values: SyncedPlanValues) {
+  return {
+    ...planColumns(values),
+    assignedVisitId:
+      values.assignedVisitId ??
+      (values.sourceVisitId === null
+        ? null
+        : sql<number | null>`case when ${planTable.sourceVisitId} = ${values.sourceVisitId}
+            then ${planTable.assignedVisitId} end`),
   };
 }
 
@@ -371,7 +387,7 @@ async function updateSyncedPlan(
     await tx
       .update(planTable)
       .set({
-        ...planColumns(values),
+        ...updatedPlanColumns(values),
         ...sourceColumns(stamp),
         isDeleted: false,
         deletedOn: null,
@@ -812,6 +828,26 @@ async function linkSourceVisitSessions(
  * sessions are not linked to yet: what is left when a link failed after its Visit arrived.
  */
 async function findUnlinkedSourceVisitIds(tenantId: string, patientId: number): Promise<number[]> {
+  const planRows = await db
+    .selectDistinct({ visitSourceId: visitTable.sourceId })
+    .from(planTable)
+    .innerJoin(
+      visitTable,
+      and(
+        eq(visitTable.sourceId, planTable.sourceVisitId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.patientId, patientId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .where(
+      and(
+        eq(planTable.tenantId, tenantId),
+        eq(planTable.patientId, patientId),
+        isNull(planTable.assignedVisitId),
+        eq(planTable.isDeleted, false)
+      )
+    );
   const rows = await db
     .selectDistinct({ visitSourceId: visitTable.sourceId })
     .from(sessionTable)
@@ -842,8 +878,37 @@ async function findUnlinkedSourceVisitIds(tenantId: string, patientId: number): 
       )
     )
     .orderBy(asc(visitTable.sourceId));
+  const ids = new Set(
+    [...rows, ...planRows].flatMap((row) => (row.visitSourceId === null ? [] : [row.visitSourceId]))
+  );
 
-  return rows.flatMap((row) => (row.visitSourceId === null ? [] : [row.visitSourceId]));
+  return [...ids].sort((a, b) => a - b);
+}
+
+/**
+ * Links the synced plans assigned in a Source Visit to that Visit once the EMR has it, when it
+ * is their Patient's. Returns the Source ids of the plans it linked.
+ */
+async function linkSourceVisitPlans(
+  tenantId: string,
+  visitSourceId: number,
+  visit: { id: number; patientId: number }
+): Promise<number[]> {
+  const linked = await db
+    .update(planTable)
+    .set({ assignedVisitId: visit.id, modifiedOn: new Date() })
+    .where(
+      and(
+        eq(planTable.tenantId, tenantId),
+        eq(planTable.sourceVisitId, visitSourceId),
+        eq(planTable.patientId, visit.patientId),
+        isNull(planTable.assignedVisitId),
+        eq(planTable.isDeleted, false)
+      )
+    )
+    .returning({ sourceId: planTable.sourceId });
+
+  return linked.flatMap((row) => (row.sourceId === null ? [] : [row.sourceId]));
 }
 
 /**
@@ -972,6 +1037,7 @@ export const treatmentSyncRepository = {
   findParkedWaitingFor,
   findSessionBySourceId,
   findPatientIdBySourceId,
+  linkSourceVisitPlans,
   linkSourceVisitSessions,
   findUnlinkedSourceVisitIds,
   findTreatmentsWithParkedSessions,

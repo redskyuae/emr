@@ -9366,7 +9366,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Assign Treatment to Patient',
         description:
-          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
+          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. When visitId is sent, the plan records that Visit as the one it was assigned in. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Patient')],
         requestBody: {
@@ -9379,6 +9379,7 @@ export const openApiDocument = {
                 sequencedWithExtraSessions: {
                   value: { treatmentId: 13, additionalSessions: 2 },
                 },
+                assignedInVisit: { value: { treatmentId: 12, totalSessions: 5, visitId: 5120 } },
               },
             },
           },
@@ -9398,6 +9399,7 @@ export const openApiDocument = {
                 totalSessions: 5,
                 status: 'PENDING',
                 completedSessions: 0,
+                assignedVisitId: 5120,
                 sessions: [
                   {
                     id: 901,
@@ -9448,18 +9450,45 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': responseRef('Forbidden'),
           '404': {
-            description: 'Patient or Treatment not found in the active Tenant.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Treatment not found',
-              errors: ['Treatment not found'],
-            }),
+            description:
+              'Patient or Treatment not found in the active Tenant, or the visitId names no Visit of this Patient.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  treatment: {
+                    value: { message: 'Treatment not found', errors: ['Treatment not found'] },
+                  },
+                  visit: { value: { message: 'Visit not found', errors: ['Visit not found'] } },
+                },
+              },
+            },
           },
           '409': {
-            description: 'The Patient is Provisional or the Treatment has no Session templates.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Patient must be registered before assigning a Treatment Plan.',
-              errors: ['Patient must be registered before assigning a Treatment Plan.'],
-            }),
+            description:
+              'The Patient is Provisional or inactive, the Treatment has no Session templates, or the Visit is no longer Checked In or In Consultation.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  provisional: {
+                    value: {
+                      message: 'Patient must be registered before assigning a Treatment Plan.',
+                      errors: ['Patient must be registered before assigning a Treatment Plan.'],
+                    },
+                  },
+                  closedVisit: {
+                    value: {
+                      message:
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      errors: [
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
           },
           '500': responseRef('InternalServerError'),
         },
@@ -14313,6 +14342,12 @@ export const openApiDocument = {
           totalSessions: { type: 'integer', minimum: 1 },
           status: { type: 'string', enum: ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'STOPPED'] },
           completedSessions: { type: 'integer', minimum: 0 },
+          assignedVisitId: {
+            type: ['integer', 'null'],
+            minimum: 1,
+            description:
+              'The Visit the plan was assigned in: from Assign Treatment Plan in a Visit, or from Treatment Sync once the EMR has the Source Visit. Null when assigned outside a Visit.',
+          },
           sessions: { type: 'array', items: schemaRef('PatientTreatmentPlanSession') },
         },
       },
@@ -14381,6 +14416,12 @@ export const openApiDocument = {
             maximum: 100,
             description:
               'Optional for Sequenced Treatments only. Appends this many Sessions using the final Session template during assignment.',
+          },
+          visitId: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              "Optional. The Checked In or In Consultation Visit of the same Patient the plan is assigned in; recorded as the plan's assignedVisitId, so the Visit still shows the plan after it closes.",
           },
         },
       },

@@ -29,6 +29,16 @@ describe('Patient Treatment Plan schema', () => {
       assignPatientTreatmentPlanRequestSchema.parse({ treatmentId: 2, additionalSessions: 2 })
     ).toEqual({ treatmentId: 2, additionalSessions: 2 });
     expect(
+      assignPatientTreatmentPlanRequestSchema.parse({
+        treatmentId: 2,
+        totalSessions: 5,
+        visitId: 7,
+      })
+    ).toEqual({ treatmentId: 2, totalSessions: 5, visitId: 7 });
+    expect(
+      assignPatientTreatmentPlanRequestSchema.safeParse({ treatmentId: 2, visitId: 0 }).success
+    ).toBe(false);
+    expect(
       assignPatientTreatmentPlanRequestSchema.safeParse({ treatmentId: 2, additionalSessions: 101 })
         .success
     ).toBe(false);

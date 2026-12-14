@@ -44,6 +44,7 @@ vi.mock('../repository/treatment-sync-repository', () => ({
     releaseSyncedSession: vi.fn(),
     findParkedWaitingFor: vi.fn(),
     findPatientIdBySourceId: vi.fn(),
+    linkSourceVisitPlans: vi.fn(),
     linkSourceVisitSessions: vi.fn(),
     findUnlinkedSourceVisitIds: vi.fn(),
     findTreatmentsWithParkedSessions: vi.fn(),
@@ -496,7 +497,7 @@ describe('linkSourceVisitSessionsCommand', () => {
     expect(repo.findVisitBySourceId).not.toHaveBeenCalled();
   });
 
-  it('should link the sessions completed in a Visit the EMR now has', async () => {
+  it('should link the plans assigned and sessions completed in a Visit the EMR now has', async () => {
     validateLink.mockReturnValue(ok({ visitSourceId: 15834 }));
     repo.findVisitBySourceId.mockResolvedValueOnce({ id: 70, patientId: 80 });
     repo.linkSourceVisitSessions.mockResolvedValue([501]);
@@ -506,6 +507,10 @@ describe('linkSourceVisitSessionsCommand', () => {
       data: [501],
     });
     expect(repo.linkSourceVisitSessions).toHaveBeenCalledWith('tenant-1', 15834, {
+      id: 70,
+      patientId: 80,
+    });
+    expect(repo.linkSourceVisitPlans).toHaveBeenCalledWith('tenant-1', 15834, {
       id: 70,
       patientId: 80,
     });
@@ -519,6 +524,7 @@ describe('linkSourceVisitSessionsCommand', () => {
       data: [],
     });
     expect(repo.linkSourceVisitSessions).not.toHaveBeenCalled();
+    expect(repo.linkSourceVisitPlans).not.toHaveBeenCalled();
   });
 });
 
@@ -556,6 +562,11 @@ describe('linkPatientSourceVisitSessionsCommand', () => {
     );
     expect(repo.findUnlinkedSourceVisitIds).toHaveBeenCalledWith('tenant-1', 80);
     expect(repo.linkSourceVisitSessions).toHaveBeenCalledTimes(2);
+    expect(repo.linkSourceVisitPlans).toHaveBeenCalledTimes(2);
+    expect(repo.linkSourceVisitPlans).toHaveBeenCalledWith('tenant-1', 902, {
+      id: 71,
+      patientId: 80,
+    });
     expect(repo.linkSourceVisitSessions).toHaveBeenCalledWith('tenant-1', 901, {
       id: 70,
       patientId: 80,

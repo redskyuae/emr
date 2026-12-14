@@ -49,10 +49,15 @@ export const patientTreatmentPlan = pgTable(
     legacyVisitId: text('legacy_visit_id'),
     legacyVisitNumber: text('legacy_visit_number'),
     importBatchId: text('import_batch_id'),
+    // The Visit the plan was assigned in: set when a plan is assigned from a Visit, and by
+    // Treatment Sync from the Source treatment's Visit once the EMR has that Visit.
+    assignedVisitId: integer('assigned_visit_id').references((): AnyPgColumn => visitTable.id),
     // Treatment Sync: the Source System treatment this plan mirrors, and the change it holds.
     sourceId: integer('source_id'),
     sourceVersion: integer('source_version'),
     sourceHash: varchar('source_hash', { length: 64 }),
+    // The Source Visit the treatment was assigned in, kept to link it when that Visit arrives.
+    sourceVisitId: integer('source_visit_id'),
   },
   (table) => ({
     totalSessionsCheck: check(
@@ -74,6 +79,10 @@ export const patientTreatmentPlan = pgTable(
     tenantTreatmentIdx: index('patient_treatment_plan_tenant_treatment_idx').on(
       table.tenantId,
       table.treatmentId
+    ),
+    tenantAssignedVisitIdx: index('patient_treatment_plan_tenant_assigned_visit_idx').on(
+      table.tenantId,
+      table.assignedVisitId
     ),
     tenantLegacySourceUniqueIdx: uniqueIndex('patient_treatment_plan_tenant_legacy_source_idx')
       .on(table.tenantId, table.legacySourceIdentity)

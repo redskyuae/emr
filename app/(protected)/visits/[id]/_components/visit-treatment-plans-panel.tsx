@@ -52,6 +52,7 @@ const SEGMENT_TONE: Record<ReturnType<typeof planSessionLabel>, string> = {
 function PlanCard({
   plan,
   visit,
+  eyebrow = 'Active Plan',
   canStartSession,
   canAddSessions,
   onAddSessions,
@@ -59,6 +60,7 @@ function PlanCard({
 }: {
   plan: PatientTreatmentPlan;
   visit: Visit;
+  eyebrow?: string;
   canStartSession: boolean;
   canAddSessions: boolean;
   onAddSessions: (planId: number) => void;
@@ -75,7 +77,7 @@ function PlanCard({
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <p className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-            Active Plan
+            {eyebrow}
           </p>
           <CardTitle className="text-lg">{plan.treatmentName}</CardTitle>
         </div>
@@ -243,28 +245,54 @@ function TreatmentPlansContent({
   );
   const activeVisit = visit.status === 'CHECKED_IN' || visit.status === 'IN_CONSULTATION';
 
-  // A closed Visit is a record of what happened then: show only the Plan Sessions it
-  // started or completed, not the Patient's Plans as they stand today.
+  // A closed Visit is a record of what happened then: show the Plans assigned in it and the
+  // Plan Sessions it started or completed, not every Plan of the Patient as it stands today.
   if (!activeVisit) {
+    const assigned = plans.filter((plan) => plan.assignedVisitId === visit.id);
     const delivered = visitProcedures(visit, plans).filter((procedure) =>
       procedure.key.startsWith('plan-')
     );
 
-    return delivered.length ? (
-      <div className="space-y-3">
-        <h3 className="text-base font-semibold">Treatment Plan Sessions this Visit</h3>
-        {delivered.map((procedure) => (
-          <VisitProcedureCard key={procedure.key} procedure={procedure} />
-        ))}
+    if (!assigned.length && !delivered.length) {
+      return (
+        <EmptyState
+          size="sm"
+          tone="blue"
+          title="No Treatment Plans"
+          icon={PiClipboardTextDuotone}
+          description="No Treatment Plan was assigned, and no Session delivered, in this Visit."
+        />
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        {assigned.length ? (
+          <div className="space-y-3">
+            <h3 className="text-base font-semibold">Treatment Plans assigned this Visit</h3>
+            {assigned.map((plan) => (
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                visit={visit}
+                eyebrow="Assigned this Visit"
+                canStartSession={false}
+                canAddSessions={false}
+                onAddSessions={onAddSessions}
+                onOpenSession={onOpenSession}
+              />
+            ))}
+          </div>
+        ) : null}
+        {delivered.length ? (
+          <div className="space-y-3">
+            <h3 className="text-base font-semibold">Treatment Plan Sessions this Visit</h3>
+            {delivered.map((procedure) => (
+              <VisitProcedureCard key={procedure.key} procedure={procedure} />
+            ))}
+          </div>
+        ) : null}
       </div>
-    ) : (
-      <EmptyState
-        size="sm"
-        tone="blue"
-        title="No Sessions delivered"
-        icon={PiClipboardTextDuotone}
-        description="No Treatment Plan Sessions were delivered in this Visit."
-      />
     );
   }
 

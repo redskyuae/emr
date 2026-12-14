@@ -66,6 +66,7 @@ describe('treatmentSyncMessageSchema', () => {
       data: {
         patientSourceId: 4512,
         mrn: 'DM1739',
+        visitSourceId: 15834,
         treatmentCode: 'ABH',
         treatmentName: 'Abhyanga',
         totalSessions: 7,
@@ -74,6 +75,12 @@ describe('treatmentSyncMessageSchema', () => {
         assignedAt: '2026-12-11T10:15:00',
       },
     });
+  });
+
+  it.each([null, undefined])('should read a visitSourceId of %s as no Visit', (visitSourceId) => {
+    expect(treatmentSyncMessageSchema.parse(record({ ...treatment, visitSourceId }))).toMatchObject(
+      { data: { visitSourceId: null } }
+    );
   });
 
   it('should accept a removal without data', () => {

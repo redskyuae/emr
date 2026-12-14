@@ -34,6 +34,7 @@ export type CatalogueAssignment = {
   treatmentId: number;
   totalSessions?: number;
   additionalSessions?: number;
+  visitId?: number;
 };
 
 export type PlanSessionBookingContext = {
@@ -87,6 +88,7 @@ const planColumns = {
   legacyVisitId: planTable.legacyVisitId,
   legacyVisitNumber: planTable.legacyVisitNumber,
   importBatchId: planTable.importBatchId,
+  assignedVisitId: planTable.assignedVisitId,
   createdOn: planTable.createdOn,
   modifiedOn: planTable.modifiedOn,
 };
@@ -540,6 +542,7 @@ async function createPlanFromTreatment(
       treatmentSourceIdentity: treatment.legacySourceIdentity,
       sessionStructure: treatment.sessionStructure,
       totalSessions,
+      assignedVisitId: input.visitId ?? null,
     })
     .returning({ id: planTable.id });
 

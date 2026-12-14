@@ -17,7 +17,7 @@ const mrnField = optionalText('mrn').refine(
   'mrn must be at most 20 characters.'
 );
 
-// Only the fields the EMR stores are validated. The Source System also sends visitSourceId,
+// Only the fields the EMR stores are validated. The Source System also sends
 // primaryVisitSourceId, startVisitSourceId, endVisitSourceId and detail; those are dropped so a
 // value the EMR never reads cannot reject a treatment.
 const sourceTreatmentSchema = z
@@ -25,6 +25,11 @@ const sourceTreatmentSchema = z
     {
       patientSourceId: sourceIdentifier('patientSourceId'),
       mrn: mrnField,
+      // The Source Visit the treatment was assigned in.
+      visitSourceId: sourceIdentifier('visitSourceId')
+        .nullable()
+        .optional()
+        .transform((value) => value ?? null),
       treatmentCode: optionalText('treatmentCode'),
       treatmentName: optionalText('treatmentName'),
       // 0 or empty means the treatment has no sessions: Treatment Sync skips it.
@@ -134,6 +139,9 @@ export type SyncedPlanValues = {
   statusOverride: 'STOPPED' | null;
   // When the Source System assigned it; a new plan is dated to it.
   assignedAt: Date | null;
+  // The Source Visit it was assigned in, and that Visit in the EMR when the EMR has it.
+  sourceVisitId: number | null;
+  assignedVisitId: number | null;
   // The templates new session rows copy; none when no Treatment master matched.
   templates: SessionTemplate[];
 };

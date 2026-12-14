@@ -143,10 +143,42 @@ describe('validateTreatmentSync', () => {
           statusOverride: null,
           // 10:00 in Kolkata (UTC+5:30).
           assignedAt: new Date('2026-12-11T04:30:00.000Z'),
+          sourceVisitId: null,
+          assignedVisitId: null,
         },
       },
     });
     expect(repo.findTreatment).toHaveBeenCalledWith('tenant-1', 'ABH', null);
+  });
+
+  it('should link the plan to the Visit it was assigned in when the EMR has it', async () => {
+    repo.findPatientIdBySourceId.mockResolvedValue(80);
+    repo.findTreatment.mockResolvedValue(undefined);
+    repo.findVisitBySourceId.mockResolvedValue({ id: 70, patientId: 80 });
+
+    expect(
+      await validateTreatmentSync(message({ ...treatmentData, visitSourceId: 15843 }), context)
+    ).toMatchObject({
+      success: true,
+      data: { action: 'create', values: { sourceVisitId: 15843, assignedVisitId: 70 } },
+    });
+    expect(repo.findVisitBySourceId).toHaveBeenCalledWith('tenant-1', 15843);
+  });
+
+  it("should keep the Source Visit unlinked when the EMR lacks it or it is another Patient's", async () => {
+    repo.findPatientIdBySourceId.mockResolvedValue(80);
+    repo.findTreatment.mockResolvedValue(undefined);
+
+    for (const visit of [undefined, { id: 70, patientId: 81 }]) {
+      repo.findVisitBySourceId.mockResolvedValue(visit);
+
+      expect(
+        await validateTreatmentSync(message({ ...treatmentData, visitSourceId: 15843 }), context)
+      ).toMatchObject({
+        success: true,
+        data: { values: { sourceVisitId: 15843, assignedVisitId: null } },
+      });
+    }
   });
 
   it('should keep the Source name and code, Repeatable, when no Treatment matches, and stop a Stopped plan', async () => {

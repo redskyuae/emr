@@ -46,10 +46,13 @@ const EMPTY: AssignTreatmentPlanFormValues = {
 export function AssignTreatmentPlanSheet({
   open,
   patientId,
+  visitId,
   onClose,
 }: {
   open: boolean;
   patientId: number;
+  // The Visit the plan is assigned in, recorded on the plan.
+  visitId: number;
   onClose: () => void;
 }) {
   const [search, setSearch] = useState('');
@@ -88,6 +91,7 @@ export function AssignTreatmentPlanSheet({
         patientId,
         request: {
           treatmentId: selectedTreatment.id,
+          visitId,
           ...(selectedTreatment.sessionStructure === 'REPEATABLE'
             ? { totalSessions: Number(values.totalSessions) }
             : { additionalSessions: Number(values.additionalSessions) }),

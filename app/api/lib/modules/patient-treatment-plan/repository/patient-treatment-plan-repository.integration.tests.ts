@@ -197,6 +197,35 @@ describe('Patient Treatment Plan repository', () => {
     ).resolves.toEqual([]);
   });
 
+  it('should record the Visit a plan is assigned in and return it with the plan', async () => {
+    const patient = await createPatient(tenantA, 'MRN-A');
+    const treatment = await createTreatment(tenantA, 'REPEATABLE', 'MASTER-R');
+    await createTemplate(tenantA, treatment.id, 1);
+    const visit = await createVisit(tenantA, patient.id, 'V-1');
+
+    const assigned = await patientTreatmentPlanRepository.assignTreatmentToPatient({
+      tenantId: tenantA,
+      patientId: patient.id,
+      treatmentId: treatment.id,
+      totalSessions: 2,
+      visitId: visit.id,
+    });
+    const outside = await patientTreatmentPlanRepository.assignTreatmentToPatient({
+      tenantId: tenantA,
+      patientId: patient.id,
+      treatmentId: treatment.id,
+      totalSessions: 2,
+    });
+
+    expect(assigned).toMatchObject({ assignedVisitId: visit.id });
+    expect(outside).toMatchObject({ assignedVisitId: null });
+    expect(
+      (await patientTreatmentPlanRepository.getCurrentByPatientId(patient.id, tenantA)).map(
+        (plan) => plan.assignedVisitId
+      )
+    ).toEqual(expect.arrayContaining([visit.id, null]));
+  });
+
   it('should return only current Tenant-scoped Plans with derived progress and snapshot availability', async () => {
     const patient = await createPatient(tenantA, 'MRN-A');
     const otherPatient = await createPatient(tenantA, 'MRN-B');
