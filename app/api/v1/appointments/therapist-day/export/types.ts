@@ -7,3 +7,7 @@ export type DownloadTherapistDayExportRequest = {
   /** The Therapists to include; none means every Therapist and the Appointments with none. */
   therapistIds?: number[];
 };
+
+// GET /api/v1/appointments/therapist-day/export responds with a file body, not JSON:
+// application/pdf for `format=pdf` and an .xlsx workbook for `format=excel`.
+export type DownloadTherapistDayExportResponse = ArrayBuffer;

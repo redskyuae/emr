@@ -6,6 +6,7 @@ import type { AppointmentExportFormat } from '@/app/api/lib/modules/appointment/
 import { createTherapistDayExport } from '@/app/api/lib/modules/appointment/export/therapist-day-export';
 import { getTherapistDayScheduleQuery } from '@/app/api/lib/modules/appointment/queries/get-therapist-day-schedule-query';
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
+import type { DownloadTherapistDayExportResponse } from './types';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +14,7 @@ function parseExportFormat(value: string | null): AppointmentExportFormat | null
   return value === 'excel' || value === 'pdf' ? value : null;
 }
 
-function responseBody(bytes: Uint8Array) {
+function responseBody(bytes: Uint8Array): DownloadTherapistDayExportResponse {
   const body = new Uint8Array(bytes.byteLength);
   body.set(bytes);
   return body.buffer;

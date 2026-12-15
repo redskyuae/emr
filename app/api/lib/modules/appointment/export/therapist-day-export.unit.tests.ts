@@ -254,6 +254,41 @@ describe('Therapist Day Schedule export', () => {
     ]);
   });
 
+  it('should name at most 12 picked Therapists in the PDF filter, while each keeps a section', async () => {
+    const therapists = Array.from({ length: 15 }, (_, index) => ({
+      id: index + 10,
+      name: `Therapist ${String(index + 1).padStart(2, '0')}`,
+    }));
+    await createTherapistDayExport('pdf', schedule({ therapists, appointments: [] }), brand);
+    const drawn = recordedPdfText().join('\n');
+
+    expect(drawn).toContain('Therapist 12 and 3 more (15 Therapists)');
+    expect(drawn).toContain('Therapist 15');
+  });
+
+  it('should size the Excel filter row to show every picked Therapist', async () => {
+    const therapists = Array.from({ length: 20 }, (_, index) => ({
+      id: index + 10,
+      name: `Therapist with a long name ${index + 1}`,
+    }));
+    const file = await createTherapistDayExport(
+      'excel',
+      schedule({ therapists, appointments: [] }),
+      brand
+    );
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+    const summary = workbook.getWorksheet('Summary');
+    const scheduleSheet = workbook.getWorksheet('Schedule');
+    const filter = String(summary?.getCell('B5').value);
+
+    expect(filter.split(', ')).toHaveLength(20);
+    // The Summary merges B:E (78 characters wide), the Schedule B:I (160).
+    expect(summary?.getRow(5).height).toBe(15 * Math.ceil(filter.length / 78));
+    expect(scheduleSheet?.getRow(5).height).toBe(15 * Math.ceil(filter.length / 160));
+    expect(summary?.getRow(5).height).toBeGreaterThan(15);
+  });
+
   it('should still write a workbook for an empty day', async () => {
     const file = await createTherapistDayExport('excel', schedule({ appointments: [] }), brand);
     const workbook = new Workbook();

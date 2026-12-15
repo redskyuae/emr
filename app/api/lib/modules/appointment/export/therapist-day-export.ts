@@ -175,10 +175,21 @@ function longDate(isoDate: string) {
   });
 }
 
-function therapistFilterSummary(schedule: TherapistDaySchedule) {
-  return schedule.therapists
-    ? schedule.therapists.map(({ name }) => name).join(', ')
-    : 'All Therapists';
+// The PDF filter detail names at most this many Therapists, so it always fits on the first page;
+// every picked Therapist still has a section of their own.
+const PDF_FILTER_NAMES = 12;
+// Excel's default row height, in points, for one line of 11pt text.
+const EXCEL_LINE_HEIGHT = 15;
+
+/** `All Therapists`, or the picked names, cut to `maxNames` with a count of the rest. */
+function therapistFilterSummary(schedule: TherapistDaySchedule, maxNames = Infinity) {
+  if (!schedule.therapists) return 'All Therapists';
+
+  const names = schedule.therapists.map(({ name }) => name);
+
+  if (names.length <= maxNames) return names.join(', ');
+
+  return `${names.slice(0, maxNames).join(', ')} and ${names.length - maxNames} more (${names.length} Therapists)`;
 }
 
 export function therapistDayExportFilename(format: AppointmentExportFormat, isoDate: string) {
@@ -206,7 +217,11 @@ async function createTherapistDayPdf(
       { label: 'Therapists', value: String(therapistCount) },
       { label: 'Appointments', value: String(schedule.appointments.length) },
       { label: 'Booked time', value: formatDuration(totalBookedMinutes(groups)) },
-      { label: 'Therapist filter', value: therapistFilterSummary(schedule), wide: true },
+      {
+        label: 'Therapist filter',
+        value: therapistFilterSummary(schedule, PDF_FILTER_NAMES),
+        wide: true,
+      },
     ],
     sections:
       groups.length > 0
@@ -260,8 +275,16 @@ async function createTherapistDayExcel(
     worksheet.getCell('A5').value = 'Therapist filter';
     worksheet.getCell('A5').font = { bold: true, color: { argb: EXCEL_MUTED } };
     worksheet.mergeCells(`B5:${lastColumn}5`);
-    worksheet.getCell('B5').value = therapistFilterSummary(schedule);
+    const filter = therapistFilterSummary(schedule);
+    worksheet.getCell('B5').value = filter;
     worksheet.getCell('B5').alignment = { wrapText: true, vertical: 'top' };
+    // Excel does not grow a merged cell's row to fit wrapped text, so size it from the merged
+    // width (in characters) to show every picked Therapist.
+    const mergedWidth = worksheet.columns
+      .slice(1)
+      .reduce((total, column) => total + (column.width ?? 10), 0);
+    worksheet.getRow(5).height =
+      EXCEL_LINE_HEIGHT * Math.max(1, Math.ceil(filter.length / mergedWidth));
     worksheet.headerFooter.oddFooter = footer;
     worksheet.headerFooter.evenFooter = footer;
   }

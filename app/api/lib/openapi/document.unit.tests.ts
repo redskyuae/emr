@@ -317,7 +317,12 @@ describe('OpenAPI Patient Treatment Plan contracts', () => {
       response.content['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
     ).toBeDefined();
     expect(JSON.stringify(operation.responses['400'])).toContain('Therapist 41 is Invalid.');
-    expect(operation.responses['409']).toBeDefined();
+    expect(JSON.stringify(operation.responses['409'])).toContain(
+      '"$ref":"#/components/schemas/ConflictError"'
+    );
+    expect(JSON.stringify(operation.responses['409'])).toContain(
+      'Download one Therapist at a time.'
+    );
   });
 });
 

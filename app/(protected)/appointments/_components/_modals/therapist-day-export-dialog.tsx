@@ -2,7 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CiFileOn, CiWarning } from 'react-icons/ci';
-import { PiFileXlsLight } from 'react-icons/pi';
+import { PiArrowsClockwiseLight, PiFileXlsLight } from 'react-icons/pi';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
@@ -74,6 +74,8 @@ export function TherapistDayExportDialog({
   const scope = useWatch({ control: form.control, name: 'scope' });
   const therapistsQuery = useTherapistsQuery({ page: 1, limit: 999 });
   const therapists = therapistsQuery.data?.data ?? [];
+  // Without the list nobody can be ticked; All Therapists still downloads, as it needs no list.
+  const lookupFailed = therapistsQuery.isError && !therapistsQuery.data;
   const exportMutation = useDownloadTherapistDayExport();
   const pendingFormat = exportMutation.isPending ? exportMutation.variables?.format : undefined;
 
@@ -93,6 +95,7 @@ export function TherapistDayExportDialog({
   }
 
   const isPending = exportMutation.isPending;
+  const cannotDownload = isPending || (scope === 'selected' && lookupFailed);
 
   return (
     <Dialog
@@ -144,7 +147,30 @@ export function TherapistDayExportDialog({
             )}
           />
 
-          {scope === 'selected' ? (
+          {scope === 'selected' && lookupFailed ? (
+            <Alert variant="destructive">
+              <CiWarning className="size-4" />
+              <AlertTitle>Could not load the Therapists</AlertTitle>
+              <AlertDescription>
+                <p>
+                  {`${getApiErrorMessage(therapistsQuery.error)} Try again, or choose All Therapists to download without picking.`}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={therapistsQuery.isFetching}
+                  onClick={() => void therapistsQuery.refetch()}
+                >
+                  <PiArrowsClockwiseLight className="size-4" aria-hidden="true" />
+                  {therapistsQuery.isFetching ? 'Retrying...' : 'Retry'}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {scope === 'selected' && !lookupFailed ? (
             <Controller
               control={form.control}
               name="therapistIds"
@@ -241,7 +267,7 @@ export function TherapistDayExportDialog({
             <Button
               type="button"
               variant="outline"
-              disabled={isPending}
+              disabled={cannotDownload}
               aria-busy={pendingFormat === 'excel'}
               onClick={form.handleSubmit((values) => download('excel', values))}
             >
@@ -250,7 +276,7 @@ export function TherapistDayExportDialog({
             </Button>
             <Button
               type="button"
-              disabled={isPending}
+              disabled={cannotDownload}
               aria-busy={pendingFormat === 'pdf'}
               onClick={form.handleSubmit((values) => download('pdf', values))}
             >

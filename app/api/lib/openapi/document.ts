@@ -6511,11 +6511,30 @@ export const openApiDocument = {
           '403': permissionForbiddenResponse('appointment:export'),
           '409': {
             description:
-              'The day has more Appointments than the server export limit. Pick fewer Therapists before retrying.',
-            content: jsonContent(schemaRef('ErrorResponse'), {
-              message: 'Conflict',
-              errors: ['Too many Appointments to export (1000). Narrow the filters.'],
-            }),
+              'More than 999 Appointments would be read. Unless exactly one Therapist is picked, the whole day is counted, so picking fewer Therapists does not help: download one Therapist at a time.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  wholeDay: {
+                    summary: 'All Therapists, or several picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: [
+                        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+                      ],
+                    },
+                  },
+                  oneTherapist: {
+                    summary: 'One Therapist picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: ['Too many Appointments for this Therapist to export (1000).'],
+                    },
+                  },
+                },
+              },
+            },
           },
           '500': responseRef('InternalServerError'),
         },

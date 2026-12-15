@@ -125,7 +125,9 @@ describe('Therapist Day Schedule export route', () => {
   it('should return a conflict when the day is too large to export', async () => {
     getSchedule.mockResolvedValue({
       success: false,
-      errors: ['Too many Appointments to export (1000). Narrow the filters.'],
+      errors: [
+        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+      ],
       status: StatusCodes.CONFLICT,
     });
 
@@ -134,7 +136,9 @@ describe('Therapist Day Schedule export route', () => {
     expect(response.status).toBe(StatusCodes.CONFLICT);
     await expect(response.json()).resolves.toEqual({
       message: 'Conflict',
-      errors: ['Too many Appointments to export (1000). Narrow the filters.'],
+      errors: [
+        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+      ],
     });
     expect(createExport).not.toHaveBeenCalled();
   });

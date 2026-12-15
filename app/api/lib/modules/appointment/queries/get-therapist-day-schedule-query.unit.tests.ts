@@ -101,16 +101,32 @@ describe('getTherapistDayScheduleQuery', () => {
     });
   });
 
-  it('should refuse a day with more Appointments than one read holds', async () => {
+  it('should refuse a day with more Appointments than one read holds, advising one Therapist at a time', async () => {
     validate.mockResolvedValue({
       success: true,
-      data: { slotDate: '2026-12-16', tenantId: 'tenant-1' },
+      data: { slotDate: '2026-12-16', tenantId: 'tenant-1', therapists: [SHANTHI, ARJUN] },
     });
     repo.getAppointments.mockResolvedValue({ data: day, total: 1_000 });
 
     await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
       success: false,
-      errors: ['Too many Appointments to export (1000). Narrow the filters.'],
+      errors: [
+        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+      ],
+      status: StatusCodes.CONFLICT,
+    });
+  });
+
+  it('should refuse a single Therapist with more Appointments than one read holds', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { slotDate: '2026-12-16', tenantId: 'tenant-1', therapists: [SHANTHI] },
+    });
+    repo.getAppointments.mockResolvedValue({ data: [day[0]], total: 1_000 });
+
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+      success: false,
+      errors: ['Too many Appointments for this Therapist to export (1000).'],
       status: StatusCodes.CONFLICT,
     });
   });

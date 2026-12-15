@@ -39,10 +39,16 @@ export async function getTherapistDayScheduleQuery(
     limit: SCHEDULE_LIMIT,
   });
 
+  // Only a single Therapist narrows the read, so the limit counts the whole day otherwise, and
+  // picking fewer (but more than one) Therapists cannot bring it down.
   if (total > data.length) {
     return {
       success: false,
-      errors: [`Too many Appointments to export (${total}). Narrow the filters.`],
+      errors: [
+        therapists?.length === 1
+          ? `Too many Appointments for this Therapist to export (${total}).`
+          : `Too many Appointments on this day to export (${total}). Download one Therapist at a time.`,
+      ],
       status: StatusCodes.CONFLICT,
     };
   }
