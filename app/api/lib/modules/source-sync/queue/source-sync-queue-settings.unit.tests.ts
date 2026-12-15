@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { readSourceSyncQueueSettings } from './source-sync-queue-settings';
+import {
+  readSourceSyncQueueSettings,
+  readSourceSyncWebhookSettings,
+} from './source-sync-queue-settings';
 
 const env = {
   ABLY_API_KEY: 'FPp9mA.key1:not-a-real-secret',
@@ -49,5 +52,33 @@ describe('readSourceSyncQueueSettings', () => {
     expect(() => readSourceSyncQueueSettings({ ...env, ABLY_API_KEY: 'FPp9mA.key1' })).toThrow(
       'ABLY_API_KEY must look like <appId>.<keyId>:<secret>'
     );
+  });
+});
+
+describe('readSourceSyncWebhookSettings', () => {
+  const webhookEnv = {
+    ABLY_API_KEY: 'FPp9mA.key1:not-a-real-secret',
+    SOURCE_SYNC_TENANT_ID: 'tenant-1',
+  };
+
+  it('should read the Tenant and the signing key without needing a queue', () => {
+    expect(readSourceSyncWebhookSettings(webhookEnv)).toEqual({
+      tenantId: 'tenant-1',
+      clientFilter: undefined,
+      logPayload: false,
+      signingKey: { name: 'FPp9mA.key1', secret: 'not-a-real-secret' },
+    });
+  });
+
+  it.each(['SOURCE_SYNC_TENANT_ID', 'ABLY_API_KEY'])('should name a missing %s', (name) => {
+    expect(() => readSourceSyncWebhookSettings({ ...webhookEnv, [name]: ' ' })).toThrow(
+      `${name} is required`
+    );
+  });
+
+  it('should refuse a malformed key without repeating it', () => {
+    expect(() =>
+      readSourceSyncWebhookSettings({ ...webhookEnv, ABLY_API_KEY: 'no-separator' })
+    ).toThrow('ABLY_API_KEY must look like <appId>.<keyId>:<secret>');
   });
 });

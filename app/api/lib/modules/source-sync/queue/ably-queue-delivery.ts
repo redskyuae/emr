@@ -1,6 +1,9 @@
 import { Message, type InboundMessage } from '@ably/pubsub-server';
 
-/** The parts of an AMQP delivery from an Ably Queue that the decoder reads. */
+/**
+ * The parts of an Ably delivery the decoder reads: an AMQP delivery from an Ably Queue, or an
+ * Ably webhook request's raw body and headers.
+ */
 type QueueDelivery = {
   content: Buffer;
   properties: { headers?: Record<string, unknown> };
@@ -16,6 +19,9 @@ type QueuedChannelMessage = {
 
 type DecodedDelivery =
   { success: true; messages: QueuedChannelMessage[] } | { success: false; error: string };
+
+/** How a decode error names what it could not read. */
+type Carrier = 'Queue delivery' | 'Webhook request';
 
 /** What to tell the queue about a delivery once every message in it has been handled. */
 type Settlement = 'ack' | 'dead-letter' | 'requeue';
@@ -49,22 +55,35 @@ const ABLY_QUEUE_SOURCES = new Set([
   'channel.occupancy',
 ]);
 
-function notChannelMessage(source: unknown): DecodedDelivery {
+function notChannelMessage(source: unknown, carrier: Carrier): DecodedDelivery {
   const named =
     typeof source === 'string' && ABLY_QUEUE_SOURCES.has(source)
       ? source
       : 'an unrecognised source';
 
-  return { success: false, error: `Queue delivery from ${named} is not a channel message.` };
+  return { success: false, error: `${carrier} from ${named} is not a channel message.` };
 }
 
-export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<DecodedDelivery> {
+function undecodable(error: unknown, carrier: Carrier): DecodedDelivery {
+  // The error's type only: a parse error's message quotes the content it failed on.
+  const type = error instanceof Error ? error.name : typeof error;
+  return { success: false, error: `${carrier} could not be decoded (${type}).` };
+}
+
+export function decodeAblyQueueDelivery(delivery: QueueDelivery) {
+  return decodeAblyDelivery(delivery, 'Queue delivery');
+}
+
+async function decodeAblyDelivery(
+  delivery: QueueDelivery,
+  carrier: Carrier
+): Promise<DecodedDelivery> {
   const source = header(delivery, 'x-ably-envelope-source');
 
   try {
     if (source !== undefined) {
       if (source !== 'channel.message') {
-        return notChannelMessage(source);
+        return notChannelMessage(source, carrier);
       }
 
       const message = await Message.fromEncoded({
@@ -81,11 +100,11 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
     const envelope: unknown = JSON.parse(delivery.content.toString('utf8'));
 
     if (!isRecord(envelope) || !Array.isArray(envelope.messages)) {
-      return { success: false, error: 'Queue delivery is not an Ably message envelope.' };
+      return { success: false, error: `${carrier} is not an Ably message envelope.` };
     }
 
     if (envelope.source !== 'channel.message') {
-      return notChannelMessage(envelope.source);
+      return notChannelMessage(envelope.source, carrier);
     }
 
     const messages = await Message.fromEncodedArray(envelope.messages);
@@ -93,9 +112,48 @@ export async function decodeAblyQueueDelivery(delivery: QueueDelivery): Promise<
 
     return { success: true, messages: messages.map((message) => ({ ...pick(message), channel })) };
   } catch (error) {
-    // The error's type only: a parse error's message quotes the content it failed on.
-    const type = error instanceof Error ? error.name : typeof error;
-    return { success: false, error: `Queue delivery could not be decoded (${type}).` };
+    return undecodable(error, carrier);
+  }
+}
+
+/**
+ * Reads an Ably webhook request in any format a webhook rule can send: a batch (`items`, each
+ * holding its channel's `messages` in `data`), a single enveloped request, or the message data
+ * itself with `X-Ably-*` headers. The last two are the shapes an Ably Queue rule produces too.
+ */
+export async function decodeAblyWebhookRequest(request: QueueDelivery): Promise<DecodedDelivery> {
+  if (header(request, 'x-ably-envelope-source') !== undefined) {
+    return decodeAblyDelivery(request, 'Webhook request');
+  }
+
+  try {
+    const body: unknown = JSON.parse(request.content.toString('utf8'));
+
+    if (!isRecord(body) || !Array.isArray(body.items)) {
+      return decodeAblyDelivery(request, 'Webhook request');
+    }
+
+    const decoded: QueuedChannelMessage[] = [];
+
+    for (const item of body.items) {
+      const data = isRecord(item) && isRecord(item.data) ? item.data : null;
+
+      if (!data || !Array.isArray(data.messages)) {
+        return { success: false, error: 'Webhook request is not an Ably message envelope.' };
+      }
+
+      if (item.source !== 'channel.message') {
+        return notChannelMessage(item.source, 'Webhook request');
+      }
+
+      const messages = await Message.fromEncodedArray(data.messages);
+      const channel = typeof data.channelId === 'string' ? data.channelId : null;
+      decoded.push(...messages.map((message) => ({ ...pick(message), channel })));
+    }
+
+    return { success: true, messages: decoded };
+  } catch (error) {
+    return undecodable(error, 'Webhook request');
   }
 }
 
