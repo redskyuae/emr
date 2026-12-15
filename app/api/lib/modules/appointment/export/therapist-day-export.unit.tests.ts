@@ -283,10 +283,59 @@ describe('Therapist Day Schedule export', () => {
     const filter = String(summary?.getCell('B5').value);
 
     expect(filter.split(', ')).toHaveLength(20);
-    // The Summary merges B:E (78 characters wide), the Schedule B:I (160).
-    expect(summary?.getRow(5).height).toBe(15 * Math.ceil(filter.length / 78));
-    expect(scheduleSheet?.getRow(5).height).toBe(15 * Math.ceil(filter.length / 160));
-    expect(summary?.getRow(5).height).toBeGreaterThan(15);
+    // The Summary merges B:E (78 wide), the Schedule B:I (160); each line is taken to hold 80%
+    // of that in characters, wrapped at word boundaries, so the row is never shorter than needed.
+    expect(summary?.getRow(5).height).toBeGreaterThanOrEqual(15 * Math.ceil(filter.length / 62));
+    expect(scheduleSheet?.getRow(5).height).toBeGreaterThanOrEqual(
+      15 * Math.ceil(filter.length / 128)
+    );
+    expect(summary?.getRow(5).height).toBeGreaterThan(scheduleSheet?.getRow(5).height ?? 0);
+  });
+
+  it('should give one picked Therapist a one-line filter row', async () => {
+    const file = await createTherapistDayExport(
+      'excel',
+      schedule({ therapists: [SHANTHI], appointments: [] }),
+      brand
+    );
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+
+    expect(workbook.getWorksheet('Summary')?.getRow(5).height).toBe(15);
+  });
+
+  it('should keep a Therapist name with line breaks on one line in the PDF filter and heading', async () => {
+    const broken = { id: 9, name: `Bindu${'\nX'.repeat(49)}` };
+    await createTherapistDayExport(
+      'pdf',
+      schedule({ therapists: [broken], appointments: [] }),
+      brand
+    );
+    const drawn = recordedPdfText();
+    const flattened = `Bindu${' X'.repeat(49)}`;
+
+    expect(drawn.some((line) => line.includes('\n'))).toBe(false);
+    // The section heading keeps the whole name, on one line.
+    expect(drawn).toContain(flattened);
+    // The filter detail cuts each name to 60 characters.
+    expect(drawn).toContain(`${flattened.slice(0, 59).trimEnd()}…`);
+  });
+
+  it('should collapse line breaks in Therapist names in the Excel sheets', async () => {
+    const file = await createTherapistDayExport(
+      'excel',
+      schedule({
+        therapists: [{ id: 1, name: 'Shanthi\nMenon' }],
+        appointments: [appointment({ therapist: { id: 1, name: 'Shanthi\nMenon' } })],
+      }),
+      brand
+    );
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+
+    expect(workbook.getWorksheet('Summary')?.getCell('B5').value).toBe('Shanthi Menon');
+    expect(workbook.getWorksheet('Summary')?.getCell('A8').value).toBe('Shanthi Menon');
+    expect(workbook.getWorksheet('Schedule')?.getCell('A8').value).toBe('Shanthi Menon');
   });
 
   it('should still write a workbook for an empty day', async () => {

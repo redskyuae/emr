@@ -140,6 +140,10 @@ export function buildTherapistDayGroups(schedule: TherapistDaySchedule): Therapi
   }
 
   const groups = [...byTherapist.values()]
+    .map(({ therapist, items }) => ({
+      therapist: { ...therapist, name: singleLine(therapist.name) },
+      items,
+    }))
     .sort((left, right) => left.therapist.name.localeCompare(right.therapist.name))
     .map(({ therapist, items }) => toGroup(therapist, items));
 
@@ -178,18 +182,57 @@ function longDate(isoDate: string) {
 // The PDF filter detail names at most this many Therapists, so it always fits on the first page;
 // every picked Therapist still has a section of their own.
 const PDF_FILTER_NAMES = 12;
+// ...and at most this many characters of each, so 12 names stay within a few lines.
+const PDF_FILTER_NAME_LENGTH = 60;
 // Excel's default row height, in points, for one line of 11pt text.
 const EXCEL_LINE_HEIGHT = 15;
+// A column's width counts default-font digits; names are wider on average, so a merged cell holds
+// fewer characters a line than its width. Underestimating only leaves spare space in the row.
+const EXCEL_CHARACTERS_PER_WIDTH = 0.8;
+
+/** A name on one line: a line break or run of spaces in it becomes one space. */
+function singleLine(value: string) {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function shortened(value: string, maxLength: number) {
+  return value.length > maxLength ? `${value.slice(0, maxLength - 1).trimEnd()}…` : value;
+}
 
 /** `All Therapists`, or the picked names, cut to `maxNames` with a count of the rest. */
-function therapistFilterSummary(schedule: TherapistDaySchedule, maxNames = Infinity) {
+function therapistFilterSummary(
+  schedule: TherapistDaySchedule,
+  { maxNames = Infinity, maxNameLength = Infinity } = {}
+) {
   if (!schedule.therapists) return 'All Therapists';
 
-  const names = schedule.therapists.map(({ name }) => name);
+  const names = schedule.therapists.map(({ name }) => shortened(singleLine(name), maxNameLength));
 
   if (names.length <= maxNames) return names.join(', ');
 
   return `${names.slice(0, maxNames).join(', ')} and ${names.length - maxNames} more (${names.length} Therapists)`;
+}
+
+/** How many lines `text` takes when word-wrapped at `lineLength` characters. */
+function wrappedLineCount(text: string, lineLength: number) {
+  let lines = 1;
+  let used = 0;
+
+  for (const word of text.split(' ')) {
+    const needed = used === 0 ? word.length : used + 1 + word.length;
+
+    if (needed <= lineLength) {
+      used = needed;
+      continue;
+    }
+
+    // The word starts a new line, and a word longer than a line breaks across several.
+    lines += used === 0 ? 0 : 1;
+    lines += Math.max(0, Math.ceil(word.length / lineLength) - 1);
+    used = word.length % lineLength || lineLength;
+  }
+
+  return lines;
 }
 
 export function therapistDayExportFilename(format: AppointmentExportFormat, isoDate: string) {
@@ -219,7 +262,10 @@ async function createTherapistDayPdf(
       { label: 'Booked time', value: formatDuration(totalBookedMinutes(groups)) },
       {
         label: 'Therapist filter',
-        value: therapistFilterSummary(schedule, PDF_FILTER_NAMES),
+        value: therapistFilterSummary(schedule, {
+          maxNames: PDF_FILTER_NAMES,
+          maxNameLength: PDF_FILTER_NAME_LENGTH,
+        }),
         wide: true,
       },
     ],
@@ -279,12 +325,12 @@ async function createTherapistDayExcel(
     worksheet.getCell('B5').value = filter;
     worksheet.getCell('B5').alignment = { wrapText: true, vertical: 'top' };
     // Excel does not grow a merged cell's row to fit wrapped text, so size it from the merged
-    // width (in characters) to show every picked Therapist.
+    // width to show every picked Therapist, erring towards a taller row.
     const mergedWidth = worksheet.columns
       .slice(1)
       .reduce((total, column) => total + (column.width ?? 10), 0);
-    worksheet.getRow(5).height =
-      EXCEL_LINE_HEIGHT * Math.max(1, Math.ceil(filter.length / mergedWidth));
+    const lineLength = Math.floor(mergedWidth * EXCEL_CHARACTERS_PER_WIDTH);
+    worksheet.getRow(5).height = EXCEL_LINE_HEIGHT * wrappedLineCount(filter, lineLength);
     worksheet.headerFooter.oddFooter = footer;
     worksheet.headerFooter.evenFooter = footer;
   }
