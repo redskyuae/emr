@@ -302,6 +302,23 @@ describe('OpenAPI Patient Treatment Plan contracts', () => {
     ).toBeDefined();
     expect(operation.responses['409']).toBeDefined();
   });
+
+  it('should document the Therapist Day Schedule download with its Therapist filter', () => {
+    const operation = openApiDocument.paths['/api/v1/appointments/therapist-day/export'].get;
+    const response = operation.responses['200'] as { content: Record<string, unknown> };
+
+    expect(operation.parameters).toEqual([
+      expect.objectContaining({ name: 'format', in: 'query', required: true }),
+      expect.objectContaining({ name: 'slotDate', in: 'query', required: true }),
+      expect.objectContaining({ name: 'therapistId', in: 'query', required: false, explode: true }),
+    ]);
+    expect(response.content['application/pdf']).toBeDefined();
+    expect(
+      response.content['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+    ).toBeDefined();
+    expect(JSON.stringify(operation.responses['400'])).toContain('Therapist 41 is Invalid.');
+    expect(operation.responses['409']).toBeDefined();
+  });
 });
 
 describe('OpenAPI Therapist Schedule contracts', () => {
@@ -473,6 +490,7 @@ describe('OpenAPI feature permission contracts', () => {
     ['/api/v1/appointments/{id}/cancel', 'post', 'appointment:cancel'],
     ['/api/v1/appointments/{id}/reschedule', 'post', 'appointment:reschedule'],
     ['/api/v1/appointments/export', 'get', 'appointment:export'],
+    ['/api/v1/appointments/therapist-day/export', 'get', 'appointment:export'],
     ['/api/v1/doctor-slots', 'get', 'doctor-slot:read'],
   ])('should document %s %s as requiring %s', (path, method, permission) => {
     const paths = openApiDocument.paths as Record<string, Record<string, unknown>>;

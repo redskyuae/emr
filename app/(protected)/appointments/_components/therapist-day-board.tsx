@@ -20,6 +20,14 @@ import {
   PiUsersThreeLight,
 } from 'react-icons/pi';
 
+import {
+  appointmentServiceLabel,
+  appointmentTimeRange,
+  formatBookingTime,
+  formatClockTime,
+  formatDuration,
+  patientFullName,
+} from '@/app/api/lib/modules/appointment/appointment-schedule-time';
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
@@ -30,13 +38,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import {
   DAY_ROW_MINUTES,
-  appointmentServiceLabel,
-  appointmentTimeRange,
   buildTherapistDayBoard,
-  formatBookingTime,
-  formatClockTime,
-  formatDuration,
-  patientFullName,
   dayRowStarts,
   type TherapistDayColumn,
 } from '../_utils/therapist-day-board';

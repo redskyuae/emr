@@ -1,0 +1,269 @@
+import { Buffer } from 'node:buffer';
+
+import { Workbook } from 'exceljs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { clearRecordedPdfText, recordedPdfText } from '@/test/pdf/recorded-pdf-text';
+import type { TherapistDaySchedule } from '../queries/get-therapist-day-schedule-query';
+import type { Appointment } from '../schemas/appointment-schema';
+import {
+  buildTherapistDayGroups,
+  createTherapistDayExport,
+  therapistDayExportFilename,
+} from './therapist-day-export';
+
+vi.mock('jspdf', async (importOriginal) =>
+  (await import('@/test/pdf/recorded-pdf-text')).withRecordedText(await importOriginal())
+);
+
+const SHANTHI = { id: 1, name: 'Shanthi' };
+const ARJUN = { id: 2, name: 'Arjun' };
+const brand = { organizationName: 'Dhathri Gram', organizationSubtitle: 'Ayurveda Medical Centre' };
+
+function appointment(overrides: Partial<Appointment> = {}): Appointment {
+  return {
+    id: 1,
+    tenantId: 'tenant-test',
+    cancelledAt: null,
+    remarks: null,
+    rescheduleReason: null,
+    rotaName: null,
+    doctorRotaId: null,
+    roomId: null,
+    bookingNumber: 'APT-1001',
+    bookingPath: 'PROCEDURE',
+    slotDate: '2026-12-16',
+    startTime: '09:00',
+    endTime: '09:30',
+    createdOn: new Date('2026-12-15T09:00:00Z'),
+    slots: [],
+    patient: {
+      id: 7,
+      firstName: 'Meera',
+      lastName: 'Nair',
+      mrn: 'MRN-1007',
+      phone: '0555941937',
+      registrationStatus: 'registered',
+    },
+    doctor: null,
+    therapist: SHANTHI,
+    appointmentType: null,
+    appointmentMode: null,
+    appointmentReason: null,
+    appointmentCancelledReason: null,
+    appointmentStatus: { id: 2, code: 'CNF', category: 'confirmed', name: 'Confirmed' },
+    treatment: { id: 3, name: 'Abhyanga', code: 'ABH' },
+    treatmentSession: null,
+    ...overrides,
+  };
+}
+
+function schedule(overrides: Partial<TherapistDaySchedule> = {}): TherapistDaySchedule {
+  return {
+    slotDate: '2026-12-16',
+    appointments: [
+      appointment({ id: 1, startTime: '14:00', endTime: '15:00', bookingNumber: 'APT-1003' }),
+      appointment({ id: 2, therapist: ARJUN, bookingNumber: 'APT-1002' }),
+      appointment({ id: 3, startTime: '10:00', endTime: '10:45', bookingNumber: 'APT-1001' }),
+      appointment({
+        id: 4,
+        therapist: null,
+        startTime: null,
+        endTime: null,
+        slots: [{ slotTime: '11:00', status: 'Booked' }],
+        bookingNumber: 'APT-1004',
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+describe('buildTherapistDayGroups', () => {
+  it('should group by Therapist in name order with No Therapist last, each in time order', () => {
+    const groups = buildTherapistDayGroups(schedule());
+
+    expect(groups.map(({ therapist }) => therapist?.name ?? null)).toEqual([
+      'Arjun',
+      'Shanthi',
+      null,
+    ]);
+    expect(groups[1].rows.map(({ Booking }) => Booking)).toEqual(['APT-1001', 'APT-1003']);
+    expect(groups[1]).toMatchObject({ bookedMinutes: 105, firstStart: 600, lastEnd: 900 });
+  });
+
+  it('should write each booking the way the board reads it', () => {
+    const [arjun, , unassigned] = buildTherapistDayGroups(schedule());
+
+    expect(arjun.rows[0]).toEqual({
+      Time: '9:00 AM – 9:30 AM',
+      Duration: '30 min',
+      Patient: 'Meera Nair',
+      MRN: 'MRN-1007',
+      Phone: '0555941937',
+      Service: 'Abhyanga',
+      Booking: 'APT-1002',
+      Status: 'Confirmed',
+    });
+    expect(unassigned.rows[0]).toMatchObject({
+      Time: '11:00 AM – end not recorded',
+      Duration: '—',
+    });
+    expect(unassigned).toMatchObject({ bookedMinutes: 0, firstStart: 660, lastEnd: null });
+  });
+
+  it('should keep every picked Therapist, even with nothing booked, and no unassigned group', () => {
+    const groups = buildTherapistDayGroups(
+      schedule({
+        therapists: [SHANTHI, { id: 9, name: 'Bindu' }],
+        appointments: [appointment({ id: 1 }), appointment({ id: 2, therapist: null })],
+      })
+    );
+
+    expect(groups.map(({ therapist }) => therapist?.name)).toEqual(['Bindu', 'Shanthi']);
+    expect(groups[0]).toMatchObject({
+      rows: [],
+      bookedMinutes: 0,
+      firstStart: null,
+      lastEnd: null,
+    });
+  });
+
+  it('should put bookings with no time last', () => {
+    const groups = buildTherapistDayGroups(
+      schedule({
+        appointments: [
+          appointment({ id: 1, startTime: null, endTime: null, bookingNumber: 'APT-1009' }),
+          appointment({ id: 2, bookingNumber: 'APT-1002' }),
+        ],
+      })
+    );
+
+    expect(groups[0].rows.map(({ Booking, Time }) => [Booking, Time])).toEqual([
+      ['APT-1002', '9:00 AM – 9:30 AM'],
+      ['APT-1009', 'Time not recorded'],
+    ]);
+    expect(groups[0].lastEnd).toBeNull();
+  });
+});
+
+describe('Therapist Day Schedule export', () => {
+  beforeEach(() => {
+    clearRecordedPdfText();
+  });
+
+  it('should name the file after the day', () => {
+    expect(therapistDayExportFilename('excel', '2026-12-16')).toBe(
+      'therapist-day-schedule-2026-12-16.xlsx'
+    );
+    expect(therapistDayExportFilename('pdf', '2026-12-16')).toBe(
+      'therapist-day-schedule-2026-12-16.pdf'
+    );
+  });
+
+  it('should write a PDF with a section per Therapist and its day summary', async () => {
+    const file = await createTherapistDayExport('pdf', schedule(), brand);
+    const drawn = recordedPdfText();
+
+    expect(file.contentType).toBe('application/pdf');
+    expect(file.filename).toBe('therapist-day-schedule-2026-12-16.pdf');
+    expect(Buffer.from(file.body).subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(drawn).toEqual(
+      expect.arrayContaining([
+        'Therapist Day Schedule',
+        'Wednesday, 16 December 2026',
+        'All Therapists',
+        'Arjun',
+        'Shanthi',
+        'No Therapist assigned',
+        '2 Appointments · 1 h 45 min booked · 10:00 AM – 3:00 PM',
+        '1 Appointment · from 11:00 AM',
+        'APT-1003',
+        'Confidential · Dhathri Gram · Ayurveda Medical Centre',
+      ])
+    );
+  });
+
+  it('should list the picked Therapists as the filter and say when one has nothing booked', async () => {
+    await createTherapistDayExport(
+      'pdf',
+      schedule({ therapists: [{ id: 9, name: 'Bindu' }], appointments: [] }),
+      brand
+    );
+
+    expect(recordedPdfText()).toEqual(
+      expect.arrayContaining(['Bindu', '0 Appointments', 'No Appointments booked on this day.'])
+    );
+  });
+
+  it('should write an Excel workbook with a Summary and the whole Schedule', async () => {
+    const file = await createTherapistDayExport(
+      'excel',
+      schedule({ therapists: [SHANTHI, ARJUN], appointments: schedule().appointments.slice(0, 3) }),
+      brand
+    );
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+    const summary = workbook.getWorksheet('Summary');
+    const scheduleSheet = workbook.getWorksheet('Schedule');
+
+    expect(file).toMatchObject({
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      filename: 'therapist-day-schedule-2026-12-16.xlsx',
+    });
+    expect(summary?.getCell('A1').value).toBe('Dhathri Gram');
+    expect(summary?.getCell('A2').value).toBe('Ayurveda Medical Centre · Therapist Day Schedule');
+    expect(summary?.getCell('B4').value).toBe('Wednesday, 16 December 2026');
+    expect(summary?.getCell('B5').value).toBe('Shanthi, Arjun');
+    expect(summary?.getRow(8).values).toEqual([
+      undefined,
+      'Arjun',
+      1,
+      '30 min',
+      '9:00 AM',
+      '9:30 AM',
+    ]);
+    expect(summary?.getRow(9).values).toEqual([
+      undefined,
+      'Shanthi',
+      2,
+      '1 h 45 min',
+      '10:00 AM',
+      '3:00 PM',
+    ]);
+    expect(scheduleSheet?.getRow(7).values).toEqual([
+      undefined,
+      'Therapist',
+      'Time',
+      'Duration',
+      'Patient',
+      'MRN',
+      'Phone',
+      'Service',
+      'Booking',
+      'Status',
+    ]);
+    expect(
+      [8, 9, 10].map((row) => [
+        scheduleSheet?.getCell(row, 1).value,
+        scheduleSheet?.getCell(row, 8).value,
+      ])
+    ).toEqual([
+      ['Arjun', 'APT-1002'],
+      ['Shanthi', 'APT-1001'],
+      ['Shanthi', 'APT-1003'],
+    ]);
+  });
+
+  it('should still write a workbook for an empty day', async () => {
+    const file = await createTherapistDayExport('excel', schedule({ appointments: [] }), brand);
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+
+    expect(workbook.getWorksheet('Summary')?.getCell('A8').value).toBe(
+      'No Appointments booked on this day.'
+    );
+    expect(workbook.getWorksheet('Schedule')?.getCell('A8').value).toBe(
+      'No Appointments booked on this day.'
+    );
+  });
+});
