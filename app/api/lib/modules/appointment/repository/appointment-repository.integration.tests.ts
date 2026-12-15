@@ -1494,6 +1494,41 @@ describe('Appointment repository', () => {
     });
   });
 
+  it('should give a provisional patient the next MRN that no Patient holds, deleted ones included', async () => {
+    const fixtures = await createFixtures();
+    await db.insert(patientTable).values({
+      tenantId: fixtures.tenantId,
+      mrn: 'mrn-1001',
+      firstName: 'Ravi',
+      lastName: 'Nair',
+      phone: '9000000099',
+      isDeleted: true,
+    });
+
+    const result = await appointmentRepository.createAppointment(
+      appointmentData(fixtures, {
+        patientId: undefined,
+        provisionalPatient: { firstName: 'Priya', lastName: 'Menon', phone: '9000000001' },
+        slotTimes: ['09:30'],
+      })
+    );
+
+    if (!result.success) {
+      throw new Error('Expected provisional patient appointment creation to succeed');
+    }
+
+    expect(result.data.patient).toMatchObject({
+      mrn: 'MRN-1002',
+      firstName: 'Priya',
+      registrationStatus: 'provisional',
+    });
+    const [appointment] = await db
+      .select({ patientId: appointmentTable.patientId })
+      .from(appointmentTable)
+      .where(eq(appointmentTable.id, result.data.id));
+    expect(appointment.patientId).toBe(result.data.patient.id);
+  });
+
   it('should return potential matches instead of auto-linking provisional patient details', async () => {
     const fixtures = await createFixtures();
 

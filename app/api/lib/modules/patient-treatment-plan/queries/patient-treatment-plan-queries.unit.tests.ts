@@ -33,6 +33,7 @@ const plan = {
   legacyVisitId: null,
   legacyVisitNumber: null,
   importBatchId: null,
+  assignedVisitId: null,
   createdOn: new Date('2026-09-16T00:00:00Z'),
   modifiedOn: new Date('2026-09-16T00:00:00Z'),
   status: 'PENDING' as const,

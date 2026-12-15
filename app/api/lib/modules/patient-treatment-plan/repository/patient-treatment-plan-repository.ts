@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { appointment as appointmentTable } from '@/app/db/schema/appointment';
@@ -34,6 +34,7 @@ export type CatalogueAssignment = {
   treatmentId: number;
   totalSessions?: number;
   additionalSessions?: number;
+  visitId?: number;
 };
 
 export type PlanSessionBookingContext = {
@@ -87,6 +88,7 @@ const planColumns = {
   legacyVisitId: planTable.legacyVisitId,
   legacyVisitNumber: planTable.legacyVisitNumber,
   importBatchId: planTable.importBatchId,
+  assignedVisitId: planTable.assignedVisitId,
   createdOn: planTable.createdOn,
   modifiedOn: planTable.modifiedOn,
 };
@@ -540,6 +542,7 @@ async function createPlanFromTreatment(
       treatmentSourceIdentity: treatment.legacySourceIdentity,
       sessionStructure: treatment.sessionStructure,
       totalSessions,
+      assignedVisitId: input.visitId ?? null,
     })
     .returning({ id: planTable.id });
 
@@ -952,7 +955,7 @@ async function updateSessionPlan(
 
 async function startSession(
   input: StartPatientTreatmentPlanSessionInput
-): Promise<PatientTreatmentPlan | undefined> {
+): Promise<PatientTreatmentPlan | 'visit-taken' | undefined> {
   const started = await db.transaction(async (tx) => {
     // Validation happens before this transaction. Lock the Visit and re-check that it is
     // still active, so a concurrent complete/cancel/delete cannot strand the Session.
@@ -973,6 +976,25 @@ async function startSession(
 
     if (!visit) return undefined;
 
+    // Treatment Sync completes Sessions in a Visit under this same Visit lock, so a Session of
+    // the Plan completed in it since validation is seen here. (Started ones are kept out by the
+    // unique index.)
+    const [completedInVisit] = await tx
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(
+        and(
+          eq(sessionTable.tenantId, input.tenantId),
+          eq(sessionTable.patientTreatmentPlanId, input.patientTreatmentPlanId),
+          eq(sessionTable.completedVisitId, input.visitId),
+          ne(sessionTable.id, input.patientTreatmentPlanSessionId),
+          eq(sessionTable.isDeleted, false)
+        )
+      )
+      .limit(1);
+
+    if (completedInVisit) return 'visit-taken' as const;
+
     const startedAt = new Date();
     const [session] = await tx
       .update(sessionTable)
@@ -983,7 +1005,7 @@ async function startSession(
     return session;
   });
 
-  if (!started) return undefined;
+  if (!started || started === 'visit-taken') return started;
 
   return getCurrentPlan(input.patientId, input.patientTreatmentPlanId, input.tenantId);
 }

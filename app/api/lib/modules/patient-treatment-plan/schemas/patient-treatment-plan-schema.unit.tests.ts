@@ -29,6 +29,16 @@ describe('Patient Treatment Plan schema', () => {
       assignPatientTreatmentPlanRequestSchema.parse({ treatmentId: 2, additionalSessions: 2 })
     ).toEqual({ treatmentId: 2, additionalSessions: 2 });
     expect(
+      assignPatientTreatmentPlanRequestSchema.parse({
+        treatmentId: 2,
+        totalSessions: 5,
+        visitId: 7,
+      })
+    ).toEqual({ treatmentId: 2, totalSessions: 5, visitId: 7 });
+    expect(
+      assignPatientTreatmentPlanRequestSchema.safeParse({ treatmentId: 2, visitId: 0 }).success
+    ).toBe(false);
+    expect(
       assignPatientTreatmentPlanRequestSchema.safeParse({ treatmentId: 2, additionalSessions: 101 })
         .success
     ).toBe(false);
@@ -126,6 +136,9 @@ describe('Patient Treatment Plan schema', () => {
       modifiedOn: new Date(),
     };
     expect(patientTreatmentPlanSessionSchema.parse(session)).toEqual(session);
+    // A session the Source System completed may have no Visit in the EMR yet.
+    const synced = { ...session, completionSource: 'SOURCE_SYNC', completedAt: new Date() };
+    expect(patientTreatmentPlanSessionSchema.parse(synced)).toEqual(synced);
   });
 
   it('should trim Session plan text and clear empty optional fields', () => {

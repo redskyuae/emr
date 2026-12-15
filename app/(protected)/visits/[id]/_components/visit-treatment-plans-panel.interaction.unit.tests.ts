@@ -147,8 +147,31 @@ describe('Visit Treatment Plans panel', () => {
     renderPanel({ visit: completed });
 
     expect(
-      screen.getByText('No Treatment Plan Sessions were delivered in this Visit.')
+      screen.getByText('No Treatment Plan was assigned, and no Session delivered, in this Visit.')
     ).toBeTruthy();
     expect(screen.queryByText('Abhyanga')).toBeNull();
+  });
+
+  it('should show the Plans a Completed Visit assigned, read-only, with no Session delivered', () => {
+    const completed = {
+      id: 3999,
+      status: 'COMPLETED',
+      appointment: null,
+      legacyVisitNumber: null,
+      treatment: null,
+      treatmentSession: null,
+    } as unknown as Visit;
+    const assigned = plans(session(901, 1), session(902, 2)).map((plan) => ({
+      ...plan,
+      assignedVisitId: 3999,
+    }));
+    renderPanel({ visit: completed, plans: assigned, canAssignPlan: true });
+
+    expect(screen.getByText('Treatment Plans assigned this Visit')).toBeTruthy();
+    expect(screen.getByText('Assigned this Visit')).toBeTruthy();
+    expect(screen.getByText('Abhyanga', { selector: '[data-slot="card-title"]' })).toBeTruthy();
+    expect(screen.queryByText('Treatment Plan Sessions this Visit')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start Session/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Add Sessions/ })).toBeNull();
   });
 });

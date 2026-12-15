@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { patientRepository } from '../../patient/repository/patient-repository';
+import { visitRepository } from '../../visit/repository/visit-repository';
 import { treatmentRepository } from '../../treatment/repository/treatment-repository';
 import {
   assignPatientTreatmentPlanRequestSchema,
@@ -31,9 +32,13 @@ export async function validateAssignPatientTreatmentPlan(
     };
   }
 
-  const [patient, treatment] = await Promise.all([
+  const { visitId } = payloadResult.data;
+  const [patient, treatment, visit] = await Promise.all([
     patientRepository.getPatientById(patientIdResult.data, tenantIdResult.data),
     treatmentRepository.getTreatmentById(payloadResult.data.treatmentId, tenantIdResult.data),
+    visitId === undefined
+      ? Promise.resolve(undefined)
+      : visitRepository.getVisitById(visitId, tenantIdResult.data),
   ]);
   if (!patient) {
     return { success: false, status: StatusCodes.NOT_FOUND, errors: ['Patient not found'] };
@@ -54,6 +59,16 @@ export async function validateAssignPatientTreatmentPlan(
   }
   if (!treatment) {
     return { success: false, status: StatusCodes.NOT_FOUND, errors: ['Treatment not found'] };
+  }
+  if (visitId !== undefined && (!visit || visit.patient.id !== patientIdResult.data)) {
+    return { success: false, status: StatusCodes.NOT_FOUND, errors: ['Visit not found'] };
+  }
+  if (visit && visit.status !== 'CHECKED_IN' && visit.status !== 'IN_CONSULTATION') {
+    return {
+      success: false,
+      status: StatusCodes.CONFLICT,
+      errors: ['Visit must be Checked In or In Consultation to assign a Treatment Plan.'],
+    };
   }
   if (treatment.sessions.length === 0) {
     return {
@@ -95,6 +110,7 @@ export async function validateAssignPatientTreatmentPlan(
       treatmentId: payloadResult.data.treatmentId,
       totalSessions: payloadResult.data.totalSessions,
       additionalSessions: payloadResult.data.additionalSessions,
+      ...(visitId === undefined ? {} : { visitId }),
     },
   };
 }
