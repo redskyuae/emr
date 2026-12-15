@@ -338,6 +338,51 @@ describe('Therapist Day Schedule export', () => {
     expect(workbook.getWorksheet('Schedule')?.getCell('A8').value).toBe('Shanthi Menon');
   });
 
+  it('should widen the Therapist column to its longest name and wrap one past the cap', async () => {
+    const longName = `Dr. ${'Ananthapadmanabhan Krishnamoorthy '.repeat(3).trim()}`.slice(0, 100);
+    const therapists = [SHANTHI, { id: 9, name: longName }];
+    const file = await createTherapistDayExport(
+      'excel',
+      schedule({
+        therapists,
+        appointments: therapists.map((therapist, index) =>
+          appointment({ id: index + 1, therapist })
+        ),
+      }),
+      brand
+    );
+    const workbook = new Workbook();
+    await workbook.xlsx.load(file.body as never);
+
+    for (const name of ['Summary', 'Schedule']) {
+      const sheet = workbook.getWorksheet(name);
+
+      // Capped at 60; the long name ("Dr. …", first in name order) wraps within its cell.
+      expect(sheet?.getColumn(1).width).toBe(60);
+      expect(sheet?.getCell('A8').value).toBe(longName);
+      expect(sheet?.getCell('A8').alignment).toMatchObject({ wrapText: true });
+    }
+  });
+
+  it('should keep the default Therapist column for short names and fit the empty-day note', async () => {
+    // Shanthi and Arjun only: no "No Therapist assigned" row.
+    const short = await createTherapistDayExport(
+      'excel',
+      schedule({ appointments: schedule().appointments.slice(0, 3) }),
+      brand
+    );
+    const empty = await createTherapistDayExport('excel', schedule({ appointments: [] }), brand);
+    const shortBook = new Workbook();
+    const emptyBook = new Workbook();
+    await shortBook.xlsx.load(short.body as never);
+    await emptyBook.xlsx.load(empty.body as never);
+
+    expect(shortBook.getWorksheet('Summary')?.getColumn(1).width).toBe(28);
+    expect(shortBook.getWorksheet('Schedule')?.getColumn(1).width).toBe(26);
+    // "No Appointments booked on this day." is 35 characters.
+    expect(emptyBook.getWorksheet('Schedule')?.getColumn(1).width).toBeGreaterThanOrEqual(35);
+  });
+
   it('should still write a workbook for an empty day', async () => {
     const file = await createTherapistDayExport('excel', schedule({ appointments: [] }), brand);
     const workbook = new Workbook();

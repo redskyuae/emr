@@ -213,6 +213,19 @@ function therapistFilterSummary(
   return `${names.slice(0, maxNames).join(', ')} and ${names.length - maxNames} more (${names.length} Therapists)`;
 }
 
+// The Therapist column grows to fit its longest label up to this width; a longer name wraps.
+const EXCEL_THERAPIST_COLUMN_MAX = 60;
+
+/** A Therapist column wide enough for its longest label, between `minimum` and the cap. */
+function therapistColumnWidth(labels: string[], minimum: number) {
+  const longest = Math.max(0, ...labels.map((label) => label.length));
+
+  return Math.min(
+    EXCEL_THERAPIST_COLUMN_MAX,
+    Math.max(minimum, Math.ceil(longest / EXCEL_CHARACTERS_PER_WIDTH) + 2)
+  );
+}
+
 /** How many lines `text` takes when word-wrapped at `lineLength` characters. */
 function wrappedLineCount(text: string, lineLength: number) {
   let lines = 1;
@@ -335,11 +348,30 @@ async function createTherapistDayExcel(
     worksheet.headerFooter.evenFooter = footer;
   }
 
+  // The first column of both tables: each Therapist's name, or the empty-day note.
+  const therapistLabels =
+    groups.length > 0
+      ? groups.map((group) => group.therapist?.name ?? NO_THERAPIST)
+      : [NO_APPOINTMENTS];
+
+  // A name too long for the capped column wraps within its cell instead of being cut off.
+  function wrapTherapistColumn(worksheet: Worksheet, rowCount: number) {
+    for (let row = 8; row < 8 + rowCount; row += 1) {
+      worksheet.getCell(row, 1).alignment = { wrapText: true, vertical: 'top' };
+    }
+  }
+
   const summary = workbook.addWorksheet('Summary', {
     views: [{ state: 'frozen', ySplit: 7 }],
     pageSetup: { ...pageSetup, printTitlesRow: '7:7' },
   });
-  summary.columns = [{ width: 28 }, { width: 34 }, { width: 16 }, { width: 14 }, { width: 14 }];
+  summary.columns = [
+    { width: therapistColumnWidth(therapistLabels, 28) },
+    { width: 34 },
+    { width: 16 },
+    { width: 14 },
+    { width: 14 },
+  ];
   addHeading(summary, 'E');
   summary.addTable({
     name: 'TherapistDaySummary',
@@ -361,13 +393,14 @@ async function createTherapistDayExcel(
           ])
         : [[NO_APPOINTMENTS, 0, formatDuration(0), '—', '—']],
   });
+  wrapTherapistColumn(summary, Math.max(1, groups.length));
 
   const scheduleSheet = workbook.addWorksheet('Schedule', {
     views: [{ state: 'frozen', ySplit: 7 }],
     pageSetup: { ...pageSetup, printTitlesRow: '7:7' },
   });
   scheduleSheet.columns = [
-    { width: 26 },
+    { width: therapistColumnWidth(therapistLabels, 26) },
     { width: 30 },
     { width: 14 },
     { width: 26 },
@@ -395,6 +428,7 @@ async function createTherapistDayExcel(
     rows:
       scheduleRows.length > 0 ? scheduleRows : [[NO_APPOINTMENTS, '', '', '', '', '', '', '', '']],
   });
+  wrapTherapistColumn(scheduleSheet, Math.max(1, scheduleRows.length));
 
   return new Uint8Array(await workbook.xlsx.writeBuffer());
 }
