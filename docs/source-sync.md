@@ -48,6 +48,14 @@ large batches, such as a backfill, run the worker below instead: it has no time 
    that calls `GET https://<your-domain>/api/v1/source-sync/drain` every minute with the header
    `Authorization: Bearer <CRON_SECRET>`. On the Pro plan, change the schedule in `vercel.json` to
    `* * * * *` instead.
+
+   The repository does this with GitHub Actions: `.github/workflows/source-sync-drain.yml` calls
+   the drain every 5 minutes (GitHub may start a run late when busy), and can be run by hand from
+   the Actions tab. Add the same `CRON_SECRET` value as a repository secret under Settings →
+   Secrets and variables → Actions. It calls `https://emr-dhathri.vercel.app` unless the
+   repository variable `SOURCE_SYNC_DRAIN_URL` names another drain URL. A run fails, and GitHub
+   shows it red, when the drain answers anything but 200.
+
 3. Stop any `bun run sync:source` worker reading the same queue. Two drains never overlap (a
    database lock makes the second one return `ran: false`), but the worker does not take part
    in that lock.

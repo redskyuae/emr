@@ -1,0 +1,40 @@
+name: Source Sync drain
+
+# Calls the Source Sync drain on the emr-dhathri Vercel deployment so the Ably queue is applied
+# to EMR-PROD. Vercel's Hobby plan runs its own cron only once a day (see vercel.json).
+# GitHub runs a schedule at most every 5 minutes, and may start it late when busy.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# A drain that is still running makes the next one wait rather than overlap.
+concurrency:
+  group: source-sync-drain
+  cancel-in-progress: false
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the drain
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          DRAIN_URL: ${{ vars.SOURCE_SYNC_DRAIN_URL || 'https://emr-dhathri.vercel.app/api/v1/source-sync/drain' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Add CRON_SECRET under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          status=$(curl -sS -o response.json -w '%{http_code}' --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" "$DRAIN_URL")
+          # The response holds only counts and the route's error messages, never Patient data.
+          cat response.json
+          echo
+          if [ "$status" != 200 ]; then
+            echo "::error::The drain answered $status."
+            exit 1
+          fi
