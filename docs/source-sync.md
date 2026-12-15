@@ -33,8 +33,11 @@ route applies it straight away, with the same code the worker and the drain use.
    - Sign with key: the key in `ABLY_API_KEY`. The route refuses (401) any request without a
      valid `X-Ably-Signature` from that key.
 3. Keep the queue rule and the scheduled drain as a backup. A webhook request that fails is
-   retried by Ably only for a short while (a few minutes); the queue keeps the change until the
-   drain applies it. A change applied twice is skipped the second time by its source version.
+   retried by Ably only for a short while (a few minutes); the queue keeps the change for the
+   drain, but only for the queue's TTL (60 minutes by default). A change the drain has not
+   applied by then moves to the dead letter queue, and nothing applies it automatically (see
+   [Failures](#failures)). A change applied twice is skipped the second time by its source
+   version.
 
 The route answers:
 
@@ -46,12 +49,13 @@ The route answers:
   record; the logs say which), and 400 when the body is not an Ably message envelope. Ably does
   not retry these; with the queue rule kept, the drain dead-letters the same batch.
 
-Vercel's function logs show one `received` and one `webhook` line per request, with
-`worker: "source-sync-webhook"`, and the same `batch` lines as the drain, keyed by
-`webhookRequest` instead of `deliveryTag`. Requests can arrive in parallel: a Visit whose Patient
-is not in yet is parked and applied when the Patient arrives, as with the queue. Should a Visit
-park in the same instant its Patient is applied, the queue's copy of the Visit applies it on the
-next drain, another reason to keep the queue rule.
+A request that passes the settings, signature and MessagePack checks writes one `received` and
+one `webhook` line to Vercel's function logs, with `worker: "source-sync-webhook"`, and the same
+`batch` lines as the drain, keyed by `webhookRequest` instead of `deliveryTag`. A request refused
+by those checks writes nothing; its status shows in the Ably rule's delivery log. Requests can
+arrive in parallel: a Visit whose Patient is not in yet is parked and applied when the Patient
+arrives, as with the queue, and a Visit or treatment checks for its Patient once more right
+after parking, in case the Patient was applied in that instant.
 
 ## Running it on Vercel: the scheduled drain
 

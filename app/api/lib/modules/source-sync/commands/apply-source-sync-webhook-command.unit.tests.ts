@@ -66,4 +66,14 @@ describe('applySourceSyncWebhookCommand', () => {
       messages
     );
   });
+
+  it('should let an unexpected error from applying the messages propagate', async () => {
+    const error = new Error('connection terminated');
+    validate.mockResolvedValue({ success: true, data: { context, messages: [{ data: 'a' }] } });
+    applyMessages.mockRejectedValue(error);
+
+    await expect(
+      applySourceSyncWebhookCommand(settings, request, { log, webhookRequest: 'req-1' })
+    ).rejects.toBe(error);
+  });
 });

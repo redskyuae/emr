@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     return failure(StatusCodes.UNAUTHORIZED, 'Unauthorized');
   }
 
-  if (request.headers.get('content-type')?.includes('msgpack')) {
+  if (request.headers.get('content-type')?.toLowerCase().includes('msgpack')) {
     return failure(
       StatusCodes.UNSUPPORTED_MEDIA_TYPE,
       'Send the webhook as JSON: MessagePack is not supported.'

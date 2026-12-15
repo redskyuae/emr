@@ -80,12 +80,15 @@ describe('Source Sync webhook route', () => {
     expect(applyCommand).not.toHaveBeenCalled();
   });
 
-  it('should refuse MessagePack with a 415', async () => {
-    const response = await POST(request(BODY, { contentType: 'application/x-msgpack' }));
+  it.each(['application/x-msgpack', 'Application/X-Msgpack'])(
+    'should refuse MessagePack sent as %s with a 415',
+    async (contentType) => {
+      const response = await POST(request(BODY, { contentType }));
 
-    expect(response.status).toBe(415);
-    expect(applyCommand).not.toHaveBeenCalled();
-  });
+      expect(response.status).toBe(415);
+      expect(applyCommand).not.toHaveBeenCalled();
+    }
+  );
 
   it('should apply a signed request and answer 200 with what it applied', async () => {
     applyCommand.mockResolvedValue(outcome('ack'));

@@ -80,8 +80,33 @@ describe('applyVisitSyncCommand', () => {
       data: { outcome: 'parked', sourceId: 901, visitId: null },
     });
     expect(repo.parkVisit).toHaveBeenCalledWith('tenant-1', parked);
+    expect(validate).toHaveBeenCalledTimes(2);
     expect(repo.deleteParkedVisit).not.toHaveBeenCalled();
     expect(repo.createSyncedVisit).not.toHaveBeenCalled();
+  });
+
+  it('should apply a parked Visit at once when its Patient arrived while it was parked', async () => {
+    const parked = { stamp, mrn: 'MF1234', message: { sourceId: 901 }, patientSourceId: 4512 };
+    validate
+      .mockResolvedValueOnce({
+        success: true,
+        data: { action: 'park', tenantId: 'tenant-1', parked },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { action: 'create', tenantId: 'tenant-1', stamp, values },
+      });
+    repo.createSyncedVisit.mockResolvedValue(70);
+
+    expect(await applyVisitSyncCommand({ sourceId: 901 }, context)).toEqual({
+      success: true,
+      data: { outcome: 'created', sourceId: 901, visitId: 70 },
+    });
+    expect(repo.parkVisit).toHaveBeenCalledWith('tenant-1', parked);
+    expect(validate).toHaveBeenLastCalledWith({ sourceId: 901 }, context);
+    expect(repo.createSyncedVisit).toHaveBeenCalledWith('tenant-1', stamp, values);
+    // The parked copy is settled by the Visit it became.
+    expect(repo.deleteParkedVisit).toHaveBeenCalledWith('tenant-1', stamp);
   });
 
   it('should create a new Visit', async () => {
