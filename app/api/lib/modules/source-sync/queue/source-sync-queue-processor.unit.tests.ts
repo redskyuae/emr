@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleSourceSyncRecord } from './source-sync-record-handler';
 import {
   emptySourceSyncStats,
+  processChannelMessages,
   processQueueDelivery,
   settleDelivery,
   type SourceSyncQueueOptions,
@@ -194,5 +195,52 @@ describe('settleDelivery', () => {
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'settle', error: 'Channel closed' })
     );
+  });
+});
+
+describe('processChannelMessages', () => {
+  const message = (records: unknown[]) => ({
+    data: JSON.stringify({
+      type: 'patients',
+      client: 'AyurvedicTest',
+      body: JSON.stringify({ batchId: 'b-1', mode: 'delta', dryRun: false, records }),
+    }),
+  });
+
+  it('should apply every message in order and name the webhook request in its log lines', async () => {
+    handle.mockResolvedValue([line()]);
+    const opts = options();
+
+    const settlement = await processChannelMessages(opts, { webhookRequest: 'req-1' }, [
+      message([{ a: 1 }]),
+      message([{ a: 2 }]),
+    ]);
+
+    expect(settlement).toBe('ack');
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(opts.stats.patients.updated).toBe(2);
+    expect(opts.log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'batch', webhookRequest: 'req-1', settlement: 'ack' })
+    );
+  });
+
+  it('should settle by the worst message', async () => {
+    handle
+      .mockResolvedValueOnce([line()])
+      .mockResolvedValueOnce([line({ outcome: 'failed', retryable: true, level: 'error' })]);
+
+    expect(
+      await processChannelMessages(options(), { webhookRequest: 'req-1' }, [
+        message([{ a: 1 }]),
+        message([{ a: 2 }]),
+      ])
+    ).toBe('requeue');
+  });
+
+  it('should dead-letter a message that is not a Source Sync batch', async () => {
+    expect(
+      await processChannelMessages(options(), { webhookRequest: 'req-1' }, [{ data: 'nope' }])
+    ).toBe('dead-letter');
+    expect(handle).not.toHaveBeenCalled();
   });
 });

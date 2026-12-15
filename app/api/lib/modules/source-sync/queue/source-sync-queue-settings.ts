@@ -8,6 +8,14 @@ export type SourceSyncQueueSettings = {
   endpoint: { hostname: string; port: number; vhost: string };
 };
 
+/** What the Ably webhook route needs: the Tenant, the batch filter and the key Ably signs with. */
+export type SourceSyncWebhookSettings = {
+  tenantId: string;
+  clientFilter: string | undefined;
+  logPayload: boolean;
+  signingKey: { name: string; secret: string };
+};
+
 type Environment = Record<string, string | undefined>;
 
 function required(env: Environment, name: string) {
@@ -46,5 +54,23 @@ export function readSourceSyncQueueSettings(
     logPayload: env.SOURCE_SYNC_LOG_PAYLOAD?.trim().toLowerCase() === 'true',
     credentials: keyCredentials(required(env, 'ABLY_API_KEY')),
     endpoint: queueEndpoint(required(env, 'ABLY_QUEUE_ENDPOINT')),
+  };
+}
+
+/**
+ * Reads the settings the Ably webhook route needs (see docs/source-sync.md): no queue, since Ably
+ * posts each message to the route. The webhook rule signs with ABLY_API_KEY. Throws naming the
+ * first missing or malformed setting; the error never carries the key's secret.
+ */
+export function readSourceSyncWebhookSettings(
+  env: Environment = process.env
+): SourceSyncWebhookSettings {
+  const { username, password } = keyCredentials(required(env, 'ABLY_API_KEY'));
+
+  return {
+    tenantId: required(env, 'SOURCE_SYNC_TENANT_ID'),
+    clientFilter: env.SOURCE_SYNC_CLIENT?.trim() || undefined,
+    logPayload: env.SOURCE_SYNC_LOG_PAYLOAD?.trim().toLowerCase() === 'true',
+    signingKey: { name: username, secret: password },
   };
 }

@@ -4420,6 +4420,186 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/source-sync/webhook': {
+      post: {
+        tags: ['Source Sync'],
+        summary: 'Apply Source Sync changes posted by Ably',
+        description:
+          'Called by an Ably webhook rule on the Source System channel as soon as a change is published, not by users. Applies each batch the request carries to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, as the drain does for a queue delivery. It takes no Session: the Tenant comes from the server settings, never from the request. Accepts every JSON format a webhook rule can send: batched (`items`), single enveloped, or non-enveloped with `X-Ably-*` headers; not MessagePack. Ably retries a 5xx answer and not a 4xx one, so a record that may apply later answers 503 and one that never will answers 422. A change applied twice, here and from the queue, is skipped the second time by its source version. The response holds counts only, never Patient or Visit content.',
+        security: [{ ablySignature: [] }],
+        parameters: [
+          {
+            name: 'X-Ably-Key',
+            in: 'header',
+            required: true,
+            description: 'The name (`<appId>.<keyId>`) or id of the key Ably signed the body with.',
+            schema: { type: 'string' },
+            example: 'FPp9mA.key1',
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                description:
+                  'An Ably webhook body. Each message `data` is a Source Sync batch (`type`, `client`, `body`), as published to the channel.',
+              },
+              examples: {
+                batched: {
+                  value: {
+                    items: [
+                      {
+                        webhookId: 'ABcDEf',
+                        source: 'channel.message',
+                        serial: 'a7bcdEFghIjklm123456789:4',
+                        timestamp: 1797312622426,
+                        name: 'channel.message',
+                        data: {
+                          channelId: 'AyurvedicTest',
+                          site: 'eu-west-1-A',
+                          messages: [
+                            {
+                              id: 'ABcDefgHIj:1:0',
+                              timestamp: 1797312622400,
+                              data: '{"type":"visits","client":"AyurvedicTest","body":"{\\"batchId\\":\\"db19a5bd\\",\\"mode\\":\\"delta\\",\\"dryRun\\":false,\\"records\\":[]}"}',
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Every batch in the request was applied, skipped or parked.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['settlement', 'messages', 'stats'],
+                    properties: {
+                      settlement: { type: 'string', enum: ['ack'] },
+                      messages: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  settlement: 'ack',
+                  messages: 1,
+                  stats: {
+                    deliveries: 1,
+                    batches: 1,
+                    patients: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '400': {
+            description:
+              'The body is not an Ably channel message envelope. Ably does not retry it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Webhook request is not an Ably message envelope.',
+              errors: ['Webhook request is not an Ably message envelope.'],
+            }),
+          },
+          '401': {
+            description:
+              'The request is not signed with ABLY_API_KEY: the X-Ably-Key or X-Ably-Signature header is missing or does not match.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '415': {
+            description: 'The webhook rule sends MessagePack; set it to JSON.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Send the webhook as JSON: MessagePack is not supported.',
+              errors: ['Send the webhook as JSON: MessagePack is not supported.'],
+            }),
+          },
+          '422': {
+            description:
+              'A batch can never apply: it is not a Source Sync batch, comes from another client than SOURCE_SYNC_CLIENT, or a record in it was refused. The logs name the reason. Ably does not retry it; the queue, when its rule is kept, dead-letters it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records can never be applied. See the Source Sync logs.',
+              errors: ['Some records can never be applied. See the Source Sync logs.'],
+            }),
+          },
+          '502': {
+            description:
+              'Applying failed unexpectedly, for example the database could not be reached. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync webhook failed. Ably will retry.',
+              errors: ['Source Sync webhook failed. Ably will retry.'],
+            }),
+          },
+          '503': {
+            description:
+              'A Source Sync setting is missing (the message names it), the configured Tenant does not exist, or a record failed for a reason that may clear. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records could not be applied yet. Ably will retry.',
+              errors: ['Some records could not be applied yet. Ably will retry.'],
+            }),
+          },
+        },
+      },
+    },
     '/api/v1/sessions': {
       get: {
         tags: ['Session'],
@@ -10935,6 +11115,13 @@ export const openApiDocument = {
   },
   components: {
     securitySchemes: {
+      ablySignature: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Ably-Signature',
+        description:
+          'Ably signs each webhook request with the key the webhook rule names, which must be ABLY_API_KEY: `X-Ably-Key` names the key and `X-Ably-Signature` is the base64 HMAC-SHA256 of the raw body under its secret.',
+      },
       cronSecret: {
         type: 'http',
         scheme: 'bearer',

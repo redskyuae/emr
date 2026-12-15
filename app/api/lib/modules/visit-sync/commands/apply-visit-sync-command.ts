@@ -75,6 +75,31 @@ async function applyPlan(plan: VisitSyncPlan): Promise<VisitSyncOutcome> {
   }
 }
 
+/**
+ * Applies a validated plan, and settles the parked versions of the Source Visit it makes
+ * obsolete. A Visit parked for a missing Patient is checked once more after parking: a Patient
+ * synced meanwhile (an Ably webhook request runs beside others) may have looked for parked
+ * Visits before this one was parked.
+ */
+async function apply(
+  plan: VisitSyncPlan,
+  payload: unknown,
+  context: SourceSyncContext
+): Promise<VisitSyncOutcome> {
+  const outcome = await applyPlan(plan);
+
+  if (outcome.outcome === 'parked') {
+    const again = await validateVisitSync(payload, context);
+    return again.success && again.data.action !== 'park'
+      ? apply(again.data, payload, context)
+      : outcome;
+  }
+
+  // A version of this Source Visit parked earlier is now settled by this one.
+  await visitSyncRepository.deleteParkedVisit(context.tenantId, planStamp(plan));
+  return outcome;
+}
+
 // Conflicts that a second attempt can clear: two workers syncing one Source Visit, or two
 // writers allocating the same Visit Number or Queue Token.
 const RETRYABLE_CONFLICTS: Record<string, (sourceId: number) => string> = {
@@ -105,14 +130,7 @@ export async function applyVisitSyncCommand(
   const plan = validation.data;
 
   try {
-    const outcome = await applyPlan(plan);
-
-    if (outcome.outcome !== 'parked') {
-      // A version of this Source Visit parked earlier is now settled by this one.
-      await visitSyncRepository.deleteParkedVisit(context.tenantId, planStamp(plan));
-    }
-
-    return { success: true, data: outcome };
+    return { success: true, data: await apply(plan, payload, context) };
   } catch (error) {
     const sourceId = planStamp(plan).sourceId;
 

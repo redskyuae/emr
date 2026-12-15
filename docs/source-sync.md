@@ -14,6 +14,49 @@ applies every record to one Tenant:
 
 The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 
+## Real time on Vercel: the Ably webhook
+
+An Ably queue only holds messages until a reader takes them, so on Vercel the drain below has to
+be called on a schedule. For changes in real time, an Ably **webhook rule** on the same channels
+posts each message to `POST /api/v1/source-sync/webhook` as soon as it is published, and the
+route applies it straight away, with the same code the worker and the drain use.
+
+1. In the Vercel project, set `ABLY_API_KEY`, `SOURCE_SYNC_TENANT_ID` and optionally
+   `SOURCE_SYNC_CLIENT` (the table under [Running the worker](#running-the-worker)). The route
+   needs no queue settings and no `CRON_SECRET`. Redeploy.
+2. In the Ably dashboard, under Integrations, add a rule of type **Webhook**:
+   - URL: `https://<your-domain>/api/v1/source-sync/webhook`
+   - Source: **Message**, with a channel filter that matches the Source System's channels
+     (for example `^MVC:AyurvedicTest:`)
+   - Encoding: **JSON** (MessagePack is refused with 415). Batched or single, enveloped or not:
+     the route reads every form
+   - Sign with key: the key in `ABLY_API_KEY`. The route refuses (401) any request without a
+     valid `X-Ably-Signature` from that key.
+3. Keep the queue rule and the scheduled drain as a backup. A webhook request that fails is
+   retried by Ably only for a short while (a few minutes); the queue keeps the change for the
+   drain, but only for the queue's TTL (60 minutes by default). A change the drain has not
+   applied by then moves to the dead letter queue, and nothing applies it automatically (see
+   [Failures](#failures)). A change applied twice is skipped the second time by its source
+   version.
+
+The route answers:
+
+- 200 when every batch was applied, skipped or parked.
+- 503 when a record failed for a reason that may clear, a setting is missing (naming it) or the
+  Tenant does not exist, and 502 when applying threw (for example the database was not reached).
+  Ably retries these.
+- 422 when a batch can never apply (not a Source Sync batch, another client, or a refused
+  record; the logs say which), and 400 when the body is not an Ably message envelope. Ably does
+  not retry these; with the queue rule kept, the drain dead-letters the same batch.
+
+A request that passes the settings, signature and MessagePack checks writes one `received` and
+one `webhook` line to Vercel's function logs, with `worker: "source-sync-webhook"`, and the same
+`batch` lines as the drain, keyed by `webhookRequest` instead of `deliveryTag`. A request refused
+by those checks writes nothing; its status shows in the Ably rule's delivery log. Requests can
+arrive in parallel: a Visit whose Patient is not in yet is parked and applied when the Patient
+arrives, as with the queue, and a Visit or treatment checks for its Patient once more right
+after parking, in case the Patient was applied in that instant.
+
 ## Running it on Vercel: the scheduled drain
 
 Vercel stops a function after its time limit, so on Vercel nothing keeps a queue connection

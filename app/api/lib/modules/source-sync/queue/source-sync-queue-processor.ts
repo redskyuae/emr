@@ -82,9 +82,12 @@ function recordSettlement(line: RecordLog): Settlement {
   return line.releasedBy === undefined ? 'dead-letter' : 'ack';
 }
 
+/** Names the delivery in log lines: a queue delivery's tag, or a webhook request's id. */
+type DeliveryRef = { deliveryTag: number } | { webhookRequest: string };
+
 async function processBatch(
   options: SourceSyncQueueOptions,
-  deliveryTag: number,
+  ref: DeliveryRef,
   data: unknown
 ): Promise<Settlement[]> {
   const { log, stats, context, clientFilter } = options;
@@ -94,7 +97,7 @@ async function processBatch(
     log({
       level: 'error',
       event: 'batch',
-      deliveryTag,
+      ...ref,
       settlement: 'dead-letter',
       errors: parsed.error.issues.map((issue) => issue.message),
     });
@@ -104,7 +107,7 @@ async function processBatch(
   const batch = parsed.data;
   const summary = {
     event: 'batch',
-    deliveryTag,
+    ...ref,
     type: batch.type,
     client: batch.client,
     batchId: batch.batchId,
@@ -114,7 +117,7 @@ async function processBatch(
   };
 
   if (options.logPayload) {
-    log({ level: 'info', event: 'payload', deliveryTag, records: batch.records });
+    log({ level: 'info', event: 'payload', ...ref, records: batch.records });
   }
 
   if (clientFilter && batch.client !== clientFilter) {
@@ -157,7 +160,7 @@ async function processBatch(
       settlements.push(recordSettlement(line));
 
       if (line.outcome === 'failed') {
-        log({ event: 'record', deliveryTag, batchId: batch.batchId, ...line });
+        log({ event: 'record', ...ref, batchId: batch.batchId, ...line });
       }
     }
   }
@@ -213,10 +216,22 @@ export async function processQueueDelivery(
     return 'dead-letter';
   }
 
+  return processChannelMessages(options, { deliveryTag }, decoded.messages);
+}
+
+/**
+ * Applies the batch each decoded Ably message carries, in order, and says how the delivery
+ * holding them should be settled: by a queue, or by the answer to an Ably webhook request.
+ */
+export async function processChannelMessages(
+  options: SourceSyncQueueOptions,
+  ref: DeliveryRef,
+  messages: { data?: unknown }[]
+): Promise<Settlement> {
   const settlements: Settlement[] = [];
 
-  for (const message of decoded.messages) {
-    settlements.push(...(await processBatch(options, deliveryTag, message.data)));
+  for (const message of messages) {
+    settlements.push(...(await processBatch(options, ref, message.data)));
   }
 
   return settlementFor(settlements);
