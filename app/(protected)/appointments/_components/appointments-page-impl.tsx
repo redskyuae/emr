@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { parseAsInteger, useQueryState } from 'nuqs';
 import { useDebouncedValue } from '@tanstack/react-pacer';
-import { CiCalendar, CiCalendarDate, CiCircleAlert } from 'react-icons/ci';
+import { CiCalendar, CiCalendarDate, CiCircleAlert, CiViewColumn } from 'react-icons/ci';
 import { PiPlusLight } from 'react-icons/pi';
 
 import { getApiErrorMessage } from '@/app/queries/api-error';
@@ -18,22 +18,40 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useListSearchAnalytics } from '@/hooks/use-list-search-analytics';
 import { captureAnalyticsEvent } from '@/lib/analytics/analytics-client';
-import { todayDisplayDate, tomorrowDisplayDate } from '../_utils/appointment-date';
+import {
+  formatLongDisplayDate,
+  isDisplayDate,
+  todayDisplayDate,
+  tomorrowDisplayDate,
+} from '../_utils/appointment-date';
 import { getPaginationCorrection } from '../_utils/appointment-pagination';
 import { AppointmentDaySection } from './appointment-day-section';
 import { AppointmentsTabToolbar } from './appointments-tab-toolbar';
+import { TherapistDayBoard } from './therapist-day-board';
+import { TherapistDayToolbar } from './therapist-day-toolbar';
 import { CancelAppointmentDialog } from './_modals/cancel-appointment-dialog';
 import { AppointmentDetailSheet } from './_sheets/appointment-detail-sheet';
 
 const PAGE_SIZE = 5;
 const TODAY_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
 const UPCOMING_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN'] as const;
+// The whole day on one board, so a Therapist's day is never split across pages.
+const THERAPIST_DAY_LIMIT = 999;
+const VIEWS = ['today', 'upcoming', 'therapist-day'] as const;
+
+type AppointmentView = (typeof VIEWS)[number];
+
+function toAppointmentView(value: string | null): AppointmentView {
+  return VIEWS.find((view) => view === value) ?? 'today';
+}
 
 export function AppointmentsPageImpl() {
   const [doctorParam, setDoctorParam] = useQueryState('doctor');
   const [therapistParam, setTherapistParam] = useQueryState('therapist');
   const [statusParam, setStatusParam] = useQueryState('status');
   const [viewParam, setViewParam] = useQueryState('view');
+  // The Therapist Day View's day, `DD-MM-YYYY`; tomorrow when absent.
+  const [dateParam, setDateParam] = useQueryState('date');
   const [todayPageParam, setTodayPage] = useQueryState('todayPage', parseAsInteger.withDefault(1));
   const [upcomingPageParam, setUpcomingPage] = useQueryState(
     'upcomingPage',
@@ -60,7 +78,8 @@ export function AppointmentsPageImpl() {
   const todayPage = Number.isInteger(todayPageParam) && todayPageParam > 0 ? todayPageParam : 1;
   const upcomingPage =
     Number.isInteger(upcomingPageParam) && upcomingPageParam > 0 ? upcomingPageParam : 1;
-  const activeView = viewParam === 'upcoming' ? 'upcoming' : 'today';
+  const activeView = toAppointmentView(viewParam);
+  const therapistDayDate = isDisplayDate(dateParam) ? dateParam : tomorrowDate;
   const doctorId = doctorParam ? Number(doctorParam) : undefined;
   const therapistId = therapistParam ? Number(therapistParam) : undefined;
   const appointmentStatusId = statusParam ? Number(statusParam) : undefined;
@@ -97,12 +116,23 @@ export function AppointmentsPageImpl() {
     },
     { enabled: activeView === 'upcoming' }
   );
+  const therapistDayQuery = useAppointmentsQuery(
+    {
+      therapistId,
+      slotDate: therapistDayDate,
+      limit: THERAPIST_DAY_LIMIT,
+      statusCategories: [...TODAY_STATUS_CATEGORIES],
+    },
+    { enabled: activeView === 'therapist-day' }
+  );
   const doctorsQuery = useDoctorsQuery({ page: 1, limit: 100, status: 'active' });
   const therapistsQuery = useTherapistsQuery({ page: 1, limit: 999 });
   const statusesQuery = useAppointmentStatusesQuery({ page: 1, limit: 999 });
 
   const todayAppointments = todayAppointmentsQuery.data?.data ?? [];
   const upcomingAppointments = upcomingAppointmentsQuery.data?.data ?? [];
+  const therapistDayAppointments = therapistDayQuery.data?.data ?? [];
+  const therapistDayTotal = therapistDayQuery.data?.meta.total ?? 0;
   const appointments = [...todayAppointments, ...upcomingAppointments];
   const todayMeta = todayAppointmentsQuery.data?.meta;
   const upcomingMeta = upcomingAppointmentsQuery.data?.meta;
@@ -179,6 +209,7 @@ export function AppointmentsPageImpl() {
     upcomingAppointmentsQuery.isLoading ||
     upcomingAppointmentsQuery.isPlaceholderData ||
     isSearchPending;
+  const therapistDayLoading = therapistDayQuery.isLoading || therapistDayQuery.isPlaceholderData;
 
   const toolbarProps = {
     appointmentStatusId: statusParam,
@@ -213,7 +244,10 @@ export function AppointmentsPageImpl() {
     <div className="space-y-4">
       <Tabs
         value={activeView}
-        onValueChange={(value) => void setViewParam(value === 'upcoming' ? value : null)}
+        onValueChange={(value) => {
+          const view = toAppointmentView(value);
+          void setViewParam(view === 'today' ? null : view);
+        }}
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* On a phone the two tabs are wider than the screen, so the track scrolls within itself
@@ -229,6 +263,10 @@ export function AppointmentsPageImpl() {
             <TabsTrigger value="upcoming">
               <CiCalendarDate aria-hidden="true" />
               Upcoming Appointments
+            </TabsTrigger>
+            <TabsTrigger value="therapist-day">
+              <CiViewColumn aria-hidden="true" />
+              Therapist Day View
             </TabsTrigger>
           </TabsList>
 
@@ -329,6 +367,48 @@ export function AppointmentsPageImpl() {
               onCancel={openCancel}
               canReschedule={canReschedule}
             />
+          )}
+        </TabsContent>
+
+        <TabsContent value="therapist-day" className="space-y-4">
+          <TherapistDayToolbar
+            date={therapistDayDate}
+            todayDate={todayDate}
+            tomorrowDate={tomorrowDate}
+            onDateChange={(date) => void setDateParam(date === tomorrowDate ? null : date)}
+            therapistId={therapistParam}
+            therapists={therapistsQuery.data?.data ?? []}
+            onTherapistChange={toolbarProps.onTherapistChange}
+            disabled={therapistsQuery.isLoading}
+          />
+
+          {therapistDayQuery.isError ? (
+            <Alert variant="destructive">
+              <CiCircleAlert className="size-4" />
+              <AlertTitle>Could not load the Therapist Day View</AlertTitle>
+              <AlertDescription>{getApiErrorMessage(therapistDayQuery.error)}</AlertDescription>
+            </Alert>
+          ) : (
+            <>
+              {therapistDayTotal > therapistDayAppointments.length ? (
+                <Alert>
+                  <CiCircleAlert className="size-4" />
+                  <AlertTitle>Showing part of the day</AlertTitle>
+                  <AlertDescription>
+                    {`Only the first ${therapistDayAppointments.length} of ${therapistDayTotal} Appointments fit on the board. Filter by Therapist to see the rest.`}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <TherapistDayBoard
+                appointments={therapistDayAppointments}
+                dateLabel={formatLongDisplayDate(therapistDayDate)}
+                isLoading={therapistDayLoading}
+                isFetching={therapistDayQuery.isFetching}
+                isFiltered={Boolean(therapistId)}
+                canCreate={canCreate}
+                onOpen={(appointment) => void setAppointmentParam(String(appointment.id))}
+              />
+            </>
           )}
         </TabsContent>
       </Tabs>
