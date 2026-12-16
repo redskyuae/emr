@@ -425,7 +425,6 @@ export function AppointmentsPageImpl() {
                 isFiltered={Boolean(therapistId)}
                 canCreate={canCreate}
                 dateKey={therapistDayDate}
-                isToday={therapistDayDate === todayDate}
                 timeZone={tenantTimeZone}
                 onOpen={(appointment) => void setAppointmentParam(String(appointment.id))}
               />

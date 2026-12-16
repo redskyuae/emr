@@ -36,7 +36,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
-import { minutesOfDay } from '../_utils/appointment-date';
+import { minutesOfDay, todayDisplayDate } from '../_utils/appointment-date';
 import {
   DAY_ROW_MINUTES,
   buildTherapistDayBoard,
@@ -108,21 +108,41 @@ function rem(value: number) {
   return `${value}rem`;
 }
 
-/** Minutes since midnight on the Tenant clock, kept current while `enabled`; null otherwise. */
-function useNowMinutes(enabled: boolean, timeZone: string) {
-  const [now, setNow] = useState(() => minutesOfDay(new Date(), timeZone));
+type TenantClock = { date: string; minutes: number };
+
+/** The Tenant's calendar date (`DD-MM-YYYY`) and minutes since midnight, read now. */
+function readTenantClock(timeZone: string): TenantClock {
+  const now = new Date();
+
+  return { date: todayDisplayDate(now, timeZone), minutes: minutesOfDay(now, timeZone) };
+}
+
+/**
+ * The Tenant clock, read again on every tick. The date travels with the time, so the board sees
+ * Tenant midnight itself: yesterday stops being today, and the next day starts being it.
+ */
+function useTenantClock(timeZone: string) {
+  const [clock, setClock] = useState(() => readTenantClock(timeZone));
 
   useEffect(() => {
-    if (!enabled) return;
+    const tick = () =>
+      setClock((previous) => {
+        const next = readTenantClock(timeZone);
 
-    const tick = () => setNow(minutesOfDay(new Date(), timeZone));
+        return next.date === previous.date && next.minutes === previous.minutes ? previous : next;
+      });
     tick();
     const timer = window.setInterval(tick, NOW_TICK_MS);
 
     return () => window.clearInterval(timer);
-  }, [enabled, timeZone]);
+  }, [timeZone]);
 
-  return enabled ? now : null;
+  return clock;
+}
+
+/** The current time on the grid of the day `dateKey`, or null when that day is not today. */
+function nowOnDay(clock: TenantClock, dateKey: string, dayStart: number, dayEnd: number) {
+  return nowOnGrid(clock.date === dateKey ? clock.minutes : null, dayStart, dayEnd);
 }
 
 function gridOffset(minutes: number, dayStart: number) {
@@ -237,8 +257,9 @@ function ScheduleGrid({
   dayStart,
   dayEnd,
   nowMinutes,
+  firstStart,
   scrollKey,
-  scrollStart,
+  timeZone,
   onOpen,
 }: {
   columns: TherapistDayColumn[];
@@ -246,9 +267,12 @@ function ScheduleGrid({
   dayEnd: number;
   /** The current time when it is on the grid, drawn as a line across every column. */
   nowMinutes: number | null;
-  /** The day on show: the grid scrolls to `scrollStart` once for each new day. */
+  /** The day's first booking, where any day but today opens. */
+  firstStart: number | null;
+  /** The day on show (`DD-MM-YYYY`): the grid scrolls into place once for each new day. */
   scrollKey: string;
-  scrollStart: number;
+  /** The Tenant's time zone, which "now" is read in. */
+  timeZone: string;
   onOpen: (appointment: Appointment) => void;
 }) {
   const rowStarts = dayRowStarts(dayStart, dayEnd);
@@ -261,12 +285,29 @@ function ScheduleGrid({
   // per day, so a background refresh never moves the grid under the user.
   useEffect(() => {
     const region = regionRef.current;
-    if (!region || scrolledKey.current === scrollKey) return;
+    if (!region) return;
 
-    scrolledKey.current = scrollKey;
-    const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    region.scrollTop = gridOffset(scrollStart, dayStart) * remPx;
-  }, [scrollKey, scrollStart, dayStart]);
+    const position = () => {
+      // Below `lg` the grid is hidden and has no box to scroll: wait until it is shown.
+      if (scrolledKey.current === scrollKey || region.clientHeight === 0) return;
+
+      scrolledKey.current = scrollKey;
+      // Read the clock now rather than take the last tick's, so today opens at the current time.
+      const now = nowOnDay(readTenantClock(timeZone), scrollKey, dayStart, dayEnd);
+      const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      region.scrollTop =
+        gridOffset(gridScrollStart({ dayStart, firstStart }, now), dayStart) * remPx;
+    };
+
+    position();
+    if (typeof ResizeObserver === 'undefined') return;
+
+    // Fires when a hidden grid is shown, for example when the window widens past `lg`.
+    const observer = new ResizeObserver(position);
+    observer.observe(region);
+
+    return () => observer.disconnect();
+  }, [scrollKey, timeZone, dayStart, dayEnd, firstStart]);
   const gridStyle: CSSProperties = {
     gridTemplateColumns: `${rem(TIME_COLUMN_REM)} repeat(${columns.length}, ${rem(THERAPIST_COLUMN_REM)})`,
     width: rem(TIME_COLUMN_REM + columns.length * THERAPIST_COLUMN_REM),
@@ -473,18 +514,16 @@ export function TherapistDayBoard({
   isFiltered,
   canCreate,
   dateKey,
-  isToday,
   timeZone,
   onOpen,
 }: {
   appointments: Appointment[];
   /** The day on show, written out in full. */
   dateLabel: string;
-  /** The day on show as `DD-MM-YYYY`; a new one scrolls the grid to its first booking. */
+  /** The day on show as `DD-MM-YYYY`: a new one scrolls the grid into place, and the grid marks
+   *  the current time while it is the Tenant's today. */
   dateKey: string;
-  /** The day on show is today, so the grid marks the current time. */
-  isToday: boolean;
-  /** The Tenant's time zone, which "now" is read in. */
+  /** The Tenant's time zone, which "today" and "now" are read in. */
   timeZone: string;
   isLoading: boolean;
   isFetching: boolean;
@@ -498,7 +537,7 @@ export function TherapistDayBoard({
   const therapistCount = board.columns.filter(({ therapist }) => therapist).length;
   const { columns } = board;
   const { firstStart, lastEnd } = board;
-  const nowMinutes = nowOnGrid(useNowMinutes(isToday, timeZone), board.dayStart, board.dayEnd);
+  const nowMinutes = nowOnDay(useTenantClock(timeZone), dateKey, board.dayStart, board.dayEnd);
 
   return (
     <section className="space-y-4" aria-labelledby="therapist-day-heading">
@@ -600,8 +639,9 @@ export function TherapistDayBoard({
                     dayStart={board.dayStart}
                     dayEnd={board.dayEnd}
                     nowMinutes={nowMinutes}
+                    firstStart={board.firstStart}
                     scrollKey={dateKey}
-                    scrollStart={gridScrollStart(board, nowMinutes)}
+                    timeZone={timeZone}
                     onOpen={onOpen}
                   />
                 </div>
@@ -649,13 +689,14 @@ function TherapistDayBoardSkeleton() {
           <Skeleton key={index} className="h-4 w-24" />
         ))}
       </div>
+      {/* The grid's own widths: a 5.5rem time column, then fixed 14rem Therapist columns. */}
       <div className="bg-card overflow-hidden rounded-xl border">
         <div className="bg-muted flex border-b">
           <div className="w-22 shrink-0 border-r p-3">
             <Skeleton className="h-3 w-10" />
           </div>
           {Array.from({ length: 3 }, (_, index) => (
-            <div key={index} className="flex-1 space-y-1.5 border-r p-3 last:border-r-0">
+            <div key={index} className="w-56 shrink-0 space-y-1.5 border-r p-3">
               <Skeleton className="h-4 w-32" />
               <Skeleton className="h-3 w-40" />
             </div>
@@ -666,7 +707,9 @@ function TherapistDayBoardSkeleton() {
             <div className="w-22 shrink-0 border-r px-3 pt-1">
               <Skeleton className="h-3 w-14" />
             </div>
-            <div className="flex-1" />
+            {Array.from({ length: 3 }, (_, column) => (
+              <div key={column} className="w-56 shrink-0 border-r" />
+            ))}
           </div>
         ))}
       </div>
