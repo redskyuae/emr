@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { parseAsInteger, useQueryState } from 'nuqs';
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { CiCalendar, CiCalendarDate, CiCircleAlert, CiViewColumn } from 'react-icons/ci';
-import { PiPlusLight } from 'react-icons/pi';
+import { PiArrowsClockwiseLight, PiPlusLight } from 'react-icons/pi';
 
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useAppointmentStatusesQuery } from '@/app/queries/appointment-masters/statuses/useAppointmentStatuses';
@@ -30,6 +30,7 @@ import { AppointmentsTabToolbar } from './appointments-tab-toolbar';
 import { TherapistDayBoard } from './therapist-day-board';
 import { TherapistDayToolbar } from './therapist-day-toolbar';
 import { CancelAppointmentDialog } from './_modals/cancel-appointment-dialog';
+import { TherapistDayExportDialog } from './_modals/therapist-day-export-dialog';
 import { AppointmentDetailSheet } from './_sheets/appointment-detail-sheet';
 
 const PAGE_SIZE = 5;
@@ -60,6 +61,8 @@ export function AppointmentsPageImpl() {
   // Deep-link target for Booking entries on the Patient Timeline (ADR 0010).
   const [appointmentParam, setAppointmentParam] = useQueryState('appointment');
   const [cancelParam, setCancelParam] = useQueryState('cancel');
+  // `therapist-day` while the Therapist Day Schedule download is open (ADR 0010).
+  const [exportParam, setExportParam] = useQueryState('export');
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch] = useDebouncedValue(searchTerm, { wait: 300 });
 
@@ -67,6 +70,7 @@ export function AppointmentsPageImpl() {
   const canCreate = currentUser?.permissions.includes('appointment:create') ?? false;
   const canCancel = currentUser?.permissions.includes('appointment:cancel') ?? false;
   const canReschedule = currentUser?.permissions.includes('appointment:reschedule') ?? false;
+  const canExport = currentUser?.permissions.includes('appointment:export') ?? false;
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
     : undefined;
@@ -379,6 +383,7 @@ export function AppointmentsPageImpl() {
             therapistId={therapistParam}
             therapists={therapistsQuery.data?.data ?? []}
             onTherapistChange={toolbarProps.onTherapistChange}
+            onDownload={canExport ? () => void setExportParam('therapist-day') : undefined}
             disabled={therapistsQuery.isLoading}
           />
 
@@ -386,7 +391,20 @@ export function AppointmentsPageImpl() {
             <Alert variant="destructive">
               <CiCircleAlert className="size-4" />
               <AlertTitle>Could not load the Therapist Day View</AlertTitle>
-              <AlertDescription>{getApiErrorMessage(therapistDayQuery.error)}</AlertDescription>
+              <AlertDescription>
+                <p>{getApiErrorMessage(therapistDayQuery.error)}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={therapistDayQuery.isFetching}
+                  onClick={() => void therapistDayQuery.refetch()}
+                >
+                  <PiArrowsClockwiseLight className="size-4" aria-hidden="true" />
+                  {therapistDayQuery.isFetching ? 'Retrying...' : 'Retry'}
+                </Button>
+              </AlertDescription>
             </Alert>
           ) : (
             <>
@@ -406,6 +424,8 @@ export function AppointmentsPageImpl() {
                 isFetching={therapistDayQuery.isFetching}
                 isFiltered={Boolean(therapistId)}
                 canCreate={canCreate}
+                dateKey={therapistDayDate}
+                timeZone={tenantTimeZone}
                 onOpen={(appointment) => void setAppointmentParam(String(appointment.id))}
               />
             </>
@@ -417,6 +437,13 @@ export function AppointmentsPageImpl() {
         appointmentId={selectedAppointmentId}
         onClose={() => void setAppointmentParam(null)}
       />
+      {canExport && activeView === 'therapist-day' && exportParam === 'therapist-day' ? (
+        <TherapistDayExportDialog
+          date={therapistDayDate}
+          therapistId={therapistId}
+          onClose={() => void setExportParam(null)}
+        />
+      ) : null}
       {cancellingAppointment ? (
         <CancelAppointmentDialog
           appointment={cancellingAppointment}

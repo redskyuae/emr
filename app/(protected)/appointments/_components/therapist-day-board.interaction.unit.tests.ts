@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { createElement, type ComponentProps } from 'react';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -56,6 +56,8 @@ function renderBoard(overrides: Partial<ComponentProps<typeof TherapistDayBoard>
       isFetching: false,
       isFiltered: false,
       canCreate: true,
+      dateKey: '13-12-2026',
+      timeZone: 'UTC',
       onOpen: () => undefined,
       ...overrides,
     })
@@ -194,6 +196,85 @@ describe('Therapist Day View board', () => {
         .getByRole('link', { name: 'Call Jasmina Baniyas at 0555941937' })
         .getAttribute('href')
     ).toBe('tel:0555941937');
+  });
+
+  // Fakes the clock (and its ticks) at `iso`, runs `body`, then restores real time.
+  function atTime(iso: string, body: () => void) {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date(iso));
+
+    try {
+      body();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  function nowMarker() {
+    // The marker itself, not its screen-reader "Now, " prefix inside it.
+    return screen.queryByText(
+      (_, element) =>
+        !element?.classList.contains('sr-only') &&
+        (element?.textContent?.startsWith('Now, ') ?? false)
+    );
+  }
+
+  it("should mark the current time on today's grid", () => {
+    atTime('2026-12-13T09:30:00Z', () => {
+      renderBoard({ appointments: [appointment()], dateKey: '13-12-2026', timeZone: 'UTC' });
+
+      expect(
+        screen.getByText((_, element) => element?.textContent === 'Now, 9:30 AM')
+      ).toBeTruthy();
+    });
+  });
+
+  it('should not mark the current time on another day', () => {
+    atTime('2026-12-13T09:30:00Z', () => {
+      renderBoard({ appointments: [appointment()], dateKey: '14-12-2026', timeZone: 'UTC' });
+
+      expect(nowMarker()).toBeNull();
+    });
+  });
+
+  it('should drop the current time from a day once Tenant midnight passes', () => {
+    atTime('2026-12-13T23:59:50Z', () => {
+      renderBoard({
+        appointments: [appointment({ startTime: '23:30', endTime: '23:59' })],
+        dateKey: '13-12-2026',
+        timeZone: 'UTC',
+      });
+      expect(nowMarker()?.textContent).toBe('Now, 11:59 PM');
+
+      act(() => vi.advanceTimersByTime(30_000));
+
+      expect(nowMarker()).toBeNull();
+    });
+  });
+
+  it('should start marking the current time when the day on show becomes today', () => {
+    atTime('2026-12-13T23:59:50Z', () => {
+      renderBoard({
+        appointments: [appointment({ startTime: '00:00', endTime: '00:30' })],
+        dateKey: '14-12-2026',
+        timeZone: 'UTC',
+      });
+      expect(nowMarker()).toBeNull();
+
+      act(() => vi.advanceTimersByTime(30_000));
+
+      expect(nowMarker()?.textContent).toBe('Now, 12:00 AM');
+    });
+  });
+
+  it('should label the time column at hours and half hours only', () => {
+    renderBoard({ appointments: [appointment()] });
+    const grid = screen.getByRole('region', { name: 'Therapist Day View grid' });
+
+    expect(within(grid).getAllByText('8:00 AM').length).toBeGreaterThan(0);
+    expect(within(grid).getAllByText('8:30 AM').length).toBeGreaterThan(0);
+    expect(within(grid).queryByText('8:15 AM')).toBeNull();
+    expect(within(grid).queryByText('8:45 AM')).toBeNull();
   });
 
   it('should total the day in the summary cards', () => {

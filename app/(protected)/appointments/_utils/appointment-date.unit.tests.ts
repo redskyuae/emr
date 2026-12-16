@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  minutesOfDay,
   formatLongDisplayDate,
   isDisplayDate,
   shiftDisplayDate,
@@ -29,6 +30,12 @@ describe('Appointment date utilities', () => {
 });
 
 describe('Therapist Day View date utilities', () => {
+  it('should give minutes since midnight on the Tenant clock', () => {
+    // 05:12 UTC is 10:42 in India.
+    expect(minutesOfDay(new Date('2026-12-15T05:12:00Z'), 'Asia/Kolkata')).toBe(10 * 60 + 42);
+    expect(minutesOfDay(new Date('2026-12-15T23:30:00Z'), 'UTC')).toBe(23 * 60 + 30);
+  });
+
   it('should accept only real calendar dates written DD-MM-YYYY', () => {
     expect(isDisplayDate('13-12-2026')).toBe(true);
     expect(isDisplayDate('31-02-2026')).toBe(false);

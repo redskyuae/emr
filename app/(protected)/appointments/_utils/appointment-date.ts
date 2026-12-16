@@ -29,6 +29,21 @@ function displayDate({ year, month, day }: ReturnType<typeof calendarDateParts>)
   return `${paddedDay}-${paddedMonth}-${year}`;
 }
 
+/** Minutes since midnight at `now`, in `timeZone` when given (the Tenant's clock). */
+export function minutesOfDay(now: Date, timeZone?: string) {
+  if (!timeZone) return now.getHours() * 60 + now.getMinutes();
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone,
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+
+  return Number(values.hour) * 60 + Number(values.minute);
+}
+
 export function todayDisplayDate(now = new Date(), timeZone?: string) {
   return displayDate(calendarDateParts(now, timeZone));
 }

@@ -76,6 +76,15 @@ describe('PDF report', () => {
     expect(drawn).toEqual(expect.arrayContaining(['MRN-000007 ', 'فاطمة', ' Khan']));
   });
 
+  it('should wrap a section heading too wide for the page onto further lines', async () => {
+    const heading = `${'W'.repeat(97)}001`;
+    await createPdfReport({ ...report, sections: [{ ...report.sections[0], heading }] });
+    const drawn = recordedPdfText();
+
+    expect(drawn).not.toContain(heading);
+    expect(drawn.filter((line) => /^W+(001)?$|^W*001$/.test(line)).join('')).toBe(heading);
+  });
+
   it('should flow a long table onto further pages', async () => {
     const rows = Array.from({ length: 200 }, (_, index) => [`Row ${index}`, '', String(index)]);
     await createPdfReport({ ...report, sections: [{ ...report.sections[0], rows }] });

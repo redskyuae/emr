@@ -1,6 +1,6 @@
 'use client';
 
-import { PiCaretLeftLight, PiCaretRightLight } from 'react-icons/pi';
+import { PiCaretLeftLight, PiCaretRightLight, PiDownloadSimpleLight } from 'react-icons/pi';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -26,6 +26,7 @@ export function TherapistDayToolbar({
   therapistId,
   therapists,
   onTherapistChange,
+  onDownload,
   disabled,
 }: {
   /** The day on show, `DD-MM-YYYY`. */
@@ -36,6 +37,8 @@ export function TherapistDayToolbar({
   therapistId: string | null;
   therapists: Array<{ id: number; name: string }>;
   onTherapistChange: (value: string | null) => void;
+  /** Opens the download; absent, and so hidden, without `appointment:export`. */
+  onDownload?: () => void;
   disabled: boolean;
 }) {
   return (
@@ -99,7 +102,7 @@ export function TherapistDayToolbar({
           disabled={disabled}
           onValueChange={(value) => onTherapistChange(value === ALL_FILTER ? null : value)}
         >
-          <SelectTrigger className="lg:ml-auto lg:w-56" aria-label="Filter by Therapist">
+          <SelectTrigger className="w-full lg:ml-auto lg:w-56" aria-label="Filter by Therapist">
             <SelectValue placeholder="All Therapists" />
           </SelectTrigger>
           <SelectContent>
@@ -111,6 +114,19 @@ export function TherapistDayToolbar({
             ))}
           </SelectContent>
         </Select>
+
+        {onDownload ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10"
+            disabled={disabled}
+            onClick={onDownload}
+          >
+            <PiDownloadSimpleLight className="size-4" aria-hidden="true" />
+            Download
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

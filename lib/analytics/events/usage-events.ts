@@ -126,7 +126,13 @@ export const usageEvents = {
   export_downloaded: {
     source: 'client',
     properties: {
-      export: prop.enum(['appointments', 'audit_events', 'user_audit_list', 'user_audit']),
+      export: prop.enum([
+        'appointments',
+        'therapist_day',
+        'audit_events',
+        'user_audit_list',
+        'user_audit',
+      ]),
       format: prop.enum(['excel', 'pdf', 'csv']),
     },
   },

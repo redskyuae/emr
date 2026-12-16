@@ -368,6 +368,23 @@ export const listAppointmentsSchema = z.object({
   limit: z.coerce.number().int().positive().optional(),
 });
 
+/** At most this many Therapists can be picked for one Therapist Day Schedule download. */
+const THERAPIST_DAY_SCHEDULE_MAX_THERAPISTS = 100;
+
+// One day of the Therapist Day View; no Therapists means every Therapist, plus the Appointments
+// that have none.
+export const therapistDayScheduleSchema = z.object({
+  slotDate: slotDateSchema,
+  therapistIds: z
+    .array(positiveIdSchema('Therapist ID'))
+    .max(
+      THERAPIST_DAY_SCHEDULE_MAX_THERAPISTS,
+      `Select at most ${THERAPIST_DAY_SCHEDULE_MAX_THERAPISTS} Therapists`
+    )
+    .optional()
+    .transform((ids) => (ids && ids.length > 0 ? [...new Set(ids)] : undefined)),
+});
+
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type CancelAppointmentInput = z.infer<typeof cancelAppointmentSchema>;
 export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
@@ -385,6 +402,7 @@ export type ListAppointmentsInput = z.infer<typeof listAppointmentsSchema>;
 export type CreateAppointmentData = CreateAppointmentInput & { tenantId: string };
 export type ValidatedCreateAppointmentData = CreateAppointmentData & { timeZone: string };
 export type AppointmentListParams = ListAppointmentsInput & { tenantId: string };
+export type TherapistDayScheduleInput = z.infer<typeof therapistDayScheduleSchema>;
 export type ProcedureResourceAvailabilityInput = z.infer<
   typeof procedureResourceAvailabilitySchema
 >;
