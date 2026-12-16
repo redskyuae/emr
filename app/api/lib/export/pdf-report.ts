@@ -57,6 +57,7 @@ const FOOTER_SPACE = 38;
 const DETAIL_COLUMNS = 4;
 const DETAIL_ROW_HEIGHT = 26;
 const DETAIL_LINE_HEIGHT = 10;
+const HEADING_LINE_HEIGHT = 13;
 
 const CELL_PADDING = 3.5;
 const CELL_FONT_SIZE = 6.5;
@@ -199,8 +200,13 @@ export async function createPdfReport(report: PdfReport): Promise<Uint8Array> {
     if (section.heading) {
       document.setFontSize(10.5);
       document.setTextColor(...PRIMARY);
-      drawTextLine(document, pdfText(section.heading), MARGIN, cursor + 4, 'bold');
-      cursor += 10;
+      // A long heading wraps within the page rather than running off its edge.
+      const headingLines = drawWrappedText(document, pdfText(section.heading), MARGIN, cursor + 4, {
+        maxWidth: contentWidth,
+        style: 'bold',
+        lineHeight: HEADING_LINE_HEIGHT,
+      });
+      cursor += 10 + (headingLines - 1) * HEADING_LINE_HEIGHT;
     }
 
     if (section.note) {

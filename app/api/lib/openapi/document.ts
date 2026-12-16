@@ -28,6 +28,16 @@ type OpenApiDocument = {
   };
 };
 
+// The { message, errors } body the Source Sync drain answers a failure with.
+const sourceSyncErrorSchema = {
+  type: 'object',
+  required: ['message', 'errors'],
+  properties: {
+    message: { type: 'string' },
+    errors: { type: 'array', items: { type: 'string' } },
+  },
+};
+
 const jsonContent = (schema: unknown, example?: unknown) => ({
   'application/json': {
     schema,
@@ -320,6 +330,14 @@ const auditExportForbiddenResponse = {
   description: 'No active Tenant, or the user lacks `audit-log:read` or `audit-log:export`.',
   content: jsonContent(schemaRef('ForbiddenError'), { message: 'Forbidden' }),
 };
+
+// The 403 of an operation gated by a single Permission.
+function permissionForbiddenResponse(permission: string) {
+  return {
+    description: `No active Tenant or the user lacks the \`${permission}\` permission.`,
+    content: jsonContent(schemaRef('ForbiddenError'), { message: 'Forbidden' }),
+  };
+}
 
 // The 200 response of an Audit Log export: a CSV or PDF file, never JSON.
 function auditExportFileResponse(file: {
@@ -1558,8 +1576,21 @@ const visitExample = {
   completedAt: null,
   cancelledAt: null,
   cancellationReason: null,
+  doctorSignedAt: null,
   createdOn: '2026-07-16T04:30:00.000Z',
   modifiedOn: '2026-07-16T04:30:00.000Z',
+};
+
+// An In Consultation Visit whose Doctor has signed the consultation: the Visits list shows it as
+// Doctor Signed until it is completed.
+const doctorSignedVisitExample = {
+  ...visitExample,
+  id: 503,
+  visitNumber: 'VST-1003',
+  queueToken: 3,
+  status: 'IN_CONSULTATION',
+  consultationStartedAt: '2026-07-16T04:45:00.000Z',
+  doctorSignedAt: '2026-07-16T05:05:00.000Z',
 };
 
 const doctorlessVisitExample = {
@@ -3567,6 +3598,11 @@ export const openApiDocument = {
     },
     { name: 'Role', description: 'Role management APIs for Tenant Admins.' },
     {
+      name: 'Source Sync',
+      description:
+        'Applies Patient and Visit changes from the Source System, received through the Ably Queue. Called by a scheduler, not by users.',
+    },
+    {
       name: 'Role Assignment',
       description: 'Staff Role Assignment APIs for Tenant Admins.',
     },
@@ -4031,10 +4067,16 @@ export const openApiDocument = {
             in: 'query',
             required: false,
             description:
-              'Why the browser is ending the Session, recorded as the reason in the Audit Log: `user` (Signed out by the user), `stale_tab` (the browser tab was closed or reopened), `session_expired`, or `tab_storage_unavailable`. Any other value is recorded with no reason.',
+              'Why the browser is ending the Session, recorded as the reason in the Audit Log: `user` (Signed out by the user), `stale_tab` (the browser tab was closed or reopened), `idle_timeout` (Signed out after inactivity), `session_expired`, or `tab_storage_unavailable`. Any other value is recorded with no reason.',
             schema: {
               type: 'string',
-              enum: ['user', 'stale_tab', 'session_expired', 'tab_storage_unavailable'],
+              enum: [
+                'user',
+                'stale_tab',
+                'idle_timeout',
+                'session_expired',
+                'tab_storage_unavailable',
+              ],
             },
           },
         ],
@@ -4165,6 +4207,7 @@ export const openApiDocument = {
                     dateOfBirth: '1985-04-12',
                     isActive: true,
                   },
+                  doctorProfile: { id: 42, isActive: true },
                 },
                 tenant: {
                   id: 'org_123',
@@ -4257,6 +4300,303 @@ export const openApiDocument = {
             content: jsonContent(dataEnvelopeSchema('Tenant')),
           },
           ...authenticatedErrorResponses,
+        },
+      },
+    },
+    '/api/v1/source-sync/drain': {
+      get: {
+        tags: ['Source Sync'],
+        summary: 'Apply waiting Source Sync changes',
+        description:
+          'Applies the Patient and Visit changes waiting in the Source Sync Ably Queue to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, one batch at a time in queue order, until the queue is empty or about 40 seconds have passed; whatever is left waits for the next call. A scheduler calls it every minute with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session: the Tenant comes from the server settings, never from the request. Only one drain runs at a time; an overlapping call returns `ran: false`. The response holds counts only, never Patient or Visit content.',
+        security: [{ cronSecret: [] }],
+        responses: {
+          '200': {
+            description:
+              'The drain ran (counts of what it applied and why it stopped), or another drain was already running.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['ran'],
+                    properties: {
+                      ran: { type: 'boolean' },
+                      reason: { type: 'string', enum: ['another drain is running'] },
+                      stoppedBy: {
+                        type: 'string',
+                        enum: ['empty', 'deadline', 'retry', 'cancelled', 'error'],
+                        description:
+                          'Read it even on a 200; none of these confirms that a change is still waiting. empty: nothing left; deadline: time ran out, and the drain asked Ably to put back a batch still being applied 10 seconds later. Ably may not get the request if the connection fails, and a batch put back is applied again from its first record by a later call, if the scheduler makes one; retry: a record failed for a reason that may clear (such as a dropped database connection), and the drain asked Ably to put its batch back, with the same limits; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
+                      },
+                      waitingAtStart: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  ran: true,
+                  stoppedBy: 'empty',
+                  waitingAtStart: 3,
+                  stats: {
+                    deliveries: 3,
+                    batches: 3,
+                    patients: {
+                      created: 0,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 1,
+                      updated: 2,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '401': {
+            description: 'The Authorization header is missing or does not carry the CRON_SECRET.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '502': {
+            description:
+              'Ably or the database could not be reached before the drain started. Every change stays in the queue for the next call.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync drain failed. It will run again.',
+              errors: ['Source Sync drain failed. It will run again.'],
+            }),
+          },
+          '503': {
+            description:
+              'CRON_SECRET is not set (the message does not name it), another Source Sync setting is missing (the message names it), or the configured Tenant does not exist.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'ABLY_SYNC_QUEUE is required',
+              errors: ['ABLY_SYNC_QUEUE is required'],
+            }),
+          },
+        },
+      },
+    },
+    '/api/v1/source-sync/webhook': {
+      post: {
+        tags: ['Source Sync'],
+        summary: 'Apply Source Sync changes posted by Ably',
+        description:
+          'Called by an Ably webhook rule on the Source System channel as soon as a change is published, not by users. Applies each batch the request carries to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, as the drain does for a queue delivery. It takes no Session: the Tenant comes from the server settings, never from the request. Accepts every JSON format a webhook rule can send: batched (`items`), single enveloped, or non-enveloped with `X-Ably-*` headers; not MessagePack. Ably retries a 5xx answer and not a 4xx one, so a record that may apply later answers 503 and one that never will answers 422. A change applied twice, here and from the queue, is skipped the second time by its source version. The response holds counts only, never Patient or Visit content.',
+        security: [{ ablySignature: [] }],
+        parameters: [
+          {
+            name: 'X-Ably-Key',
+            in: 'header',
+            required: true,
+            description: 'The name (`<appId>.<keyId>`) or id of the key Ably signed the body with.',
+            schema: { type: 'string' },
+            example: 'FPp9mA.key1',
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                description:
+                  'An Ably webhook body. Each message `data` is a Source Sync batch (`type`, `client`, `body`), as published to the channel.',
+              },
+              examples: {
+                batched: {
+                  value: {
+                    items: [
+                      {
+                        webhookId: 'ABcDEf',
+                        source: 'channel.message',
+                        serial: 'a7bcdEFghIjklm123456789:4',
+                        timestamp: 1797312622426,
+                        name: 'channel.message',
+                        data: {
+                          channelId: 'AyurvedicTest',
+                          site: 'eu-west-1-A',
+                          messages: [
+                            {
+                              id: 'ABcDefgHIj:1:0',
+                              timestamp: 1797312622400,
+                              data: '{"type":"visits","client":"AyurvedicTest","body":"{\\"batchId\\":\\"db19a5bd\\",\\"mode\\":\\"delta\\",\\"dryRun\\":false,\\"records\\":[]}"}',
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Every batch in the request was applied, skipped or parked.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['settlement', 'messages', 'stats'],
+                    properties: {
+                      settlement: { type: 'string', enum: ['ack'] },
+                      messages: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  settlement: 'ack',
+                  messages: 1,
+                  stats: {
+                    deliveries: 1,
+                    batches: 1,
+                    patients: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '400': {
+            description:
+              'The body is not an Ably channel message envelope. Ably does not retry it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Webhook request is not an Ably message envelope.',
+              errors: ['Webhook request is not an Ably message envelope.'],
+            }),
+          },
+          '401': {
+            description:
+              'The request is not signed with ABLY_API_KEY: the X-Ably-Key or X-Ably-Signature header is missing or does not match.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '415': {
+            description: 'The webhook rule sends MessagePack; set it to JSON.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Send the webhook as JSON: MessagePack is not supported.',
+              errors: ['Send the webhook as JSON: MessagePack is not supported.'],
+            }),
+          },
+          '422': {
+            description:
+              'A batch can never apply: it is not a Source Sync batch, comes from another client than SOURCE_SYNC_CLIENT, or a record in it was refused. The logs name the reason. Ably does not retry it; the queue, when its rule is kept, dead-letters it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records can never be applied. See the Source Sync logs.',
+              errors: ['Some records can never be applied. See the Source Sync logs.'],
+            }),
+          },
+          '502': {
+            description:
+              'Applying failed unexpectedly, for example the database could not be reached. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync webhook failed. Ably will retry.',
+              errors: ['Source Sync webhook failed. Ably will retry.'],
+            }),
+          },
+          '503': {
+            description:
+              'A Source Sync setting is missing (the message names it), the configured Tenant does not exist, or a record failed for a reason that may clear. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records could not be applied yet. Ably will retry.',
+              errors: ['Some records could not be applied yet. Ably will retry.'],
+            }),
+          },
         },
       },
     },
@@ -5385,7 +5725,7 @@ export const openApiDocument = {
         tags: ['Doctor Schedule'],
         summary: 'List Doctor Slots',
         description:
-          'Generates available DoctorSlots for a Doctor on one date from active DoctorSchedules and assigned DoctorRotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable.',
+          'Generates available DoctorSlots for a Doctor on one date from active DoctorSchedules and assigned DoctorRotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable. Requires `doctor-slot:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -5425,6 +5765,7 @@ export const openApiDocument = {
             }),
           },
           ...authenticatedListErrorResponses,
+          '403': permissionForbiddenResponse('doctor-slot:read'),
         },
       },
     },
@@ -5826,7 +6167,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Create Appointment',
         description:
-          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment.',
+          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment. Appointments may be booked for the current time: the Doctor slot in progress, or for a Procedure the 15-minute time slot holding the current time in the Tenant Time Zone, is still bookable, and only a slot that has already ended is rejected as past.',
         security: [{ cookieAuth: [] }],
         requestBody: {
           required: true,
@@ -5887,11 +6228,11 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request shape or values are invalid, including a Procedure end time that is not after its start time.',
+              'The request shape or values are invalid, including a Procedure end time that is not after its start time, or Doctor slots or a Procedure time slot that have already ended.',
             content: {
               'application/json': {
                 schema: {
-                  oneOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
+                  anyOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
                 },
                 examples: {
                   invalidProcedureTime: {
@@ -5899,6 +6240,20 @@ export const openApiDocument = {
                     value: {
                       message: 'Validation failed',
                       errors: ['End time must be after start time'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
                     },
                   },
                 },
@@ -5966,7 +6321,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Download an Appointment schedule',
         description:
-          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied.',
+          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied. Requires `appointment:export`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6053,6 +6408,7 @@ export const openApiDocument = {
             },
           },
           ...authenticatedListErrorResponses,
+          '403': permissionForbiddenResponse('appointment:export'),
           '409': {
             description:
               'The matching Appointment count exceeds the server export limit. Narrow the filters before retrying.',
@@ -6061,6 +6417,126 @@ export const openApiDocument = {
               errors: ['Too many Appointments to export (1000). Narrow the filters.'],
             }),
           },
+        },
+      },
+    },
+    '/api/v1/appointments/therapist-day/export': {
+      get: {
+        tags: ['Appointment'],
+        summary: 'Download a Therapist Day Schedule',
+        description:
+          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          {
+            name: 'format',
+            in: 'query',
+            required: true,
+            description: 'File format generated by the server.',
+            schema: { type: 'string', enum: ['excel', 'pdf'] },
+          },
+          {
+            name: 'slotDate',
+            in: 'query',
+            required: true,
+            description: 'Tenant-local day of the schedule in DD-MM-YYYY format.',
+            schema: { type: 'string', pattern: '^\\d{2}-\\d{2}-\\d{4}$', example: '16-12-2026' },
+          },
+          {
+            name: 'therapistId',
+            in: 'query',
+            required: false,
+            description:
+              'Repeat (or comma-separate) to include only these Therapists, at most 100. Omit for every Therapist and the Appointments with no Therapist.',
+            schema: { type: 'array', maxItems: 100, items: { type: 'integer', minimum: 1 } },
+            style: 'form',
+            explode: true,
+            example: [8, 3],
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Generated Therapist Day Schedule attachment, named `therapist-day-schedule-YYYY-MM-DD.pdf` or `.xlsx`.',
+            headers: {
+              'Content-Disposition': {
+                description: 'Attachment filename selected by the server.',
+                schema: {
+                  type: 'string',
+                  example: 'attachment; filename="therapist-day-schedule-2026-12-16.pdf"',
+                },
+              },
+            },
+            content: {
+              'application/pdf': { schema: { type: 'string', format: 'binary' } },
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+                schema: { type: 'string', format: 'binary' },
+              },
+            },
+          },
+          '400': {
+            description:
+              'The format, day or Therapist filter is invalid, or a Therapist is not in the active Tenant.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  invalidFormat: {
+                    summary: 'Unsupported format',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Export format must be excel or pdf'],
+                    },
+                  },
+                  missingDate: {
+                    summary: 'No day given',
+                    value: { message: 'Validation failed', errors: ['Slot date is required'] },
+                  },
+                  invalidDate: {
+                    summary: 'Day not in DD-MM-YYYY format',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Slot date must be in DD-MM-YYYY format'],
+                    },
+                  },
+                  unknownTherapist: {
+                    summary: 'Therapist not in the active Tenant',
+                    value: { message: 'Validation failed', errors: ['Therapist 41 is Invalid.'] },
+                  },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:export'),
+          '409': {
+            description:
+              'More than 999 Appointments would be read. Unless exactly one Therapist is picked, the whole day is counted, so picking fewer Therapists does not help: download one Therapist at a time.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  wholeDay: {
+                    summary: 'All Therapists, or several picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: [
+                        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+                      ],
+                    },
+                  },
+                  oneTherapist: {
+                    summary: 'One Therapist picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: ['Too many Appointments for this Therapist to export (1000).'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
         },
       },
     },
@@ -6356,8 +6832,8 @@ export const openApiDocument = {
             description:
               "Today's Visit queue, or the Visits matching the date range and filters (for example GET /api/v1/visits?fromDate=01-07-2026&toDate=16-07-2026&status=COMPLETED&query=asha).",
             content: jsonContent(paginatedSchema('Visit'), {
-              data: [visitExample],
-              meta: { total: 1, totalPages: 1, pageSize: 10, pageNumber: 1 },
+              data: [visitExample, doctorSignedVisitExample],
+              meta: { total: 2, totalPages: 1, pageSize: 10, pageNumber: 1 },
             }),
           },
           '400': {
@@ -7004,7 +7480,7 @@ export const openApiDocument = {
         tags: ['Visit Diagnosis'],
         summary: 'List Visit diagnoses',
         description:
-          "Returns the ICD-10-CM and Ayurveda diagnoses recorded on a Visit of any status, ICD-10-CM first, the Principal diagnosis first within each code system, then in saved order. code and title come from the referenced Diagnosis Code or Ayurveda Diagnosis Code even if it was deleted after recording; icdMapping is the Ayurveda code's current ICD-10-CM mapping. The Tenant is resolved from the active Session.",
+          "Returns the ICD-10-CM and Ayurveda diagnoses recorded on a Visit of any status, ICD-10-CM first, the Principal diagnosis first within each code system, then in saved order. code and title come from the referenced Diagnosis Code or Ayurveda Diagnosis Code even if it was deleted after recording; icdMapping is the Ayurveda code's current ICD-10-CM mapping. The Tenant is resolved from the active Session. Requires `visit-diagnosis:read`.",
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         responses: {
@@ -7022,7 +7498,7 @@ export const openApiDocument = {
             }),
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('visit-diagnosis:read'),
           '404': visitNotFoundResponse,
           '500': responseRef('InternalServerError'),
         },
@@ -7031,7 +7507,7 @@ export const openApiDocument = {
         tags: ['Visit Diagnosis'],
         summary: 'Save Visit diagnoses',
         description:
-          'Replaces the whole diagnosis list of an Active (Checked-in or In Consultation) Visit in one transaction; an empty list clears it. Each entry names its codeSystem: ICD10CM entries need diagnosisCodeId and AYURVEDA entries need ayurvedaDiagnosisCodeId (the other id is ignored). A code system with entries needs exactly one PRINCIPAL; a code may appear once per code system; at most 20 entries. sortOrder follows array position, starting at 1. Referenced codes must exist in the Tenant and not be deleted, except a code this Visit already records. Notes are trimmed, at most 500 characters, and blank notes are stored as null. A Completed Visit is corrected with PUT /api/v1/visits/{id}/diagnoses/amend. The Tenant is resolved from the active Session. Requires the `visit:update` permission.',
+          'Replaces the whole diagnosis list of an Active (Checked-in or In Consultation) Visit in one transaction; an empty list clears it. Each entry names its codeSystem: ICD10CM entries need diagnosisCodeId and AYURVEDA entries need ayurvedaDiagnosisCodeId (the other id is ignored). A code system with entries needs exactly one PRINCIPAL; a code may appear once per code system; at most 20 entries. sortOrder follows array position, starting at 1. Referenced codes must exist in the Tenant and not be deleted, except a code this Visit already records. Notes are trimmed, at most 500 characters, and blank notes are stored as null. A Completed Visit is corrected with PUT /api/v1/visits/{id}/diagnoses/amend. The Tenant is resolved from the active Session. Requires `visit-diagnosis:update`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         requestBody: requestBody('SaveVisitDiagnosesRequest', visitDiagnosesRequestExample),
@@ -7044,10 +7520,7 @@ export const openApiDocument = {
           },
           '400': visitDiagnosesBadRequestResponse,
           '401': responseRef('Unauthorized'),
-          '403': {
-            description: 'No active Tenant or the user lacks the `visit:update` permission.',
-            content: jsonContent(schemaRef('ForbiddenError'), { message: 'Forbidden' }),
-          },
+          '403': permissionForbiddenResponse('visit-diagnosis:update'),
           '404': visitNotFoundResponse,
           '409': {
             description:
@@ -7339,7 +7812,7 @@ export const openApiDocument = {
         tags: ['Visit'],
         summary: 'Upload a Visit document to Blob',
         description:
-          'Uploads a single file to Blob storage and returns its URL and metadata. This does not persist anything against a Visit — send the returned metadata in a Check-in payload (documents[]) or to POST /api/v1/visits/{id}/documents. Accepts a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF) up to 4.5MB.',
+          'Uploads a single file to Blob storage and returns its URL and metadata. This does not persist anything against a Visit — send the returned metadata in a Check-in payload (documents[]) or to POST /api/v1/visits/{id}/documents. Accepts a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF) up to 4.5MB. Requires `visit-document:upload`.',
         security: [{ cookieAuth: [] }],
         requestBody: {
           required: true,
@@ -7369,7 +7842,7 @@ export const openApiDocument = {
             }),
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('visit-document:upload'),
           '500': responseRef('InternalServerError'),
         },
       },
@@ -7378,7 +7851,8 @@ export const openApiDocument = {
       get: {
         tags: ['Visit'],
         summary: 'List Visit documents',
-        description: 'Lists the documents attached to a Visit in the active Tenant.',
+        description:
+          'Lists the documents attached to a Visit in the active Tenant. Requires `visit-document:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         responses: {
@@ -7389,13 +7863,14 @@ export const openApiDocument = {
             }),
           },
           ...authenticatedErrorResponses,
+          '403': permissionForbiddenResponse('visit-document:read'),
         },
       },
       post: {
         tags: ['Visit'],
         summary: 'Attach a document to a Visit',
         description:
-          'Persists a document (already uploaded via POST /api/v1/visits/documents) against an Active Visit. A Completed or Cancelled Visit cannot be edited.',
+          'Persists a document (already uploaded via POST /api/v1/visits/documents) against an Active Visit. A Completed or Cancelled Visit cannot be edited. Requires `visit-document:upload`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         requestBody: requestBody('VisitDocumentMetadata', uploadedVisitDocumentExample),
@@ -7408,7 +7883,7 @@ export const openApiDocument = {
           },
           '400': responseRef('ValidationFailed'),
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('visit-document:upload'),
           '404': responseRef('NotFound'),
           '409': {
             description: 'The Visit is Completed or Cancelled.',
@@ -7426,7 +7901,7 @@ export const openApiDocument = {
         tags: ['Visit'],
         summary: 'Delete a Visit document',
         description:
-          'Removes a document from an Active Visit and deletes the underlying Blob file. A Completed or Cancelled Visit cannot be edited.',
+          'Removes a document from an Active Visit and deletes the underlying Blob file. A Completed or Cancelled Visit cannot be edited. Requires `visit-document:delete`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Visit'),
@@ -7441,7 +7916,7 @@ export const openApiDocument = {
         responses: {
           '204': { description: 'Document deleted.' },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('visit-document:delete'),
           '404': {
             description: 'The Visit or document was not found.',
             content: jsonContent(schemaRef('ValidationError'), {
@@ -8759,7 +9234,7 @@ export const openApiDocument = {
         tags: ['Clinical Note'],
         summary: 'Sign Clinical Note',
         description:
-          'Signs a draft Clinical Note for the Patient in the active Tenant, setting status to "signed" and stamping signedAt. A signed note is immutable — subsequent updates are rejected with 409 Conflict, and re-signing an already-signed note returns 409 Conflict.',
+          'Signs a draft Clinical Note for the Patient in the active Tenant, setting status to "signed" and stamping signedAt. A signed note is immutable — subsequent updates are rejected with 409 Conflict, and re-signing an already-signed note returns 409 Conflict. Signing a note that the Doctor of the Visit wrote on it sets the Visit doctorSignedAt, so an In Consultation Visit then reads as Doctor Signed; a note by anyone else, such as a Nursing note, does not.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -8781,7 +9256,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Patient Chart',
         description:
-          'Returns the aggregated Patient Chart for one Patient in the active Tenant — Allergies, Problem List, Vital Signs, Medications, and Clinical Notes in a single payload for the chart initial load. Each collection is capped at its most-recent 100 records; the per-record endpoints remain the source of truth for pagination and writes. The tenantId is resolved from the active authenticated Session.',
+          'Returns the aggregated Patient Chart for one Patient in the active Tenant — Allergies, Problem List, Vital Signs, Medications, and Clinical Notes in a single payload for the chart initial load. Each collection is capped at its most-recent 100 records; the per-record endpoints remain the source of truth for pagination and writes. The tenantId is resolved from the active authenticated Session. Requires `patient-chart:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Patient')],
         responses: {
@@ -8798,6 +9273,7 @@ export const openApiDocument = {
             }),
           },
           ...authenticatedErrorResponses,
+          '403': permissionForbiddenResponse('patient-chart:read'),
         },
       },
     },
@@ -8806,7 +9282,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Consolidated Patient Report',
         description:
-          'Reads everything needed to print one Consolidated Patient Report: the course of care of one Patient in the active Tenant across a report period. Requires `visit:read`. The period is given as `fromDate` and `toDate` in DD-MM-YYYY, both ends inclusive, and may be at most 366 days; `period` echoes it back in DD-MM-YYYY. Cancelled Visits are left out and Visits are listed oldest first. Each Visit carries its signed Clinical Notes (drafts are never included), the Treatment Sessions given in it, and `painScore` from the latest Vital Signs set of that Visit that recorded one. `diagnoses` lists each Visit Diagnosis once across the period, in the order first recorded, with `firstRecordedOn` as DD-MM-YYYY. `treatmentPlans` lists the Patient Treatment Plans worked on in the period plus Pending and In Progress plans that existed by the period end. `medications` lists those taken at any time in the period; a stopped or completed medication without an end date is treated as ending when it was last changed. `consultingDoctor` is the Doctor of the latest Visit that had one, or null. `latestPlan` is the plan text of the latest signed Clinical Note that has one, or null. Identity documents, Emirates ID and passport are never returned. Times are UTC; `timeZone` is the Tenant operational time zone to display them in. The tenantId is resolved from the active authenticated Session.',
+          'Reads everything needed to print one Consolidated Patient Report: the course of care of one Patient in the active Tenant across a report period. Requires `report:read`. The period is given as `fromDate` and `toDate` in DD-MM-YYYY, both ends inclusive, and may be at most 366 days; `period` echoes it back in DD-MM-YYYY. Cancelled Visits are left out and Visits are listed oldest first. Each Visit carries its signed Clinical Notes (drafts are never included), the Treatment Sessions given in it, and `painScore` from the latest Vital Signs set of that Visit that recorded one. `diagnoses` lists each Visit Diagnosis once across the period, in the order first recorded, with `firstRecordedOn` as DD-MM-YYYY. `treatmentPlans` lists the Patient Treatment Plans worked on in the period plus Pending and In Progress plans that existed by the period end. `medications` lists those taken at any time in the period; a stopped or completed medication without an end date is treated as ending when it was last changed. `consultingDoctor` is the Doctor of the latest Visit that had one, or null. `latestPlan` is the plan text of the latest signed Clinical Note that has one, or null. Identity documents, Emirates ID and passport are never returned. Times are UTC; `timeZone` is the Tenant operational time zone to display them in. The tenantId is resolved from the active authenticated Session.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -8846,7 +9322,7 @@ export const openApiDocument = {
             }),
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('report:read'),
           '404': {
             description: 'No Patient with this ID in the active Tenant.',
             content: jsonContent(schemaRef('ValidationError'), {
@@ -9210,7 +9686,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Assign Treatment to Patient',
         description:
-          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
+          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. When visitId is sent, the plan records that Visit as the one it was assigned in. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Patient')],
         requestBody: {
@@ -9223,6 +9699,7 @@ export const openApiDocument = {
                 sequencedWithExtraSessions: {
                   value: { treatmentId: 13, additionalSessions: 2 },
                 },
+                assignedInVisit: { value: { treatmentId: 12, totalSessions: 5, visitId: 5120 } },
               },
             },
           },
@@ -9242,6 +9719,7 @@ export const openApiDocument = {
                 totalSessions: 5,
                 status: 'PENDING',
                 completedSessions: 0,
+                assignedVisitId: 5120,
                 sessions: [
                   {
                     id: 901,
@@ -9292,18 +9770,45 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': responseRef('Forbidden'),
           '404': {
-            description: 'Patient or Treatment not found in the active Tenant.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Treatment not found',
-              errors: ['Treatment not found'],
-            }),
+            description:
+              'Patient or Treatment not found in the active Tenant, or the visitId names no Visit of this Patient.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  treatment: {
+                    value: { message: 'Treatment not found', errors: ['Treatment not found'] },
+                  },
+                  visit: { value: { message: 'Visit not found', errors: ['Visit not found'] } },
+                },
+              },
+            },
           },
           '409': {
-            description: 'The Patient is Provisional or the Treatment has no Session templates.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Patient must be registered before assigning a Treatment Plan.',
-              errors: ['Patient must be registered before assigning a Treatment Plan.'],
-            }),
+            description:
+              'The Patient is Provisional or inactive, the Treatment has no Session templates, or the Visit is no longer Checked In or In Consultation.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  provisional: {
+                    value: {
+                      message: 'Patient must be registered before assigning a Treatment Plan.',
+                      errors: ['Patient must be registered before assigning a Treatment Plan.'],
+                    },
+                  },
+                  closedVisit: {
+                    value: {
+                      message:
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      errors: [
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
           },
           '500': responseRef('InternalServerError'),
         },
@@ -9314,7 +9819,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Patient Timeline',
         description:
-          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client renders them in its own time zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session.',
+          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client renders them in its own time zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -9417,7 +9922,7 @@ export const openApiDocument = {
             }),
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('patient-timeline:read'),
           '500': responseRef('InternalServerError'),
         },
       },
@@ -9460,7 +9965,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Reschedule Appointment',
         description:
-          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. A successful reschedule returns the Appointment to the system Scheduled status.',
+          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. As when booking, the Appointment may be moved to the current time slot but not to one that has already ended. A successful reschedule returns the Appointment to the system Scheduled status. Requires `appointment:reschedule`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: {
@@ -9488,14 +9993,38 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request is missing a Rescheduling reason, invalid, unchanged, in the past, or selects non-consecutive DoctorSlots.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Validation failed',
-              errors: ['Rescheduling reason is required'],
-            }),
+              'The request is missing a Rescheduling reason, invalid, unchanged, moves to Doctor slots or a Procedure time slot that have already ended, or selects non-consecutive DoctorSlots.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  missingReason: {
+                    summary: 'Missing Rescheduling reason',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Rescheduling reason is required'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
+                    },
+                  },
+                },
+              },
+            },
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('appointment:reschedule'),
           '404': {
             description: 'No such Appointment exists in the active Tenant.',
             content: jsonContent(schemaRef('NotFoundError'), {
@@ -9535,7 +10064,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Cancel Appointment',
         description:
-          'Irreversibly changes a Scheduled or Confirmed Appointment in the active Tenant to the system Cancelled status. The operation records an active Tenant Appointment Cancelled Reason and cancellation time while preserving the Booking Number and original schedule. Consultation Slot Reservations are released atomically. Repeated or concurrent cancellation attempts are rejected.',
+          'Irreversibly changes a Scheduled or Confirmed Appointment in the active Tenant to the system Cancelled status. The operation records an active Tenant Appointment Cancelled Reason and cancellation time while preserving the Booking Number and original schedule. Consultation Slot Reservations are released atomically. Repeated or concurrent cancellation attempts are rejected. Requires `appointment:cancel`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: requestBody('CancelAppointmentRequest', cancelAppointmentRequestExample),
@@ -9554,7 +10083,7 @@ export const openApiDocument = {
             }),
           },
           '401': responseRef('Unauthorized'),
-          '403': responseRef('Forbidden'),
+          '403': permissionForbiddenResponse('appointment:cancel'),
           '404': {
             description: 'No such Appointment exists in the active Tenant.',
             content: jsonContent(schemaRef('NotFoundError'), {
@@ -10706,6 +11235,19 @@ export const openApiDocument = {
   },
   components: {
     securitySchemes: {
+      ablySignature: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Ably-Signature',
+        description:
+          'Ably signs each webhook request with the key the webhook rule names, which must be ABLY_API_KEY: `X-Ably-Key` names the key and `X-Ably-Signature` is the base64 HMAC-SHA256 of the raw body under its secret.',
+      },
+      cronSecret: {
+        type: 'http',
+        scheme: 'bearer',
+        description:
+          'The CRON_SECRET server setting, sent as `Authorization: Bearer <CRON_SECRET>` by the scheduler that calls Source Sync.',
+      },
       cookieAuth: {
         type: 'apiKey',
         in: 'cookie',
@@ -11390,7 +11932,16 @@ export const openApiDocument = {
       },
       CurrentUserIdentity: {
         type: 'object',
-        required: ['id', 'name', 'email', 'image', 'phone', 'emailVerified', 'staffProfile'],
+        required: [
+          'id',
+          'name',
+          'email',
+          'image',
+          'phone',
+          'emailVerified',
+          'staffProfile',
+          'doctorProfile',
+        ],
         properties: {
           id: { type: 'string', description: 'BetterAuth user ID.' },
           name: { type: 'string' },
@@ -11401,6 +11952,23 @@ export const openApiDocument = {
           staffProfile: {
             oneOf: [schemaRef('CurrentUserStaffProfile'), { type: 'null' }],
           },
+          doctorProfile: {
+            oneOf: [schemaRef('CurrentUserDoctorProfile'), { type: 'null' }],
+            description:
+              'The Doctor record linked to this user in the Active Tenant, or null when the user is not a Doctor. A user with the Doctor Role works the Visits of this Doctor.',
+          },
+        },
+      },
+      CurrentUserDoctorProfile: {
+        type: 'object',
+        required: ['id', 'isActive'],
+        properties: {
+          id: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Doctor ID, as used by doctorId filters.',
+          },
+          isActive: { type: 'boolean' },
         },
       },
       CurrentUserTenant: {
@@ -11719,6 +12287,10 @@ export const openApiDocument = {
               'replace',
               'remove',
               'revoke',
+              'cancel',
+              'reschedule',
+              'export',
+              'upload',
             ],
           },
           name: {
@@ -11767,6 +12339,10 @@ export const openApiDocument = {
               'replace',
               'remove',
               'revoke',
+              'cancel',
+              'reschedule',
+              'export',
+              'upload',
             ],
           },
           description: { type: ['string', 'null'], maxLength: 500 },
@@ -11817,6 +12393,10 @@ export const openApiDocument = {
               'replace',
               'remove',
               'revoke',
+              'cancel',
+              'reschedule',
+              'export',
+              'upload',
             ],
           },
           name: {
@@ -12452,6 +13032,7 @@ export const openApiDocument = {
           'admitSource',
           'appointment',
           'checkedInAt',
+          'doctorSignedAt',
           'createdOn',
           'modifiedOn',
         ],
@@ -12519,6 +13100,13 @@ export const openApiDocument = {
           cancellationReason: {
             type: ['string', 'null'],
             description: 'Plain text or Markdown formatting.',
+          },
+          doctorSignedAt: {
+            type: ['string', 'null'],
+            format: 'date-time',
+            description:
+              "When the latest Clinical Note written by the Visit's Doctor on this Visit was signed, or null while none is signed. Notes by other users, such as a signed Nursing note, do not count. Derived from the Visit Clinical Notes, not a Visit Status: an In Consultation Visit with a value reads as Doctor Signed.",
+            example: '2026-07-16T05:05:00.000Z',
           },
           createdOn: { type: 'string', format: 'date-time' },
           modifiedOn: { type: 'string', format: 'date-time' },
@@ -14049,7 +14637,10 @@ export const openApiDocument = {
           therapistSkill: { type: ['string', 'null'] },
           legacyConductionNote: { type: ['string', 'null'] },
           completionStatus: { type: 'string', enum: ['PENDING', 'COMPLETED'] },
-          completionSource: { type: ['string', 'null'], enum: ['VISIT', 'LEGACY_IMPORT', null] },
+          completionSource: {
+            type: ['string', 'null'],
+            enum: ['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC', null],
+          },
           completedVisitId: { type: ['integer', 'null'], minimum: 1 },
           completedAt: { type: ['string', 'null'], format: 'date-time' },
           startedVisitId: {
@@ -14102,6 +14693,12 @@ export const openApiDocument = {
           totalSessions: { type: 'integer', minimum: 1 },
           status: { type: 'string', enum: ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'STOPPED'] },
           completedSessions: { type: 'integer', minimum: 0 },
+          assignedVisitId: {
+            type: ['integer', 'null'],
+            minimum: 1,
+            description:
+              'The Visit the plan was assigned in: from Assign Treatment Plan in a Visit, or from Treatment Sync once the EMR has the Source Visit. Null when assigned outside a Visit.',
+          },
           sessions: { type: 'array', items: schemaRef('PatientTreatmentPlanSession') },
         },
       },
@@ -14170,6 +14767,12 @@ export const openApiDocument = {
             maximum: 100,
             description:
               'Optional for Sequenced Treatments only. Appends this many Sessions using the final Session template during assignment.',
+          },
+          visitId: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              "Optional. The Checked In or In Consultation Visit of the same Patient the plan is assigned in; recorded as the plan's assignedVisitId, so the Visit still shows the plan after it closes.",
           },
         },
       },

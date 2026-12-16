@@ -191,6 +191,16 @@ describe('createAppointmentCommand', () => {
     });
   });
 
+  it('should map Doctor slots that ended before the write to a past-slot error', async () => {
+    validate.mockResolvedValue({ success: true, data: validatedData });
+    repo.createAppointment.mockResolvedValue({ success: false, outcome: 'slot-past' });
+
+    await expect(createAppointmentCommand({}, 'tenant-1')).resolves.toEqual({
+      success: false,
+      errors: ['Selected Doctor slots cannot be in the past.'],
+    });
+  });
+
   it('should describe a past Procedure time without referring to Doctor slots', async () => {
     validate.mockResolvedValue({
       success: true,
@@ -213,7 +223,7 @@ describe('createAppointmentCommand', () => {
 
     await expect(createAppointmentCommand({}, 'tenant-1')).resolves.toEqual({
       success: false,
-      errors: ['Procedure time must be in the future.'],
+      errors: ['Procedure time cannot be in the past.'],
     });
   });
 

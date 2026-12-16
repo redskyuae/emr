@@ -1,5 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { appointmentModeRepository } from '../../appointment-mode/repository/appointment-mode-repository';
 import { appointmentReasonRepository } from '../../appointment-reason/repository/appointment-reason-repository';
@@ -587,6 +587,54 @@ describe('validateCreateAppointment', () => {
       errors: [
         'Matching Provisional Patient must complete or reconcile Patient Registration before another Appointment.',
       ],
+    });
+  });
+
+  describe('booking for the current time', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      // 09:07 on 16 July 2026 in the Tenant time zone (Asia/Kolkata).
+      vi.setSystemTime(new Date('2026-07-16T03:37:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should accept Doctor slots starting with the slot in progress', async () => {
+      await expect(
+        validateCreateAppointment({ ...payload, slotDate: '16-07-2026' }, 'tenant-1')
+      ).resolves.toMatchObject({ success: true, data: { slotTimes: ['09:00', '09:15'] } });
+    });
+
+    it('should reject Doctor slots starting with a slot that has already ended', async () => {
+      vi.setSystemTime(new Date('2026-07-16T03:50:00.000Z'));
+
+      await expect(
+        validateCreateAppointment({ ...payload, slotDate: '16-07-2026' }, 'tenant-1')
+      ).resolves.toEqual({
+        success: false,
+        errors: ['Selected Doctor slots cannot be in the past.'],
+      });
+      expect(appointmentRepo.getReservedSlotTimes).not.toHaveBeenCalled();
+    });
+
+    it('should accept a Procedure starting in the current time slot', async () => {
+      await expect(
+        validateCreateAppointment(
+          { ...procedurePayload, slotDate: '16-07-2026', startTime: '09:00' },
+          'tenant-1'
+        )
+      ).resolves.toMatchObject({ success: true, data: { startTime: '09:00' } });
+    });
+
+    it('should reject a Procedure starting in a time slot that has already ended', async () => {
+      await expect(
+        validateCreateAppointment(
+          { ...procedurePayload, slotDate: '16-07-2026', startTime: '08:45' },
+          'tenant-1'
+        )
+      ).resolves.toEqual({ success: false, errors: ['Procedure time cannot be in the past.'] });
     });
   });
 });

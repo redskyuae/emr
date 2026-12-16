@@ -5,10 +5,7 @@ import { db } from '@/app/db';
 import { country as countryTable } from '@/app/db/schema/country';
 import { language as languageTable } from '@/app/db/schema/language';
 import { nationality as nationalityTable } from '@/app/db/schema/nationality';
-import {
-  patient as patientTable,
-  patientMrnCounter as patientMrnCounterTable,
-} from '@/app/db/schema/patient';
+import { patient as patientTable } from '@/app/db/schema/patient';
 import { religion as religionTable } from '@/app/db/schema/religion';
 import { state as stateTable } from '@/app/db/schema/state';
 import type {
@@ -21,7 +18,7 @@ import type {
 } from '../schemas/patient-schema';
 import { isRealEmiratesId, normaliseEmiratesId } from '../schemas/patient-schema';
 import { patientIdentityDocumentRepository } from './patient-identity-document-repository';
-import { formatPatientMrn } from './patient-mrn';
+import { allocatePatientMrn } from './patient-mrn';
 
 type PatientRow = Omit<
   Patient,
@@ -258,18 +255,11 @@ async function replaceIdentityDocuments(
 
 async function createPatient(data: CreatePatientData): Promise<Patient> {
   const createdId = await db.transaction(async (tx) => {
-    const [counter] = await tx
-      .insert(patientMrnCounterTable)
-      .values({ tenantId: data.tenantId, lastNumber: 1001 })
-      .onConflictDoUpdate({
-        target: patientMrnCounterTable.tenantId,
-        set: { lastNumber: sql`${patientMrnCounterTable.lastNumber} + 1` },
-      })
-      .returning({ lastNumber: patientMrnCounterTable.lastNumber });
+    const mrn = await allocatePatientMrn(tx, data.tenantId);
 
     const [createdPatient] = await tx
       .insert(patientTable)
-      .values({ ...patientValues(data), mrn: formatPatientMrn(counter.lastNumber) })
+      .values({ ...patientValues(data), mrn })
       .returning({ id: patientTable.id });
 
     // Same transaction as the patient row: a failed document write must not

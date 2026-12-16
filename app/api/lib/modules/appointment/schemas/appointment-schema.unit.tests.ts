@@ -6,6 +6,7 @@ import {
   listAppointmentsSchema,
   procedureResourceAvailabilitySchema,
   rescheduleAppointmentSchema,
+  therapistDayScheduleSchema,
 } from './appointment-schema';
 
 const validPayload = {
@@ -490,6 +491,57 @@ describe('Appointment schema', () => {
           .safeParse({ slotDate: '31-12-2099', startTime: '11:00', endTime: '10:00' })
           .error?.issues.map((issue) => issue.message)
       ).toEqual(['End time must be after start time']);
+    });
+  });
+  describe('therapistDayScheduleSchema', () => {
+    it('should require the schedule day', () => {
+      expect(
+        therapistDayScheduleSchema.safeParse({}).error?.issues.map((issue) => issue.message)
+      ).toEqual(['Slot date is required']);
+    });
+
+    it('should normalize the day to an ISO date and leave every Therapist when none is picked', () => {
+      expect(therapistDayScheduleSchema.parse({ slotDate: ' 16-12-2026 ' })).toEqual({
+        slotDate: '2026-12-16',
+        therapistIds: undefined,
+      });
+      expect(
+        therapistDayScheduleSchema.parse({ slotDate: '16-12-2026', therapistIds: [] })
+      ).toEqual({ slotDate: '2026-12-16', therapistIds: undefined });
+    });
+
+    it('should coerce the picked Therapists and drop repeats in the order given', () => {
+      expect(
+        therapistDayScheduleSchema.parse({ slotDate: '16-12-2026', therapistIds: ['8', '3', '8'] })
+      ).toEqual({ slotDate: '2026-12-16', therapistIds: [8, 3] });
+    });
+
+    it('should reject an invalid day and Therapist ids', () => {
+      expect(
+        therapistDayScheduleSchema
+          .safeParse({ slotDate: '2026-12-16', therapistIds: ['0', 'abc'] })
+          .error?.issues.map((issue) => issue.message)
+      ).toEqual([
+        'Slot date must be in DD-MM-YYYY format',
+        'Therapist ID must be positive',
+        'Therapist ID is required',
+      ]);
+    });
+
+    it('should reject more than 100 Therapists', () => {
+      const therapistIds = Array.from({ length: 101 }, (_, index) => index + 1);
+
+      expect(
+        therapistDayScheduleSchema
+          .safeParse({ slotDate: '16-12-2026', therapistIds })
+          .error?.issues.map((issue) => issue.message)
+      ).toEqual(['Select at most 100 Therapists']);
+      expect(
+        therapistDayScheduleSchema.safeParse({
+          slotDate: '16-12-2026',
+          therapistIds: therapistIds.slice(1),
+        }).success
+      ).toBe(true);
     });
   });
 });

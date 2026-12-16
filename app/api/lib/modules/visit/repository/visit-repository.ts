@@ -4,6 +4,7 @@ import { db } from '@/app/db';
 import { appointment as appointmentTable } from '@/app/db/schema/appointment';
 import { appointmentStatus as appointmentStatusTable } from '@/app/db/schema/appointment-status';
 import { user as userTable } from '@/app/db/schema/auth';
+import { clinicalNote as clinicalNoteTable } from '@/app/db/schema/clinical-note';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { patient as patientTable } from '@/app/db/schema/patient';
 import {
@@ -40,6 +41,20 @@ type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const ACTIVE_VISIT_STATUSES: VisitStatus[] = ['CHECKED_IN', 'IN_CONSULTATION'];
 
+// The Doctor's sign-off is read from the Visit's signed Clinical Notes rather than stored as a
+// Visit Status, so signing never changes the Visit lifecycle. Only notes written by the Visit's
+// own Doctor count: a signed Nursing note, or any other user's note, is not the Doctor's sign-off.
+// It references the Doctor that `visitJoins` joins, its only caller.
+const doctorSignedAt = sql<Date | null>`(
+  select max(${clinicalNoteTable.signedAt})
+  from ${clinicalNoteTable}
+  where ${clinicalNoteTable.visitId} = ${visitTable.id}
+    and ${clinicalNoteTable.tenantId} = ${visitTable.tenantId}
+    and ${clinicalNoteTable.authorUserId} = ${doctorTable.userId}
+    and ${clinicalNoteTable.status} = 'signed'
+    and ${clinicalNoteTable.isDeleted} = false
+)`.mapWith((value: Date | string) => new Date(value));
+
 const visitColumns = {
   id: visitTable.id,
   status: visitTable.status,
@@ -53,6 +68,7 @@ const visitColumns = {
   checkedInAt: visitTable.checkedInAt,
   cancelledAt: visitTable.cancelledAt,
   visitNumber: visitTable.visitNumber,
+  doctorSignedAt,
   chiefComplaint: visitTable.chiefComplaint,
   legacyVisitNumber: visitTable.legacyVisitNumber,
   cancellationReason: visitTable.cancellationReason,
@@ -439,6 +455,20 @@ export type CheckInVisitRepositoryResult =
       outcome: 'appointment-ineligible' | 'appointment-status-not-configured';
     };
 
+// The Tenant's next Visit Number (ADR 0028).
+export async function allocateVisitNumber(tx: Transaction, tenantId: string) {
+  const [numberCounter] = await tx
+    .insert(visitNumberCounterTable)
+    .values({ tenantId, lastNumber: 1001 })
+    .onConflictDoUpdate({
+      target: visitNumberCounterTable.tenantId,
+      set: { lastNumber: sql`${visitNumberCounterTable.lastNumber} + 1` },
+    })
+    .returning({ lastNumber: visitNumberCounterTable.lastNumber });
+
+  return formatVisitNumber(numberCounter.lastNumber);
+}
+
 // Each Doctor's day has its own Queue Token sequence; Visits without a Doctor
 // share the Tenant's unassigned sequence for that day (ADR 0029).
 // The counters only count Check-ins, but an amend keeps a Visit's Queue Token
@@ -463,7 +493,7 @@ function highestQueueTokenInUse(
   )`;
 }
 
-async function allocateQueueToken(
+export async function allocateQueueToken(
   tx: Transaction,
   data: Pick<ValidatedCheckInVisitData, 'tenantId' | 'doctorId' | 'visitDate'>
 ) {
@@ -554,22 +584,14 @@ async function runCheckInVisitTransaction(
       lockedAppointmentDoctorId = appointment.doctorId;
     }
 
-    const [numberCounter] = await tx
-      .insert(visitNumberCounterTable)
-      .values({ tenantId: data.tenantId, lastNumber: 1001 })
-      .onConflictDoUpdate({
-        target: visitNumberCounterTable.tenantId,
-        set: { lastNumber: sql`${visitNumberCounterTable.lastNumber} + 1` },
-      })
-      .returning({ lastNumber: visitNumberCounterTable.lastNumber });
-
+    const visitNumber = await allocateVisitNumber(tx, data.tenantId);
     const queueToken = await allocateQueueToken(tx, data);
 
     const [createdVisit] = await tx
       .insert(visitTable)
       .values({
         tenantId: data.tenantId,
-        visitNumber: formatVisitNumber(numberCounter.lastNumber),
+        visitNumber,
         patientId: data.patientId,
         doctorId: data.doctorId,
         visitTypeId: data.visitTypeId,

@@ -118,7 +118,7 @@ sense as a visible one.
 | `$pageview` / `$pageleave` | every page change (path, not query) | the common properties, `is_demo_page`                                                                   |
 | `sign_in_failed`           | the sign-in request is rejected     | `status`, `failure_kind`: `invalid_credentials`, `no_active_tenant`, `multiple_active_tenants`, `other` |
 | `signup_failed`            | the signup request is rejected      | `status`, `failure_kind`: `validation`, `conflict`, `other`                                             |
-| `signed_out`               | just before identity is cleared     | `trigger`: `user`, `stale_tab`, `session_expired`, `tab_storage_unavailable`                            |
+| `signed_out`               | just before identity is cleared     | `trigger`: `user`, `stale_tab`, `idle_timeout`, `session_expired`, `tab_storage_unavailable`            |
 
 `tab_storage_unavailable` is the login or signup form ending the Session it just created because the
 browser blocks tab storage (see the tab marker rules in `CLAUDE.md`).
@@ -279,11 +279,11 @@ sent.
 
 #### Consultation (`/visits/[id]`)
 
-| Event                             | When                                      | Properties                                                                                                                                          |
-| --------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consultation_step_viewed`        | the consultation step (`?step=`) is shown | `step`, `previous_step`: `subjective`, `objective`, `assessment`, `plan`, `review`; `seconds_on_previous_step`; `visit_status`; `is_ayurveda_brand` |
-| `consultation_complete_opened`    | the complete-Visit dialog opens           | `outstanding_item_count`, `outstanding_kinds`: `unsaved_consultation`, `no_vital_signs`, `no_clinical_note`, `draft_clinical_notes`, `no_invoice`   |
-| `consultation_complete_dismissed` | the dialog closes without completing      | `outstanding_item_count` (as when it opened)                                                                                                        |
+| Event                             | When                                      | Properties                                                                                                                                                             |
+| --------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consultation_step_viewed`        | the consultation step (`?step=`) is shown | `step`, `previous_step`: `subjective`, `objective`, `assessment`, `plan`, `review`; `seconds_on_previous_step`; `visit_status`; `is_ayurveda_brand`                    |
+| `consultation_complete_opened`    | the complete-Visit dialog opens           | `outstanding_item_count`, `outstanding_kinds`: `unsaved_consultation`, `unsaved_diagnoses`, `no_vital_signs`, `no_clinical_note`, `draft_clinical_notes`, `no_invoice` |
+| `consultation_complete_dismissed` | the dialog closes without completing      | `outstanding_item_count` (as when it opened)                                                                                                                           |
 
 ### Usage and friction events
 
@@ -329,17 +329,17 @@ callback and add the form to the enum.
 
 **Feature usage.**
 
-| Event                          | When                                                                                                       | Properties                                                                                                             |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `list_searched`                | a list's applied (debounced) search term has its own results; a term in the opening address is not counted | `list`: `patients`, `previous_visits`, `users`, `assets`, `work_orders`, `appointments`; `query_length`; `has_results` |
-| `list_filtered`                | a list filter is set to a value (clearing it is not counted)                                               | `list`; `filter`: `status`, `gender`, `doctor`, `therapist`, `date_range`, `type`, `role`, `category`                  |
-| `surface_opened`               | a sheet or dialog whose state is in the URL opens                                                          | `surface` (see below); `mode`: `create`, `edit`, `view`, `delete`                                                      |
-| `document_printed`             | a print button is used                                                                                     | `document`: `visit_summary`, `consolidated_report`, `payment_receipt`                                                  |
-| `export_downloaded`            | an Appointment, Audit Events or User Audit export has downloaded                                           | `export`: `appointments`, `audit_events`, `user_audit_list`, `user_audit`; `format`: `excel`, `pdf`, `csv`             |
-| `consolidated_report_opened`   | a Consolidated Patient Report is shown                                                                     | `period_days` (both ends counted)                                                                                      |
-| `patient_detail_tab_viewed`    | a Patient page tab is shown, the first one included                                                        | `tab`: `overview`, `chart`, `timeline`                                                                                 |
-| `patient_timeline_filtered`    | the Patient Timeline feed filter changes                                                                   | `feed`: `all`, `billing`, `records`, `encounters`                                                                      |
-| `patient_timeline_more_loaded` | another page of Timeline Events has loaded                                                                 | `pages_loaded` (pages now on screen; 2 after the first load)                                                           |
+| Event                          | When                                                                                                       | Properties                                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `list_searched`                | a list's applied (debounced) search term has its own results; a term in the opening address is not counted | `list`: `patients`, `previous_visits`, `users`, `assets`, `work_orders`, `appointments`; `query_length`; `has_results`      |
+| `list_filtered`                | a list filter is set to a value (clearing it is not counted)                                               | `list`; `filter`: `status`, `gender`, `doctor`, `therapist`, `date_range`, `type`, `role`, `category`                       |
+| `surface_opened`               | a sheet or dialog whose state is in the URL opens                                                          | `surface` (see below); `mode`: `create`, `edit`, `view`, `delete`                                                           |
+| `document_printed`             | a print button is used                                                                                     | `document`: `visit_summary`, `consolidated_report`, `payment_receipt`                                                       |
+| `export_downloaded`            | an Appointment, Therapist Day Schedule, Audit Events or User Audit export has downloaded                   | `export`: `appointments`, `therapist_day`, `audit_events`, `user_audit_list`, `user_audit`; `format`: `excel`, `pdf`, `csv` |
+| `consolidated_report_opened`   | a Consolidated Patient Report is shown                                                                     | `period_days` (both ends counted)                                                                                           |
+| `patient_detail_tab_viewed`    | a Patient page tab is shown, the first one included                                                        | `tab`: `overview`, `chart`, `timeline`                                                                                      |
+| `patient_timeline_filtered`    | the Patient Timeline feed filter changes                                                                   | `feed`: `all`, `billing`, `records`, `encounters`                                                                           |
+| `patient_timeline_more_loaded` | another page of Timeline Events has loaded                                                                 | `pages_loaded` (pages now on screen; 2 after the first load)                                                                |
 
 Searches, filters, prints and exports are recorded in each list's container; the shared search
 hook is `hooks/use-list-search-analytics.ts`. `surface_opened` is recorded by one listener in the

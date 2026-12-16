@@ -589,6 +589,76 @@
       "when": 1795341117989,
       "tag": "0083_audit_event_session",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1795590518334,
+      "tag": "0084_seed_doctor_default_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1795606852249,
+      "tag": "0085_seed_feature_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1795667623499,
+      "tag": "0086_restore_feature_permission_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1795684126494,
+      "tag": "0087_flimsy_silvermane",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1796711833681,
+      "tag": "0088_visit_source_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1796729881450,
+      "tag": "0089_patient_source_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796751126623,
+      "tag": "0090_source_sync_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796971632533,
+      "tag": "0091_treatment_source_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1796973814432,
+      "tag": "0092_treatment_session_source_visit",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797230996189,
+      "tag": "0093_treatment_plan_assigned_visit",
+      "breakpoints": true
     }
   ]
 }

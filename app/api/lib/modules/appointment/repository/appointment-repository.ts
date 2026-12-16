@@ -36,16 +36,13 @@ import {
   doctorSchedule as doctorScheduleTable,
   doctorScheduleRota as doctorScheduleRotaTable,
 } from '@/app/db/schema/doctor-schedule';
-import {
-  patient as patientTable,
-  patientMrnCounter as patientMrnCounterTable,
-} from '@/app/db/schema/patient';
+import { patient as patientTable } from '@/app/db/schema/patient';
 import { room as roomTable } from '@/app/db/schema/room';
 import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
-import { formatPatientMrn } from '../../patient/repository/patient-mrn';
+import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
 import {
   patientTreatmentPlanRepository,
@@ -62,7 +59,11 @@ import type {
   ValidatedRescheduleAppointmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
-import { isFutureSlotSelection, isValidSlotSelection } from '../schemas/appointment-slot';
+import {
+  isCurrentOrFutureProcedureTime,
+  isCurrentOrFutureSlotSelection,
+  isValidSlotSelection,
+} from '../schemas/appointment-slot';
 
 type SelectExecutor = Pick<typeof db, 'select'>;
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -744,20 +745,13 @@ async function createProvisionalPatient(tx: Transaction, data: ValidatedCreateAp
     throw new Error('Provisional Patient details are required');
   }
 
-  const [counter] = await tx
-    .insert(patientMrnCounterTable)
-    .values({ tenantId: data.tenantId, lastNumber: 1001 })
-    .onConflictDoUpdate({
-      target: patientMrnCounterTable.tenantId,
-      set: { lastNumber: sql`${patientMrnCounterTable.lastNumber} + 1` },
-    })
-    .returning({ lastNumber: patientMrnCounterTable.lastNumber });
+  const mrn = await allocatePatientMrn(tx, data.tenantId);
 
   const [patient] = await tx
     .insert(patientTable)
     .values({
       tenantId: data.tenantId,
-      mrn: formatPatientMrn(counter.lastNumber),
+      mrn,
       firstName: provisionalPatient.firstName,
       middleName: provisionalPatient.middleName ?? null,
       lastName: provisionalPatient.lastName,
@@ -983,7 +977,14 @@ async function createAppointment(
         return { success: false, outcome: 'slot-invalid' };
       }
 
-      if (!isFutureSlotSelection(data.slotDate, data.slotTimes[0], data.timeZone)) {
+      if (
+        !isCurrentOrFutureSlotSelection(
+          data.slotDate,
+          data.slotTimes[0],
+          slotContext.durationMinutes,
+          data.timeZone
+        )
+      ) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -999,7 +1000,7 @@ async function createAppointment(
         return { success: false, outcome: 'slot-unavailable' };
       }
     } else {
-      if (!isFutureSlotSelection(data.slotDate, data.startTime, data.timeZone)) {
+      if (!isCurrentOrFutureProcedureTime(data.slotDate, data.startTime, data.timeZone)) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -1270,7 +1271,7 @@ async function rescheduleAppointment(
         return { success: false, outcome: 'no-change' };
       }
 
-      if (!isFutureSlotSelection(data.slotDate, data.startTime, data.timeZone)) {
+      if (!isCurrentOrFutureProcedureTime(data.slotDate, data.startTime, data.timeZone)) {
         return { success: false, outcome: 'slot-past' };
       }
 
@@ -1342,7 +1343,14 @@ async function rescheduleAppointment(
       if (!isValidSlotSelection(slotContext, data.slotTimes)) {
         return { success: false, outcome: 'slot-invalid' };
       }
-      if (!isFutureSlotSelection(data.slotDate, data.slotTimes[0], data.timeZone)) {
+      if (
+        !isCurrentOrFutureSlotSelection(
+          data.slotDate,
+          data.slotTimes[0],
+          slotContext.durationMinutes,
+          data.timeZone
+        )
+      ) {
         return { success: false, outcome: 'slot-past' };
       }
 
