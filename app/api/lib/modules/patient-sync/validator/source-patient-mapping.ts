@@ -1,4 +1,4 @@
-import { isRealEmiratesId, normaliseEmiratesId } from '../../patient/schemas/patient-schema';
+import { normaliseEmiratesId } from '../../patient/schemas/patient-schema';
 
 const TITLES = new Set(['mr', 'mrs', 'miss', 'baby', 'master', 'ms', 'dr']);
 
@@ -50,12 +50,17 @@ export function mapMaritalStatus(code: string | null) {
   return MARITAL_STATUSES[code?.toUpperCase() ?? ''] ?? null;
 }
 
+// The Patient's emirates_id column holds 15 digits.
+const EMIRATES_ID_MAX_DIGITS = 15;
+
 /**
- * Only a real Emirates ID (784 and 15 digits) is kept, digits only (ADR 0042). A no-card
- * placeholder or a malformed value is left out rather than stored as if it were a card.
+ * The Emirates ID as the Source System holds it, digits only: a real card (784…) or a no-card
+ * placeholder (000…, 111…, 222…, 999…) alike. Only real cards are unique per Tenant. A value
+ * with no digits, or more than the column holds, is left out rather than cut short.
  */
 export function mapEmiratesId(value: string | null) {
-  return value && isRealEmiratesId(value) ? normaliseEmiratesId(value) : null;
+  const digits = normaliseEmiratesId(value ?? '');
+  return digits && digits.length <= EMIRATES_ID_MAX_DIGITS ? digits : null;
 }
 
 export function mapEmail(value: string | null) {

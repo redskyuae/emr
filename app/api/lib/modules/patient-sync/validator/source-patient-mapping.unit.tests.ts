@@ -52,7 +52,15 @@ describe('source Patient mapping', () => {
     expect(mapEmiratesId('784-1988-1234567-1')).toBe('784198812345671');
   });
 
-  it.each(['111-1111-1111111-1', '784-1988-12345', null])(
+  it.each([
+    ['111-1111-1111111-1', '111111111111111'],
+    ['000-0000-0000000-0', '000000000000000'],
+    ['784-1988-12345', '784198812345'],
+  ])('should keep the Emirates ID %s as the Source System holds it', (value, expected) => {
+    expect(mapEmiratesId(value)).toBe(expected);
+  });
+
+  it.each(['', '  ', 'N/A', '7841988123456712', null])(
     'should leave out the Emirates ID %s',
     (value) => {
       expect(mapEmiratesId(value)).toBeNull();

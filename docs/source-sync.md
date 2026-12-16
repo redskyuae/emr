@@ -250,7 +250,7 @@ the EMR left it.
 | `address.full`, `address.city`         | Address line 1 and city                                                                                                                 |
 | `address.country`, `address.emirate`   | Country and state, matched by name or code; the emirate gives the country when it is unmatched and only one country has that state      |
 | `nationality`, `religion`, `languages` | Matched by name or code, with a few aliases (Muslim → Islam, Hindu → Hinduism, Philippine → Filipino); the first known language is kept |
-| `emiratesId`                           | Emirates ID, digits only, when it is a real ID (784…); placeholders are left out (ADR 0042)                                             |
+| `emiratesId`                           | Emirates ID, digits only, as sent: a real card (784…) or a no-card placeholder (111…); none over 15 digits                              |
 | `passportNumber`, `uid`                | Passport number and UID                                                                                                                 |
 | `isVip`, `isActive`                    | VIP and active flags; a change of `isActive` from what the Patient holds stamps the deactivation or reactivation time                   |
 
