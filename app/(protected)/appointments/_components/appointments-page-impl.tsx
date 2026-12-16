@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { parseAsInteger, useQueryState } from 'nuqs';
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { CiCalendar, CiCalendarDate, CiCircleAlert, CiViewColumn } from 'react-icons/ci';
-import { PiPlusLight } from 'react-icons/pi';
+import { PiArrowsClockwiseLight, PiPlusLight } from 'react-icons/pi';
 
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useAppointmentStatusesQuery } from '@/app/queries/appointment-masters/statuses/useAppointmentStatuses';
@@ -391,7 +391,20 @@ export function AppointmentsPageImpl() {
             <Alert variant="destructive">
               <CiCircleAlert className="size-4" />
               <AlertTitle>Could not load the Therapist Day View</AlertTitle>
-              <AlertDescription>{getApiErrorMessage(therapistDayQuery.error)}</AlertDescription>
+              <AlertDescription>
+                <p>{getApiErrorMessage(therapistDayQuery.error)}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={therapistDayQuery.isFetching}
+                  onClick={() => void therapistDayQuery.refetch()}
+                >
+                  <PiArrowsClockwiseLight className="size-4" aria-hidden="true" />
+                  {therapistDayQuery.isFetching ? 'Retrying...' : 'Retry'}
+                </Button>
+              </AlertDescription>
             </Alert>
           ) : (
             <>
@@ -411,6 +424,9 @@ export function AppointmentsPageImpl() {
                 isFetching={therapistDayQuery.isFetching}
                 isFiltered={Boolean(therapistId)}
                 canCreate={canCreate}
+                dateKey={therapistDayDate}
+                isToday={therapistDayDate === todayDate}
+                timeZone={tenantTimeZone}
                 onOpen={(appointment) => void setAppointmentParam(String(appointment.id))}
               />
             </>

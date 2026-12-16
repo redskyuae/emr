@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
-import { buildTherapistDayBoard, dayRowStarts } from './therapist-day-board';
+import {
+  buildTherapistDayBoard,
+  dayRowStarts,
+  gridScrollStart,
+  nowOnGrid,
+} from './therapist-day-board';
 
 const SHANTHI = { id: 1, name: 'Shanthi' };
 const ARJUN = { id: 2, name: 'Arjun' };
@@ -46,6 +51,35 @@ function appointment(overrides: Partial<Appointment> = {}): Appointment {
 describe('dayRowStarts', () => {
   it('should list one row start for every 15 minutes of the day range', () => {
     expect(dayRowStarts(8 * 60, 9 * 60)).toEqual([480, 495, 510, 525]);
+  });
+});
+
+describe('nowOnGrid', () => {
+  it('should place the current time when it falls inside the day shown', () => {
+    expect(nowOnGrid(10 * 60 + 42, 8 * 60, 18 * 60)).toBe(10 * 60 + 42);
+  });
+
+  it('should leave the current time off the grid before the day starts or from its end', () => {
+    expect(nowOnGrid(7 * 60 + 59, 8 * 60, 18 * 60)).toBeNull();
+    expect(nowOnGrid(18 * 60, 8 * 60, 18 * 60)).toBeNull();
+    expect(nowOnGrid(null, 8 * 60, 18 * 60)).toBeNull();
+  });
+});
+
+describe('gridScrollStart', () => {
+  it('should open half an hour before now, on a row boundary', () => {
+    expect(gridScrollStart({ dayStart: 8 * 60, firstStart: 9 * 60 }, 10 * 60 + 42)).toBe(
+      10 * 60 + 0
+    );
+  });
+
+  it('should open half an hour before the first booking when now is not on the grid', () => {
+    expect(gridScrollStart({ dayStart: 8 * 60, firstStart: 11 * 60 }, null)).toBe(10 * 60 + 30);
+  });
+
+  it('should never open before the day starts, nor move on an empty grid', () => {
+    expect(gridScrollStart({ dayStart: 8 * 60, firstStart: 8 * 60 + 15 }, null)).toBe(8 * 60);
+    expect(gridScrollStart({ dayStart: 8 * 60, firstStart: null }, null)).toBe(8 * 60);
   });
 });
 

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { IconType } from 'react-icons';
 import {
   CiCalendar,
@@ -36,10 +36,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { minutesOfDay } from '../_utils/appointment-date';
 import {
   DAY_ROW_MINUTES,
   buildTherapistDayBoard,
   dayRowStarts,
+  gridScrollStart,
+  nowOnGrid,
   type TherapistDayColumn,
 } from '../_utils/therapist-day-board';
 
@@ -47,7 +50,10 @@ import {
 // Patient, time, Procedure and phone without opening it.
 const ROW_HEIGHT_REM = 2.5;
 const TIME_COLUMN_REM = 5.5;
-const THERAPIST_COLUMN_REM = 15;
+// Every Therapist column has this one width; more Therapists than fit scroll sideways.
+const THERAPIST_COLUMN_REM = 14;
+// How often the current-time line moves.
+const NOW_TICK_MS = 30_000;
 
 type StatusCategory = Appointment['appointmentStatus']['category'];
 
@@ -102,6 +108,27 @@ function rem(value: number) {
   return `${value}rem`;
 }
 
+/** Minutes since midnight on the Tenant clock, kept current while `enabled`; null otherwise. */
+function useNowMinutes(enabled: boolean, timeZone: string) {
+  const [now, setNow] = useState(() => minutesOfDay(new Date(), timeZone));
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const tick = () => setNow(minutesOfDay(new Date(), timeZone));
+    tick();
+    const timer = window.setInterval(tick, NOW_TICK_MS);
+
+    return () => window.clearInterval(timer);
+  }, [enabled, timeZone]);
+
+  return enabled ? now : null;
+}
+
+function gridOffset(minutes: number, dayStart: number) {
+  return ((minutes - dayStart) / DAY_ROW_MINUTES) * ROW_HEIGHT_REM;
+}
+
 function StatusLabel({ appointment, className }: { appointment: Appointment; className?: string }) {
   const style = STATUS_STYLE[appointment.appointmentStatus.category];
   const Icon = style.icon;
@@ -134,7 +161,7 @@ function ScheduleBlock({
   const rows = (blockEndMinutes - startMinutes) / DAY_ROW_MINUTES;
   const compact = rows <= 1;
   const style: CSSProperties = {
-    top: rem(((startMinutes - dayStart) / DAY_ROW_MINUTES) * ROW_HEIGHT_REM),
+    top: rem(gridOffset(startMinutes, dayStart)),
     height: rem(rows * ROW_HEIGHT_REM),
     left: `calc(${(lane / laneCount) * 100}% + 0.25rem)`,
     width: `calc(${100 / laneCount}% - 0.5rem)`,
@@ -148,7 +175,7 @@ function ScheduleBlock({
       aria-label={`${appointmentSummary(appointment)}. Open Appointment details`}
       className={cn(
         'focus-visible:ring-ring/50 absolute flex flex-col overflow-hidden rounded-md border border-l-4 px-2 text-left text-xs leading-snug transition-shadow outline-none hover:shadow-sm focus-visible:ring-3',
-        compact ? 'justify-center py-0.5 leading-tight' : 'gap-0.5 py-1.5',
+        compact ? 'justify-center py-0.5 leading-tight' : 'gap-1 py-1.5',
         STATUS_STYLE[appointment.appointmentStatus.category].block
       )}
     >
@@ -181,7 +208,8 @@ function ScheduleBlock({
             </span>
             <StatusLabel appointment={appointment} />
           </span>
-          <span className="line-clamp-2">{appointmentServiceLabel(appointment)}</span>
+          {/* Set apart from the Patient's name and time above it. */}
+          <span className="mt-1 line-clamp-2">{appointmentServiceLabel(appointment)}</span>
           {rows >= 3 ? (
             <span className="text-muted-foreground inline-flex items-center gap-1 tabular-nums">
               <CiPhone className="size-3.5 shrink-0" aria-hidden="true" />
@@ -208,24 +236,47 @@ function ScheduleGrid({
   columns,
   dayStart,
   dayEnd,
+  nowMinutes,
+  scrollKey,
+  scrollStart,
   onOpen,
 }: {
   columns: TherapistDayColumn[];
   dayStart: number;
   dayEnd: number;
+  /** The current time when it is on the grid, drawn as a line across every column. */
+  nowMinutes: number | null;
+  /** The day on show: the grid scrolls to `scrollStart` once for each new day. */
+  scrollKey: string;
+  scrollStart: number;
   onOpen: (appointment: Appointment) => void;
 }) {
   const rowStarts = dayRowStarts(dayStart, dayEnd);
   const bodyHeight = rem(rowStarts.length * ROW_HEIGHT_REM);
+  const regionRef = useRef<HTMLDivElement>(null);
+  const scrolledKey = useRef<string | null>(null);
+  const nowTop = nowMinutes === null ? null : rem(gridOffset(nowMinutes, dayStart));
+
+  // Opens each day at its first booking (or now, today) rather than on empty early rows. Only once
+  // per day, so a background refresh never moves the grid under the user.
+  useEffect(() => {
+    const region = regionRef.current;
+    if (!region || scrolledKey.current === scrollKey) return;
+
+    scrolledKey.current = scrollKey;
+    const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    region.scrollTop = gridOffset(scrollStart, dayStart) * remPx;
+  }, [scrollKey, scrollStart, dayStart]);
   const gridStyle: CSSProperties = {
-    gridTemplateColumns: `${rem(TIME_COLUMN_REM)} repeat(${columns.length}, minmax(${rem(THERAPIST_COLUMN_REM)}, 1fr))`,
-    minWidth: rem(TIME_COLUMN_REM + columns.length * THERAPIST_COLUMN_REM),
+    gridTemplateColumns: `${rem(TIME_COLUMN_REM)} repeat(${columns.length}, ${rem(THERAPIST_COLUMN_REM)})`,
+    width: rem(TIME_COLUMN_REM + columns.length * THERAPIST_COLUMN_REM),
   };
 
   return (
     // Scrolls in both directions inside itself, so the Therapist names and the times stay pinned
     // while the day moves under them.
     <div
+      ref={regionRef}
       role="region"
       tabIndex={0}
       aria-label="Therapist Day View grid"
@@ -236,11 +287,13 @@ function ScheduleGrid({
           Time
         </div>
         {columns.map((column) => (
-          <div
-            key={column.key}
-            className="bg-muted sticky top-0 z-20 border-r border-b px-3 py-3 last:border-r-0"
-          >
-            <p className="font-heading truncate text-sm font-semibold">{columnTitle(column)}</p>
+          <div key={column.key} className="bg-muted sticky top-0 z-20 border-r border-b px-3 py-3">
+            <p
+              className="font-heading line-clamp-2 text-sm font-semibold break-words"
+              title={columnTitle(column)}
+            >
+              {columnTitle(column)}
+            </p>
             <p className="text-muted-foreground text-xs tabular-nums">{columnSummary(column)}</p>
             <p className="text-muted-foreground text-xs tabular-nums">
               {formatBookingTime(column.firstStart, column.lastEnd)}
@@ -260,9 +313,19 @@ function ScheduleGrid({
                   : 'text-muted-foreground border-dashed'
               )}
             >
-              {formatClockTime(minutes)}
+              {/* Hours and half hours only; the quarter rows keep their line without a label. */}
+              {minutes % 30 === 0 ? formatClockTime(minutes) : null}
             </div>
           ))}
+          {nowTop !== null && nowMinutes !== null ? (
+            <span
+              style={{ top: nowTop }}
+              className="bg-primary text-primary-foreground absolute right-1.5 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[0.6875rem] leading-none font-semibold tabular-nums"
+            >
+              <span className="sr-only">Now, </span>
+              {formatClockTime(nowMinutes)}
+            </span>
+          ) : null}
         </div>
 
         {columns.map((column) => (
@@ -270,7 +333,7 @@ function ScheduleGrid({
             key={column.key}
             role="group"
             aria-label={`${columnTitle(column)}: ${columnSummary(column)}`}
-            className="relative border-r last:border-r-0"
+            className="relative border-r"
             style={{ height: bodyHeight }}
           >
             {rowStarts.map((minutes) => (
@@ -289,6 +352,14 @@ function ScheduleGrid({
                 onOpen={onOpen}
               />
             ))}
+            {nowTop !== null ? (
+              // Above the bookings, below the pinned time column and Therapist names.
+              <div
+                aria-hidden="true"
+                style={{ top: nowTop }}
+                className="bg-primary pointer-events-none absolute inset-x-0 z-5 h-0.5 -translate-y-1/2"
+              />
+            ) : null}
           </div>
         ))}
       </div>
@@ -322,7 +393,7 @@ function AgendaItem({
           {range ? formatBookingTime(range.startMinutes, range.endMinutes) : 'No time recorded'}
         </span>
         <span className="text-foreground font-medium">{patientFullName(appointment)}</span>
-        <span className="text-sm">{appointmentServiceLabel(appointment)}</span>
+        <span className="mt-1 text-sm">{appointmentServiceLabel(appointment)}</span>
         <span className="text-muted-foreground font-mono text-xs">
           MRN {appointment.patient.mrn}
         </span>
@@ -401,11 +472,20 @@ export function TherapistDayBoard({
   isFetching,
   isFiltered,
   canCreate,
+  dateKey,
+  isToday,
+  timeZone,
   onOpen,
 }: {
   appointments: Appointment[];
   /** The day on show, written out in full. */
   dateLabel: string;
+  /** The day on show as `DD-MM-YYYY`; a new one scrolls the grid to its first booking. */
+  dateKey: string;
+  /** The day on show is today, so the grid marks the current time. */
+  isToday: boolean;
+  /** The Tenant's time zone, which "now" is read in. */
+  timeZone: string;
   isLoading: boolean;
   isFetching: boolean;
   /** A Therapist filter is narrowing the day. */
@@ -418,6 +498,7 @@ export function TherapistDayBoard({
   const therapistCount = board.columns.filter(({ therapist }) => therapist).length;
   const { columns } = board;
   const { firstStart, lastEnd } = board;
+  const nowMinutes = nowOnGrid(useNowMinutes(isToday, timeZone), board.dayStart, board.dayEnd);
 
   return (
     <section className="space-y-4" aria-labelledby="therapist-day-heading">
@@ -518,6 +599,9 @@ export function TherapistDayBoard({
                     columns={columns}
                     dayStart={board.dayStart}
                     dayEnd={board.dayEnd}
+                    nowMinutes={nowMinutes}
+                    scrollKey={dateKey}
+                    scrollStart={gridScrollStart(board, nowMinutes)}
                     onOpen={onOpen}
                   />
                 </div>

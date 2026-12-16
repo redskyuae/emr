@@ -56,6 +56,9 @@ function renderBoard(overrides: Partial<ComponentProps<typeof TherapistDayBoard>
       isFetching: false,
       isFiltered: false,
       canCreate: true,
+      dateKey: '13-12-2026',
+      isToday: false,
+      timeZone: 'UTC',
       onOpen: () => undefined,
       ...overrides,
     })
@@ -194,6 +197,37 @@ describe('Therapist Day View board', () => {
         .getByRole('link', { name: 'Call Jasmina Baniyas at 0555941937' })
         .getAttribute('href')
     ).toBe('tel:0555941937');
+  });
+
+  it("should mark the current time on today's grid", () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-13T09:30:00Z'));
+
+    try {
+      renderBoard({ appointments: [appointment()], isToday: true, timeZone: 'UTC' });
+
+      expect(
+        screen.getByText((_, element) => element?.textContent === 'Now, 9:30 AM')
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('should not mark the current time on another day', () => {
+    renderBoard({ appointments: [appointment()], isToday: false });
+
+    expect(screen.queryByText('Now,', { exact: false })).toBeNull();
+  });
+
+  it('should label the time column at hours and half hours only', () => {
+    renderBoard({ appointments: [appointment()] });
+    const grid = screen.getByRole('region', { name: 'Therapist Day View grid' });
+
+    expect(within(grid).getAllByText('8:00 AM').length).toBeGreaterThan(0);
+    expect(within(grid).getAllByText('8:30 AM').length).toBeGreaterThan(0);
+    expect(within(grid).queryByText('8:15 AM')).toBeNull();
+    expect(within(grid).queryByText('8:45 AM')).toBeNull();
   });
 
   it('should total the day in the summary cards', () => {

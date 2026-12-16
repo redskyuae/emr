@@ -8,6 +8,8 @@ export const DAY_ROW_MINUTES = 15;
 const DEFAULT_DAY_START = 8 * 60;
 const DEFAULT_DAY_END = 18 * 60;
 const UNASSIGNED_KEY = 'unassigned';
+// The grid opens this long before what it focuses on, so the run-up stays in view.
+const SCROLL_LEAD_MINUTES = 30;
 
 type ScheduleTherapist = { id: number; name: string };
 
@@ -192,4 +194,24 @@ export function dayRowStarts(dayStart: number, dayEnd: number) {
   }
 
   return rows;
+}
+
+/** Where the current time sits on the grid, or null when it falls outside the day shown. */
+export function nowOnGrid(nowMinutes: number | null, dayStart: number, dayEnd: number) {
+  return nowMinutes !== null && nowMinutes >= dayStart && nowMinutes < dayEnd ? nowMinutes : null;
+}
+
+/**
+ * The time the grid opens scrolled to: a little before now when now is on the grid, otherwise a
+ * little before the first booking, so the board does not open on empty early rows.
+ */
+export function gridScrollStart(
+  board: { dayStart: number; firstStart: number | null },
+  nowMinutes: number | null
+) {
+  const focus = nowMinutes ?? board.firstStart;
+
+  return focus === null
+    ? board.dayStart
+    : Math.max(board.dayStart, floorToRow(focus - SCROLL_LEAD_MINUTES));
 }

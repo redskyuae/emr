@@ -102,7 +102,7 @@ export function TherapistDayToolbar({
           disabled={disabled}
           onValueChange={(value) => onTherapistChange(value === ALL_FILTER ? null : value)}
         >
-          <SelectTrigger className="lg:ml-auto lg:w-56" aria-label="Filter by Therapist">
+          <SelectTrigger className="w-full lg:ml-auto lg:w-56" aria-label="Filter by Therapist">
             <SelectValue placeholder="All Therapists" />
           </SelectTrigger>
           <SelectContent>
