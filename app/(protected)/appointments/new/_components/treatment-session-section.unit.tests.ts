@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -8,6 +8,10 @@ import {
   getTreatmentSelectionState,
 } from './book-appointment-demo-data';
 import { CatalogueSelection, PlanSelection } from './treatment-session-section';
+
+vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
+  useTenantTimeZone: () => 'Asia/Dubai',
+}));
 
 function plan(
   id: number,

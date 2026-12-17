@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 import { useEffect, useState } from 'react';
 import { parseAsInteger, useQueryState } from 'nuqs';
 import { useDebouncedValue } from '@tanstack/react-pacer';
@@ -74,7 +75,7 @@ export function AppointmentsPageImpl() {
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
     : undefined;
-  const tenantTimeZone = currentUser?.tenant.timeZone ?? 'Asia/Kolkata';
+  const tenantTimeZone = currentUser?.tenant.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
 
   const now = new Date();
   const todayDate = todayDisplayDate(now, tenantTimeZone);

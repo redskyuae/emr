@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
 import { getApiErrors } from '@/app/queries/api-error';
-import { useDoctorScope } from '@/app/queries/identity-access/useCurrentUser';
+import { useDoctorScope, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useCreateClinicalNote } from '@/app/queries/patients/chart/useCreateClinicalNote';
 import { useSignClinicalNote } from '@/app/queries/patients/chart/useSignClinicalNote';
 import { useUpdateClinicalNote } from '@/app/queries/patients/chart/useUpdateClinicalNote';
@@ -86,6 +86,7 @@ export function VisitConsultationForm({
   onStepChange: (id: ConsultationStepId) => void;
   slots?: ConsultationStepSlots;
 }) {
+  const timeZone = useTenantTimeZone();
   const showAyurveda = isAyurvedaBrand(useBrandLogoVariant());
   const form = useForm<DoctorConsultationFormValues>({
     resolver: zodResolver(doctorConsultationFormSchema),
@@ -225,6 +226,7 @@ export function VisitConsultationForm({
       ? `Draft saved at ${savedAt.toLocaleTimeString(undefined, {
           hour: '2-digit',
           minute: '2-digit',
+          timeZone,
         })}`
       : savedNoteId
         ? 'Draft saved'

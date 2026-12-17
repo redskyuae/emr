@@ -28,7 +28,7 @@ import { useAdmission } from '@/app/queries/admissions/useAdmission';
 import { useUpdateAdmission } from '@/app/queries/admissions/useUpdateAdmission';
 import { useAllergensQuery } from '@/app/queries/clinical-masters/allergens/useAllergens';
 import { useClinicalNoteTypesQuery } from '@/app/queries/clinical-masters/note-types/useClinicalNoteTypes';
-import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
+import { useHasPermission, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { usePatientChartQuery } from '@/app/queries/patients/chart/usePatientChart';
 import { RichTextContent } from '@/components/clinical/rich-text-content';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -62,6 +62,7 @@ function ChartAccessNotice() {
 }
 
 export function AdmissionDetailImpl({ admissionId }: { admissionId: number }) {
+  const timeZone = useTenantTimeZone();
   const [captureParam, setCaptureParam] = useQueryState('capture');
   const { data: admission } = useAdmission(admissionId);
   const { data: canReadChart } = useHasPermission('patient-chart:read');
@@ -295,7 +296,7 @@ export function AdmissionDetailImpl({ admissionId }: { admissionId: number }) {
                         {transfer.fromBed.bedNumber} → {transfer.toBed.bedNumber}
                       </p>
                       <p className="text-muted-foreground text-xs">
-                        {new Date(transfer.transferredAt).toLocaleString()}
+                        {new Date(transfer.transferredAt).toLocaleString(undefined, { timeZone })}
                         {transfer.reason ? ` · ${transfer.reason}` : ''}
                       </p>
                     </li>
@@ -338,7 +339,7 @@ export function AdmissionDetailImpl({ admissionId }: { admissionId: number }) {
                   {admissionVitals.map((vitalSign) => (
                     <li key={vitalSign.id} className="rounded-md border p-2">
                       <p className="text-muted-foreground text-xs">
-                        {new Date(vitalSign.recordedAt).toLocaleString()}
+                        {new Date(vitalSign.recordedAt).toLocaleString(undefined, { timeZone })}
                       </p>
                       <p>
                         {[

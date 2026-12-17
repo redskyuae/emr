@@ -5,6 +5,8 @@ export type SignupRequest = {
   ownerName: string;
   ownerEmail: string;
   password: string;
+  /** IANA time zone for the new Tenant; `Asia/Kolkata` when omitted. */
+  timeZone?: string;
 };
 
 export type SignupResponse = {

@@ -150,16 +150,32 @@ export function getTimelineEventHref(event: TimelineEvent, patientId: number): s
   }
 }
 
-export function formatTimelineDayLabel(dayKey: string, today = new Date()): string {
+/** The y-m-d day `now` falls on in `timeZone`, in the same shape as a Timeline day key. */
+function dayKeyIn(now: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone,
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function utcDay(dayKey: string) {
+  return new Date(`${dayKey}T00:00:00Z`).getTime();
+}
+
+/** "Today", "Yesterday" or the date, judged against the Tenant's today. */
+export function formatTimelineDayLabel(dayKey: string, timeZone: string, now = new Date()): string {
   const parsed = new Date(`${dayKey}T00:00:00`);
 
   if (Number.isNaN(parsed.getTime())) {
     return dayKey;
   }
 
-  const dayDifference = Math.round(
-    (startOfDay(today).getTime() - startOfDay(parsed).getTime()) / 86_400_000
-  );
+  const dayDifference = Math.round((utcDay(dayKeyIn(now, timeZone)) - utcDay(dayKey)) / 86_400_000);
 
   if (dayDifference === 0) {
     return 'Today';
@@ -176,13 +192,10 @@ export function formatTimelineDayLabel(dayKey: string, today = new Date()): stri
   });
 }
 
-function startOfDay(value: Date) {
-  return new Date(value.getFullYear(), value.getMonth(), value.getDate());
-}
-
-export function formatTimelineTime(isoInstant: string): string {
+export function formatTimelineTime(isoInstant: string, timeZone: string): string {
   return new Date(isoInstant).toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone,
   });
 }

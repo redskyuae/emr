@@ -13,7 +13,11 @@ import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useDoctorsQuery } from '@/app/queries/doctors/useDoctors';
 import { useStartConsultation } from '@/app/queries/visits/useStartConsultation';
 import { useVisitsQuery } from '@/app/queries/visits/useVisits';
-import { useDoctorScope, useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
+import {
+  useDoctorScope,
+  useHasPermission,
+  useTenantTimeZone,
+} from '@/app/queries/identity-access/useCurrentUser';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -59,9 +63,10 @@ export function VisitsPageImpl() {
   const isUnlinkedDoctor = isDoctor && ownDoctorId === null;
   const canListVisits = doctorScope !== undefined && !isUnlinkedDoctor;
 
-  // The board is a day view: the date always resolves to something, defaulting
-  // to the browser's today until the user picks another day.
-  const visitDate = dateParam ?? todayDisplayDate();
+  // The board is a day view: the date always resolves to something, defaulting to the
+  // Tenant's today (the day the server gives a Visit checked in now) until the user picks another.
+  const tenantTimeZone = useTenantTimeZone();
+  const visitDate = dateParam ?? todayDisplayDate(tenantTimeZone);
   const filterDoctorId =
     doctorParam && doctorParam !== ALL_FILTER ? Number(doctorParam) : undefined;
   const doctorId = isDoctor ? (ownDoctorId ?? undefined) : filterDoctorId;

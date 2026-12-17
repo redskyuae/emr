@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 
 import type { GetPatientTimelineResponse } from '@/app/api/v1/patients/[id]/timeline/types';
@@ -39,27 +40,32 @@ export type TimelineDayGroup = {
   events: TimelineEvent[];
 };
 
-// Instants arrive as UTC and are grouped in the viewer's browser zone — the server
-// sends no local date (ADR 0041). The key is a locale-independent y-m-d so grouping
-// never depends on how a locale happens to format a date.
-function browserDayKey(isoInstant: string) {
-  const occurredAt = new Date(isoInstant);
-  const month = String(occurredAt.getMonth() + 1).padStart(2, '0');
-  const day = String(occurredAt.getDate()).padStart(2, '0');
+// Instants arrive as UTC and are grouped by the day they fall on in the Tenant Time Zone —
+// the server sends no local date (ADR 0041). The key is a locale-independent y-m-d so
+// grouping never depends on how a locale happens to format a date.
+function tenantDayKey(isoInstant: string, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone,
+  }).formatToParts(new Date(isoInstant));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
 
-  return `${occurredAt.getFullYear()}-${month}-${day}`;
+  return `${values.year}-${values.month}-${values.day}`;
 }
 
 // Grouping is derived in `select` rather than a component `useMemo`, so it
 // recomputes only when the cached pages actually change.
 function transformPatientTimeline(
-  data: InfiniteData<GetPatientTimelineResponse>
+  data: InfiniteData<GetPatientTimelineResponse>,
+  timeZone: string
 ): TimelineDayGroup[] {
   const groups: TimelineDayGroup[] = [];
 
   for (const page of data.pages) {
     for (const event of page.data) {
-      const dayKey = browserDayKey(event.occurredAt);
+      const dayKey = tenantDayKey(event.occurredAt, timeZone);
       const currentGroup = groups.at(-1);
 
       if (currentGroup?.dayKey === dayKey) {
@@ -73,12 +79,17 @@ function transformPatientTimeline(
   return groups;
 }
 
-export function usePatientTimelineQuery(patientId: number, feed: TimelineFeed) {
+export function usePatientTimelineQuery(patientId: number, feed: TimelineFeed, timeZone: string) {
+  const select = useCallback(
+    (data: InfiniteData<GetPatientTimelineResponse>) => transformPatientTimeline(data, timeZone),
+    [timeZone]
+  );
+
   return useInfiniteQuery({
     queryKey: patientTimelineQueryKey(patientId, feed),
     queryFn: ({ pageParam }) => fetchPatientTimeline(patientId, feed, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.meta.nextCursor,
-    select: transformPatientTimeline,
+    select,
   });
 }

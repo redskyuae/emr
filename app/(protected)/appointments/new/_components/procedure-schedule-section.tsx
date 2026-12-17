@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { format, startOfDay } from 'date-fns';
+import { format } from 'date-fns';
 import { CiCalendarDate } from 'react-icons/ci';
 import { Controller, type Control } from 'react-hook-form';
 
@@ -18,6 +18,9 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
+import { timeZoneLabel } from '@/lib/tenant-time-zone';
+import { tenantTodayStart } from '../../_utils/appointment-date';
 
 import type { BookAppointmentFormValues } from '../_utils/book-appointment-form-schema';
 
@@ -29,7 +32,6 @@ export function ProcedureScheduleSection({
   startTime,
   endTime,
   usesSessionDuration = true,
-  timeZoneLabel = 'GST',
   onDateChange,
   onEndTimeChange,
   onStartTimeChange,
@@ -38,12 +40,12 @@ export function ProcedureScheduleSection({
   startTime: string;
   endTime: string;
   usesSessionDuration?: boolean;
-  timeZoneLabel?: string;
   onDateChange: () => void;
   onEndTimeChange: (value: string) => void;
   onStartTimeChange: (value: string) => void;
 }) {
   const duration = getDurationMinutes(startTime, endTime);
+  const timeZone = useTenantTimeZone();
 
   return (
     <Card className="overflow-hidden">
@@ -140,7 +142,7 @@ export function ProcedureScheduleSection({
             ? 'The selected Session provides the suggested end time, including setup and cleaning. '
             : ''}
           You can adjust either time in 15-minute increments; end time must be after start time. All
-          times are shown in {timeZoneLabel}.
+          times are shown in the Tenant time zone, {timeZoneLabel(timeZone)}.
         </p>
       </CardContent>
     </Card>
@@ -155,7 +157,7 @@ function ProcedureDateField({
   onChange: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const today = startOfDay(new Date());
+  const today = tenantTodayStart(useTenantTimeZone());
 
   return (
     <Controller

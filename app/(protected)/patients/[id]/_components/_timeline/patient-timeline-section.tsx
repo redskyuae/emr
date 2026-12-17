@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useQueryState } from 'nuqs';
 import { CiCircleAlert } from 'react-icons/ci';
@@ -60,9 +61,10 @@ export function TimelineSkeleton() {
 }
 
 export function PatientTimelineSection({ patientId }: { patientId: number }) {
+  const timeZone = useTenantTimeZone();
   const [feedParam, setFeedParam] = useQueryState('feed');
   const feed = parseFeed(feedParam);
-  const timelineQuery = usePatientTimelineQuery(patientId, feed);
+  const timelineQuery = usePatientTimelineQuery(patientId, feed, timeZone);
   const queryClient = useQueryClient();
 
   const { fetchNextPage, hasNextPage, isFetchingNextPage } = timelineQuery;

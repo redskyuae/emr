@@ -518,4 +518,23 @@ describe('Audit Log navigation', () => {
     expect(getAppPageMeta('/audit-log/users/abc').title).toBe('User Audit Events');
     expect(getAppPageGroup('/audit-log/users/abc')).toBe('Audit Log');
   });
+
+  it('should show the Tenant Profile only to the Tenant Owner, even in the reduced sidebar', () => {
+    const configuration = (isTenantOwner: boolean, appointmentsOnly: boolean) =>
+      getVisibleNavGroups(
+        appNavGroups,
+        ['doctor-rota:read'],
+        appointmentsOnly,
+        false,
+        false,
+        false,
+        isTenantOwner
+      )
+        .find(({ title }) => title === 'Configuration')
+        ?.items.map(({ title }) => title) ?? [];
+
+    expect(configuration(true, false)).toContain('Tenant Profile');
+    expect(configuration(true, true)).toContain('Tenant Profile');
+    expect(configuration(false, false)).not.toContain('Tenant Profile');
+  });
 });

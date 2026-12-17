@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { Tenant } from '../../tenant/schemas/tenant-schema';
+import { type Tenant, tenantTimeZoneSchema } from '../../tenant/schemas/tenant-schema';
 
 const tenantNameSchema = z
   .string({ error: 'Tenant name is required' })
@@ -32,6 +32,7 @@ export const signupSchema = z
     ownerName: ownerNameSchema,
     tenantName: tenantNameSchema,
     ownerEmail: ownerEmailSchema,
+    timeZone: tenantTimeZoneSchema.optional(),
   })
   .strict();
 

@@ -1,11 +1,12 @@
 'use client';
 
 import { CiCircleCheck, CiCircleRemove, CiLogin } from 'react-icons/ci';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 
 import type { Admission } from '@/app/api/lib/modules/admission/schemas/admission-schema';
 import { cn } from '@/lib/utils';
 
-function formatMoment(value: Date | string | null) {
+function formatMoment(value: Date | string | null, timeZone: string) {
   if (!value) {
     return null;
   }
@@ -15,16 +16,18 @@ function formatMoment(value: Date | string | null) {
     minute: '2-digit',
     day: '2-digit',
     month: 'short',
+    timeZone,
   });
 }
 
 export function AdmissionStatusTimeline({ admission }: { admission: Admission }) {
+  const timeZone = useTenantTimeZone();
   const steps = [
     {
       key: 'admitted',
       label: 'Admitted',
       icon: CiLogin,
-      at: formatMoment(admission.admittedAt),
+      at: formatMoment(admission.admittedAt, timeZone),
       reached: true,
     },
   ];
@@ -34,7 +37,7 @@ export function AdmissionStatusTimeline({ admission }: { admission: Admission })
       key: 'cancelled',
       label: 'Cancelled',
       icon: CiCircleRemove,
-      at: formatMoment(admission.cancelledAt),
+      at: formatMoment(admission.cancelledAt, timeZone),
       reached: true,
     });
   } else {
@@ -42,7 +45,7 @@ export function AdmissionStatusTimeline({ admission }: { admission: Admission })
       key: 'discharged',
       label: 'Discharged',
       icon: CiCircleCheck,
-      at: formatMoment(admission.dischargedAt),
+      at: formatMoment(admission.dischargedAt, timeZone),
       reached: admission.dischargedAt !== null,
     });
   }

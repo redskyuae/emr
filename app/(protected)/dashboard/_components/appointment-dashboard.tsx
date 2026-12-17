@@ -9,6 +9,7 @@ import {
   todayDisplayDate,
 } from '@/app/(protected)/appointments/_utils/appointment-date';
 import { getApiErrorMessage } from '@/app/queries/api-error';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 import { useAppointmentDashboardQuery } from '@/app/queries/appointments/useAppointments';
 import { useCurrentUserQuery } from '@/app/queries/identity-access/useCurrentUser';
 import { EmptyState } from '@/components/app/empty-state';
@@ -31,8 +32,12 @@ import { AppointmentSummary } from './appointment-summary';
 import { TodayAppointmentList } from './today-appointment-list';
 
 export function AppointmentDashboard() {
-  const slotDate = todayDisplayDate();
   const currentUserQuery = useCurrentUserQuery();
+  // The Tenant's today, the day the server lists when no date is given, not the browser's.
+  const slotDate = todayDisplayDate(
+    new Date(),
+    currentUserQuery.data?.tenant.timeZone ?? DEFAULT_TENANT_TIME_ZONE
+  );
   const permissions = currentUserQuery.data?.permissions ?? [];
   const canViewDashboard = permissions.includes('dashboard:read');
   const canRead = canViewDashboard && permissions.includes('appointment:read');
