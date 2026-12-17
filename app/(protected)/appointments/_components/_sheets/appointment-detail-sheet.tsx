@@ -1,6 +1,7 @@
 'use client';
 
 import { getApiErrorMessage } from '@/app/queries/api-error';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { Badge } from '@/components/ui/badge';
@@ -49,6 +50,7 @@ export function AppointmentDetailSheet({
   appointmentId: number | null;
   onClose: () => void;
 }) {
+  const timeZone = useTenantTimeZone();
   const appointmentQuery = useAppointmentQuery(appointmentId);
   const appointment = appointmentQuery.data;
 
@@ -111,7 +113,9 @@ export function AppointmentDetailSheet({
                   {appointment.cancelledAt ? (
                     <DetailField
                       label="Cancelled at"
-                      value={new Date(appointment.cancelledAt).toLocaleString()}
+                      value={new Date(appointment.cancelledAt).toLocaleString(undefined, {
+                        timeZone,
+                      })}
                     />
                   ) : null}
                 </div>

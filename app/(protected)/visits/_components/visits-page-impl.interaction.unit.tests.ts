@@ -20,6 +20,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
   useDoctorScope: () => ({ data: mocks.doctorScope }),
   useHasPermission: () => ({ data: true }),
+  useTenantTimeZone: () => 'Asia/Dubai',
 }));
 vi.mock('@/app/queries/visits/useVisits', () => ({
   useVisitsQuery: (...args: unknown[]) => {

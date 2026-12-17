@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { CiCircleRemove, CiLogout, CiRead } from 'react-icons/ci';
 import { PiArrowsLeftRightLight, PiDotsThreeLight } from 'react-icons/pi';
 
@@ -23,12 +24,13 @@ import {
 import { cn } from '@/lib/utils';
 import { ADMISSIONS_PAGE_SIZE, admissionStatusPresentation } from '../_utils/admission-status';
 
-function formatMoment(value: Date | string) {
+function formatMoment(value: Date | string, timeZone: string) {
   return new Date(value).toLocaleString(undefined, {
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone,
   });
 }
 
@@ -49,6 +51,7 @@ export function AdmissionsTable({
   canTransfer: boolean;
   canCancel: boolean;
 }) {
+  const timeZone = useTenantTimeZone();
   return (
     <div className="bg-card overflow-hidden rounded-xl border">
       <div className="overflow-x-auto">
@@ -99,7 +102,7 @@ export function AdmissionsTable({
                     <Badge variant="secondary">{admission.admissionType.code}</Badge>
                   </td>
                   <td className={cn(tableCellClass, 'text-muted-foreground tabular-nums')}>
-                    {formatMoment(admission.admittedAt)}
+                    {formatMoment(admission.admittedAt, timeZone)}
                   </td>
                   <td className={cn(tableCellClass, 'text-muted-foreground tabular-nums')}>
                     {admission.expectedDischargeDate ?? '—'}

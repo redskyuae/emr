@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 
 import { auth } from '@/app/lib/auth';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 import { createCookieHeader, getSetCookies } from '@/app/api/lib/utils/auth-cookie-helpers';
 import type { CommandResult } from '@/app/api/lib/utils/types';
 import { authRepository } from '../../auth/repository/auth-repository';
@@ -84,7 +85,10 @@ export async function provisionTenantCommand(
 
     const createdOrganization = await auth.api.createOrganization({
       body: {
-        metadata: { isActive: true, timeZone: 'Asia/Kolkata' },
+        metadata: {
+          isActive: true,
+          timeZone: validationResult.data.timeZone ?? DEFAULT_TENANT_TIME_ZONE,
+        },
         userId: createdUser.user.id,
         name: validationResult.data.tenantName,
         slug: validationResult.data.tenantSlug,

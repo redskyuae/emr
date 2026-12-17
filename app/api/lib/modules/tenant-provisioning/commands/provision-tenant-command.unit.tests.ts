@@ -163,6 +163,31 @@ describe('ProvisionTenant command', () => {
     expect(seedWorkOrderMasters).not.toHaveBeenCalled();
   });
 
+  it('should create the Tenant in the time zone chosen at signup', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { ...validatedInput, timeZone: 'Asia/Dubai' },
+    });
+
+    await provisionTenantCommand({});
+
+    expect(api.createOrganization).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        metadata: { isActive: true, timeZone: 'Asia/Dubai' },
+      }),
+    });
+  });
+
+  it('should create the Tenant in Asia/Kolkata when signup sends no time zone', async () => {
+    await provisionTenantCommand({});
+
+    expect(api.createOrganization).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        metadata: { isActive: true, timeZone: 'Asia/Kolkata' },
+      }),
+    });
+  });
+
   it('should leave the Session id empty when the Session cannot be found', async () => {
     authRepo.findSessionIdByToken.mockResolvedValue(undefined);
 

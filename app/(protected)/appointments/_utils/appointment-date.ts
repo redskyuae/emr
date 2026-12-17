@@ -48,6 +48,13 @@ export function todayDisplayDate(now = new Date(), timeZone?: string) {
   return displayDate(calendarDateParts(now, timeZone));
 }
 
+/** Midnight (browser-local) of the Tenant's today, for date pickers that refuse earlier days. */
+export function tenantTodayStart(timeZone: string, now = new Date()) {
+  const { year, month, day } = calendarDateParts(now, timeZone);
+
+  return new Date(year, month - 1, day);
+}
+
 export function tomorrowDisplayDate(now = new Date(), timeZone?: string) {
   const { year, month, day } = calendarDateParts(now, timeZone);
   const tomorrow = new Date(Date.UTC(year, month - 1, day + 1));

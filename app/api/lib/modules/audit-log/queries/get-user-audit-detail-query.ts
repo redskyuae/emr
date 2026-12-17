@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import type { SingleQueryResult } from '@/app/api/lib/utils/types';
 import { tenantRepository } from '../../tenant/repository/tenant-repository';
@@ -7,8 +8,6 @@ import { AUDIT_ACTIONS, AUDIT_MODULES, isAuditAction } from '../schemas/audit-ac
 import { USER_AUDIT_DETAIL_LIMIT, type UserAuditDetail } from '../schemas/user-audit-schema';
 import { validateGetUserAuditDetail } from '../validator/get-user-audit-validator';
 import { buildUserSessions } from './build-user-sessions';
-
-const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
 
 // IP addresses and devices are listed up to this many each.
 const BREAKDOWN_LIMIT = 50;
@@ -46,7 +45,7 @@ export async function getUserAuditDetailQuery(
 
   const { userId: validUserId, ...rangeFilters } = validationResult.data;
   const tenant = await tenantRepository.getTenantById(rangeFilters.tenantId);
-  const range = { ...rangeFilters, timeZone: tenant?.timeZone ?? DEFAULT_TIME_ZONE };
+  const range = { ...rangeFilters, timeZone: tenant?.timeZone ?? DEFAULT_TENANT_TIME_ZONE };
   const member = await userAuditRepository.getUserAuditMember(range, validUserId);
 
   if (!member) {

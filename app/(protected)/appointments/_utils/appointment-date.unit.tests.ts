@@ -5,6 +5,7 @@ import {
   formatLongDisplayDate,
   isDisplayDate,
   shiftDisplayDate,
+  tenantTodayStart,
   todayDisplayDate,
   tomorrowDisplayDate,
 } from './appointment-date';
@@ -55,5 +56,13 @@ describe('Therapist Day View date utilities', () => {
 
   it('should write the day out in full', () => {
     expect(formatLongDisplayDate('13-12-2026')).toBe('Sunday, 13 December 2026');
+  });
+
+  it("should start the date picker on the Tenant's today, not the browser's", () => {
+    // 23:30 in Abu Dhabi is already the next day in India.
+    const lateEvening = new Date('2026-12-17T19:30:00Z');
+
+    expect(tenantTodayStart('Asia/Dubai', lateEvening)).toEqual(new Date(2026, 11, 17));
+    expect(tenantTodayStart('Asia/Kolkata', lateEvening)).toEqual(new Date(2026, 11, 18));
   });
 });

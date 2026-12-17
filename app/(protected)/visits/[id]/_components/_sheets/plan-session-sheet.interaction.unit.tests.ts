@@ -15,6 +15,10 @@ import { useStartPatientTreatmentPlanSession } from '@/app/queries/patient-treat
 import { useUpdatePatientTreatmentPlanSession } from '@/app/queries/patient-treatment-plans/useUpdatePatientTreatmentPlanSession';
 import { PlanSessionSheet } from './plan-session-sheet';
 
+vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
+  useTenantTimeZone: () => 'Asia/Dubai',
+}));
+
 vi.mock('@/app/queries/patient-treatment-plans/useStartPatientTreatmentPlanSession', () => ({
   useStartPatientTreatmentPlanSession: vi.fn(),
 }));

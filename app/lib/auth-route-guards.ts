@@ -22,6 +22,17 @@ export function hasDoctorRole(roles: { code: string }[]): boolean {
 }
 
 /**
+ * Whether the Tenant membership carries Tenant Owner authority. BetterAuth stores membership roles
+ * as a comma-separated list; only `owner` counts (a Tenant `admin` is not an Owner).
+ */
+export function isTenantOwner(membership: { role: string }): boolean {
+  return membership.role
+    .split(',')
+    .map((value) => value.trim())
+    .includes('owner');
+}
+
+/**
  * Where a signed-in user lands when no specific page was requested. A Doctor starts in today's
  * Visits queue, provided their Role still grants Visit access; everyone else gets the dashboard
  * when they may view it, or else the first page they can open.

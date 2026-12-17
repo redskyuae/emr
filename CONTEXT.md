@@ -10,7 +10,7 @@ A stable, URL-safe identifier for a Tenant. Generated when the Tenant is created
 
 ## Tenant Time Zone
 
-The IANA time zone used to interpret the Tenant's local operational dates and times. Existing Tenants use `Asia/Kolkata` until explicitly configured otherwise.
+The IANA time zone used to interpret the Tenant's local operational dates and times, and the clock every date and time in the app is shown in, whatever the viewer's own device time zone. It is chosen at signup (starting from the signing-up browser's time zone) and may be changed only by the Tenant Owner, on the Tenant Profile. Existing Tenants use `Asia/Kolkata` until explicitly configured otherwise.
 
 ## Active Tenant
 

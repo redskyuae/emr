@@ -4100,6 +4100,7 @@ export const openApiDocument = {
           ownerName: 'Dr. Priya Raghavan',
           ownerEmail: 'priya.raghavan@apollo.example',
           password: 'StrongerPass123',
+          timeZone: 'Asia/Dubai',
         }),
         responses: {
           '201': {
@@ -4112,6 +4113,7 @@ export const openApiDocument = {
                   slug: 'apollo-hospitals',
                   logo: null,
                   isActive: true,
+                  timeZone: 'Asia/Dubai',
                   isOnboarded: false,
                   createdAt: '2026-06-11T00:00:00.000Z',
                 },
@@ -4119,12 +4121,13 @@ export const openApiDocument = {
             }),
           },
           '400': {
-            description: 'Validation failed or request body is invalid JSON.',
+            description:
+              'Validation failed (for example a password that is too short, or a time zone that is not an IANA time zone) or request body is invalid JSON.',
             content: jsonContent(
               { oneOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')] },
               {
                 message: 'Validation failed',
-                errors: ['Password must be at least 8 characters'],
+                errors: ['Tenant time zone must be a valid IANA time zone'],
               }
             ),
           },
@@ -4258,16 +4261,28 @@ export const openApiDocument = {
       put: {
         tags: ['Tenant'],
         summary: 'Update Tenant',
+        description:
+          'Tenant Owner only. Updates the Tenant display details and the Tenant Time Zone. Changing `timeZone` moves "today" for every user of the Tenant: Appointment slot checks, the Visit date set at check-in and the default day of the Appointment and Visit lists all follow it, wherever staff sign in from. Appointments already booked keep the local date and time they were booked for. The Tenant Profile screen uses this API.',
         security: [{ cookieAuth: [] }],
         parameters: [idPathParameter('Tenant')],
         requestBody: requestBody('UpdateTenantRequest', {
-          name: 'Apollo Hospitals',
-          logo: 'https://example.com/logo.png',
+          timeZone: 'Asia/Dubai',
         }),
         responses: {
           '200': {
             description: 'Tenant updated.',
-            content: jsonContent(dataEnvelopeSchema('Tenant')),
+            content: jsonContent(dataEnvelopeSchema('Tenant'), {
+              data: {
+                id: 'org_123',
+                name: 'Apollo Hospitals',
+                slug: 'apollo-hospitals',
+                logo: null,
+                isActive: true,
+                timeZone: 'Asia/Dubai',
+                isOnboarded: true,
+                createdAt: '2026-06-11T00:00:00.000Z',
+              },
+            }),
           },
           ...authenticatedErrorResponses,
         },
@@ -9819,7 +9834,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Patient Timeline',
         description:
-          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client renders them in its own time zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
+          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client groups them by day and shows their times in the Tenant Time Zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -11670,7 +11685,7 @@ export const openApiDocument = {
             type: 'string',
             format: 'date-time',
             description:
-              'UTC instant the transition occurred. Rendered by the client in its own time zone; no tenant-local date is sent.',
+              'UTC instant the transition occurred. The client shows it, and groups it by day, in the Tenant Time Zone; no tenant-local date is sent.',
             examples: ['2026-07-21T06:40:19.780Z'],
           },
           reference: {
@@ -11855,6 +11870,13 @@ export const openApiDocument = {
           ownerName: { type: 'string', minLength: 1, maxLength: 100 },
           ownerEmail: { type: 'string', format: 'email' },
           password: { type: 'string', minLength: 8, maxLength: 128, writeOnly: true },
+          timeZone: {
+            type: 'string',
+            minLength: 1,
+            description:
+              'IANA time zone for the new Tenant (the Tenant Time Zone). Appointment slots, Visit dates and every "today" follow it. Optional: Asia/Kolkata when omitted. The Tenant Owner can change it later with PUT /api/v1/tenants/{id}.',
+            example: 'Asia/Dubai',
+          },
         },
       },
       SignupResult: {

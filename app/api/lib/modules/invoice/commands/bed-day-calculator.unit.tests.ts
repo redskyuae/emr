@@ -34,6 +34,14 @@ describe('bed-day calculator', () => {
       const end = istDate('2026-03-11T01:00:00');
       expect(countBillableDays(start, end, IST)).toBe(1);
     });
+
+    it('should count by the shared default Tenant time zone when none is given', () => {
+      // One day in Asia/Kolkata (+5:30), but two in UTC.
+      const start = new Date('2026-03-10T22:00:00Z');
+      const end = new Date('2026-03-12T01:00:00Z');
+      expect(countBillableDays(start, end, 'UTC')).toBe(2);
+      expect(countBillableDays(start, end)).toBe(1);
+    });
   });
 
   describe('computeOccupancySegments', () => {
