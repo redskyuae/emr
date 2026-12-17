@@ -1,19 +1,24 @@
 'use client';
 
+import { useState } from 'react';
+import { CiFloppyDisk } from 'react-icons/ci';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Sheet,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toDisplayDate } from '../../_utils/appointment-date';
 import { DetailField } from '../detail-field';
+import { TherapistNotesField, TherapistNotesFieldSkeleton } from '../therapist-notes-field';
 
 function DetailFieldSkeleton() {
   return (
@@ -24,8 +29,7 @@ function DetailFieldSkeleton() {
   );
 }
 
-// Mirrors the loaded body: the status and type badges, the two-column field grid, and Remarks.
-function AppointmentDetailSkeleton() {
+function AppointmentDetailSkeleton({ showTherapistNotes }: { showTherapistNotes: boolean }) {
   return (
     <div className="space-y-4" aria-label="Loading Appointment">
       <div className="flex flex-wrap items-center gap-2">
@@ -38,19 +42,30 @@ function AppointmentDetailSkeleton() {
         ))}
       </div>
       <DetailFieldSkeleton />
+      {showTherapistNotes ? <TherapistNotesFieldSkeleton /> : null}
     </div>
   );
 }
 
 export function AppointmentDetailSheet({
   appointmentId,
+  showTherapistNotes,
   onClose,
 }: {
   appointmentId: number | null;
+  showTherapistNotes: boolean;
   onClose: () => void;
 }) {
   const appointmentQuery = useAppointmentQuery(appointmentId);
   const appointment = appointmentQuery.data;
+
+  // Therapist Notes are UI only for now; start empty for each Appointment opened.
+  const [therapistNotes, setTherapistNotes] = useState('');
+  const [notesAppointmentId, setNotesAppointmentId] = useState(appointmentId);
+  if (notesAppointmentId !== appointmentId) {
+    setNotesAppointmentId(appointmentId);
+    setTherapistNotes('');
+  }
 
   return (
     <Sheet open={appointmentId !== null} onOpenChange={(open) => !open && onClose()}>
@@ -64,14 +79,14 @@ export function AppointmentDetailSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-4 overflow-y-auto px-4 pb-6">
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-6">
           {appointmentQuery.isError ? (
             <p className="text-destructive text-sm">{getApiErrorMessage(appointmentQuery.error)}</p>
           ) : null}
 
           <SkeletonCrossfade
             isLoading={appointmentQuery.isLoading}
-            skeleton={<AppointmentDetailSkeleton />}
+            skeleton={<AppointmentDetailSkeleton showTherapistNotes={showTherapistNotes} />}
           >
             {appointment ? (
               <div className="space-y-4">
@@ -117,10 +132,26 @@ export function AppointmentDetailSheet({
                 </div>
 
                 <DetailField label="Remarks" value={appointment.remarks} />
+
+                {showTherapistNotes ? (
+                  <TherapistNotesField value={therapistNotes} onChange={setTherapistNotes} />
+                ) : null}
               </div>
             ) : null}
           </SkeletonCrossfade>
         </div>
+
+        {showTherapistNotes && appointment ? (
+          <SheetFooter className="bg-background flex-row justify-end border-t p-4">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="button" disabled={!therapistNotes.trim()}>
+              <CiFloppyDisk className="size-4" />
+              Save
+            </Button>
+          </SheetFooter>
+        ) : null}
       </SheetContent>
     </Sheet>
   );
