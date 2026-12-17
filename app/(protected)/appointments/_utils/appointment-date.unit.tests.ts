@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  fromDateParamToDisplayDate,
   minutesOfDay,
   formatLongDisplayDate,
   isDisplayDate,
@@ -27,6 +28,19 @@ describe('Appointment date utilities', () => {
 
     expect(todayDisplayDate(now, 'America/Los_Angeles')).toBe('12-10-2026');
     expect(tomorrowDisplayDate(now, 'America/Los_Angeles')).toBe('13-10-2026');
+  });
+
+  it('should convert a From Date URL value to the API display-date format', () => {
+    expect(fromDateParamToDisplayDate('2026-11-27')).toBe('27-11-2026');
+    expect(fromDateParamToDisplayDate('2025-01-05')).toBe('05-01-2025');
+  });
+
+  it('should ignore a missing, malformed or impossible From Date URL value', () => {
+    expect(fromDateParamToDisplayDate(null)).toBeUndefined();
+    expect(fromDateParamToDisplayDate('')).toBeUndefined();
+    expect(fromDateParamToDisplayDate('27-11-2026')).toBeUndefined();
+    expect(fromDateParamToDisplayDate('2026-02-30')).toBeUndefined();
+    expect(fromDateParamToDisplayDate('2026-13-01')).toBeUndefined();
   });
 });
 
