@@ -31,6 +31,9 @@ export const visitDiagnosis = pgTable(
     diagnosisType: varchar('diagnosis_type', { length: 10, enum: VISIT_DIAGNOSIS_TYPES }).notNull(),
     sortOrder: integer('sort_order').notNull(),
     notes: varchar({ length: 500 }),
+    // The Source Consultation this Visit Diagnosis came from; such rows are replaced as a set
+    // each time it syncs. Null for Visit Diagnoses recorded here.
+    sourceConsultationId: integer('source_consultation_id'),
     isDeleted,
     createdOn,
     modifiedOn,
@@ -50,6 +53,10 @@ export const visitDiagnosis = pgTable(
       sql`(${table.codeSystem} = 'ICD10CM' and ${table.diagnosisCodeId} is not null and ${table.ayurvedaDiagnosisCodeId} is null) or (${table.codeSystem} = 'AYURVEDA' and ${table.ayurvedaDiagnosisCodeId} is not null and ${table.diagnosisCodeId} is null)`
     ),
     tenantVisitIdx: index('visit_diagnosis_tenant_visit_idx').on(table.tenantId, table.visitId),
+    tenantSourceConsultationIdx: index('visit_diagnosis_tenant_source_consultation_idx').on(
+      table.tenantId,
+      table.sourceConsultationId
+    ),
     tenantVisitPrincipalUniqueIdx: uniqueIndex('visit_diagnosis_tenant_visit_principal_idx')
       .on(table.tenantId, table.visitId, table.codeSystem)
       .where(sql`${table.diagnosisType} = 'PRINCIPAL' and ${table.isDeleted} = false`),

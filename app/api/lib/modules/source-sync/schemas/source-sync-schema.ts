@@ -151,7 +151,8 @@ export function isBlockedByRemoval(removal: { sourceVersion: number }, stamp: So
 }
 
 /** The kinds of Source System record that sync, as `source_sync_removal` names them. */
-export type SourceRecordType = 'patient' | 'visit' | 'treatment' | 'treatment-session';
+export type SourceRecordType =
+  'patient' | 'visit' | 'treatment' | 'treatment-session' | 'consultation';
 
 /**
  * Whether a change is no newer than what the EMR already holds: a lower sourceVersion, or the
@@ -174,7 +175,13 @@ export function isStaleChange(
   return stored.isDeleted || stamp.sourceHash === stored.sourceHash;
 }
 
-const SOURCE_SYNC_TYPES = ['patients', 'visits', 'treatments', 'treatment-sessions'] as const;
+const SOURCE_SYNC_TYPES = [
+  'patients',
+  'visits',
+  'treatments',
+  'treatment-sessions',
+  'consultations',
+] as const;
 
 const batchSchema = z.object(
   {
@@ -195,7 +202,7 @@ export const sourceSyncBatchSchema = z
   .object(
     {
       type: z.enum(SOURCE_SYNC_TYPES, {
-        error: 'type must be patients, visits, treatments or treatment-sessions.',
+        error: 'type must be patients, visits, treatments, treatment-sessions or consultations.',
       }),
       client: optionalText('client'),
       body: z.string({ error: 'body must be a JSON string.' }),

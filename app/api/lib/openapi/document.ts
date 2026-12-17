@@ -4308,7 +4308,7 @@ export const openApiDocument = {
         tags: ['Source Sync'],
         summary: 'Apply waiting Source Sync changes',
         description:
-          'Applies the Patient and Visit changes waiting in the Source Sync Ably Queue to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, one batch at a time in queue order, until the queue is empty or about 40 seconds have passed; whatever is left waits for the next call. A scheduler calls it every minute with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session: the Tenant comes from the server settings, never from the request. Only one drain runs at a time; an overlapping call returns `ran: false`. The response holds counts only, never Patient or Visit content.',
+          'Applies the Patient, Visit, treatment and consultation changes waiting in the Source Sync Ably Queue to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, one batch at a time in queue order, until the queue is empty or about 40 seconds have passed; whatever is left waits for the next call. A scheduler calls it every minute with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session: the Tenant comes from the server settings, never from the request. Only one drain runs at a time; an overlapping call returns `ran: false`. The response holds counts only, never Patient, Visit or consultation content.',
         security: [{ cronSecret: [] }],
         responses: {
           '200': {
@@ -4335,7 +4335,7 @@ export const openApiDocument = {
                       stats: {
                         type: 'object',
                         description:
-                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans), treatment sessions and consultations (Clinical Notes, Vital Signs and Visit Diagnoses under a Visit) applied, and the parked records released when what they waited for arrived.',
                       },
                     },
                   },
@@ -4376,6 +4376,14 @@ export const openApiDocument = {
                     treatmentSessions: {
                       created: 1,
                       updated: 2,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    consultations: {
+                      created: 1,
+                      updated: 0,
                       removed: 0,
                       skipped: 0,
                       parked: 0,
@@ -4425,7 +4433,7 @@ export const openApiDocument = {
         tags: ['Source Sync'],
         summary: 'Apply Source Sync changes posted by Ably',
         description:
-          'Called by an Ably webhook rule on the Source System channel as soon as a change is published, not by users. Applies each batch the request carries to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, as the drain does for a queue delivery. It takes no Session: the Tenant comes from the server settings, never from the request. Accepts every JSON format a webhook rule can send: batched (`items`), single enveloped, or non-enveloped with `X-Ably-*` headers; not MessagePack. Ably retries a 5xx answer and not a 4xx one, so a record that may apply later answers 503 and one that never will answers 422. A change applied twice, here and from the queue, is skipped the second time by its source version. The response holds counts only, never Patient or Visit content.',
+          'Called by an Ably webhook rule on the Source System channel as soon as a change is published, not by users. Applies each batch the request carries to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, as the drain does for a queue delivery. It takes no Session: the Tenant comes from the server settings, never from the request. Accepts every JSON format a webhook rule can send: batched (`items`), single enveloped, or non-enveloped with `X-Ably-*` headers; not MessagePack. Ably retries a 5xx answer and not a 4xx one, so a record that may apply later answers 503 and one that never will answers 422. A change applied twice, here and from the queue, is skipped the second time by its source version. The response holds counts only, never Patient, Visit or consultation content.',
         security: [{ ablySignature: [] }],
         parameters: [
           {
@@ -4492,7 +4500,7 @@ export const openApiDocument = {
                       stats: {
                         type: 'object',
                         description:
-                          'Batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                          'Batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans), treatment sessions and consultations (Clinical Notes, Vital Signs and Visit Diagnoses under a Visit) applied, and the parked records released when what they waited for arrived.',
                       },
                     },
                   },
@@ -4531,6 +4539,14 @@ export const openApiDocument = {
                     },
                     treatmentSessions: {
                       created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    consultations: {
+                      created: 1,
                       updated: 0,
                       removed: 0,
                       skipped: 0,

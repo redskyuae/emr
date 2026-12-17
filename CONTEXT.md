@@ -372,6 +372,18 @@ The one-way flow that applies the Source System's treatments to a Tenant's Patie
 
 A Source Visit held back because its Patient has not arrived through Patient Sync and no EMR Patient has its MRN. It is applied as soon as Patient Sync brings in that Patient. A Parked Visit is sync state, not a Visit: it never appears in Visit lists.
 
+## Source Consultation
+
+The clinical record of one consultation in a Source Visit, as the Source System describes it, identified by its own `sourceId` and naming its Source Visit by `visitSourceId`. It maps to exactly one Consultation note for its whole history, including after it is removed or merged, and owns the Progress Notes, Vital Signs and Visit Diagnoses it writes under that Visit.
+
+## Consultation Sync
+
+The one-way flow that applies Source Consultation changes, received over Ably, under the Tenant's Visits: a Consultation note, a Progress Note per procedure note, Vital Signs and Visit Diagnoses. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one the Consultation note holds, or the same with different content. Its notes are authored by the Visit's Doctor and signed when the Source System signed them (ADR 0054). It never changes the Visit itself, and rows entered in the EMR are never touched. See `docs/source-sync.md`.
+
+## Parked Consultation
+
+A Source Consultation held back because its Visit has not arrived through Visit Sync. It is applied as soon as Visit Sync brings in that Visit. A Parked Consultation is sync state, not a Clinical Note: it never appears on a Visit.
+
 ## Doctor Signed
 
 How the Visits list shows an In Consultation Visit once its Doctor has signed a Clinical Note they wrote on it: the Doctor's part of the Visit is done and it waits to be completed. Doctor Signed is not a Visit Status — signing never changes the Visit lifecycle, and the Visit stays an Active Visit until it is completed or cancelled. It is read from the signed Clinical Notes written by the Visit's Doctor (`doctorSignedAt`); a note signed by anyone else, such as a Nursing note, does not make a Visit Doctor Signed.

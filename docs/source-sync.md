@@ -1,7 +1,7 @@
 # Source Sync
 
-Source Sync keeps the EMR's Patients, Visits and Patient Treatment Plans in step with the Source
-System. The Source System publishes each change on Ably channels (for example
+Source Sync keeps the EMR's Patients, Visits, Patient Treatment Plans and the clinical record of
+each consultation in step with the Source System. The Source System publishes each change on Ably channels (for example
 `MVC:AyurvedicTest:patients` and `MVC:AyurvedicTest:visits`), and an Ably queue rule routes them
 all into one Ably Queue. A
 long-running worker, `scripts/ably-source-sync-worker.ts`, consumes the queue over AMQP and
@@ -11,6 +11,8 @@ applies every record to one Tenant:
 - Visits through **Visit Sync**, `applyVisitSyncCommand` (`app/api/lib/modules/visit-sync/`)
 - Treatments and their sessions through **Treatment Sync**, `applyTreatmentSyncCommand` and
   `applyTreatmentSessionSyncCommand` (`app/api/lib/modules/treatment-sync/`)
+- Consultations through **Consultation Sync**, `applyConsultationSyncCommand`
+  (`app/api/lib/modules/consultation-sync/`)
 
 The shared record and batch formats live in `app/api/lib/modules/source-sync/`.
 
@@ -185,7 +187,7 @@ Each Ably message is one batch. Its data is a wrapper whose `body` is the batch 
 {
   "schemaVersion": 1,
   "client": "AyurvedicTest", // checked against SOURCE_SYNC_CLIENT when that is set
-  "type": "patients", // patients | visits | treatments | treatment-sessions
+  "type": "patients", // patients | visits | treatments | treatment-sessions | consultations
   "sentAt": "2026-12-08T06:30:29.2687342Z",
   "signature": null, // not checked yet: the Source System sends it empty
   "body": "{\"schemaVersion\":1,\"batchId\":\"…\",\"sourceEpoch\":\"…\",\"mode\":\"backfill\",\"dryRun\":false,\"records\":[…]}",
@@ -197,7 +199,7 @@ A batch with `dryRun: true` is acknowledged without applying anything. `mode` (`
 
 ```jsonc
 {
-  "sourceId": 901, // the Source Patient's, Visit's, treatment's or treatment session's id
+  "sourceId": 901, // the Source Patient's, Visit's, treatment's, treatment session's or consultation's id
   "sourceVersion": 3, // grows with every change to the record
   "hash": "<64 hex characters>", // content hash of data
   "operation": "upsert", // upsert | removed | merged
@@ -354,15 +356,77 @@ completed in the same Visit is refused. A removed
 session returns to pending. Not stored: `patientSourceId` and `mrn` (the treatment gives the
 Patient) and `therapistName` (the EMR records no Therapist on a plan session).
 
+### Consultations
+
+A Source Consultation is the clinical record of one consultation in a Source Visit. Its own
+`sourceId` is not the Visit's: it names its Visit with `visitSourceId`. It is written under the
+EMR Visit that Visit Sync holds for that Source Visit. It never changes the Visit itself: Visit
+Sync alone sets its status, times and Purpose of Visit. The exact fields read and dropped are in
+[`source-sync-consultation-included.json`](source-sync-consultation-included.json) and
+[`source-sync-consultation-excluded.json`](source-sync-consultation-excluded.json), laid out like
+the message.
+
+**Parked consultations.** A consultation whose Visit the EMR does not have yet is held in
+`parked_source_consultation` and the delivery is acknowledged. As soon as Visit Sync applies that
+Visit (or a Patient's sync releases it), its parked consultations are applied in the order they
+arrived. One that still fails stays parked and is tried again the next time the Visit syncs.
+
+**What one consultation writes.** Each consultation owns a set of rows under its Visit:
+
+- one Consultation note (Clinical Note Type `CONS`), keyed by the consultation's `sourceId` with
+  its `source_version` and `source_hash`, like a Visit;
+- one Progress Note (Clinical Note Type `PROG`) per entry in `procedureNotes`, with its `text` as
+  Subjective;
+- one Vital Signs row per vital sign set;
+- one Visit Diagnosis per diagnosis whose code the Tenant has.
+
+The Progress Notes, Vital Signs and Visit Diagnoses carry `source_consultation_id` and are
+replaced as a set on every applied upsert: the old set is soft-deleted and the new one inserted.
+Rows entered in the EMR have no `source_consultation_id` and are never touched. A removed or
+merged consultation soft-deletes its note and its whole set. Ordering, repeats and removals follow
+[How a record is applied](#how-a-record-is-applied), keyed on the Consultation note
+(`clinical_note_tenant_source_idx` includes deleted rows).
+
+**Author and signing (ADR 0054).** Every row is authored and recorded as the user of the Visit's
+Doctor, so a Visit with no Doctor refuses the consultation. When `endVisit.hasSignature` is true
+the notes are signed, at the first of `visitEndedAt`, `assessmentCompletedAt` or `endedAt` (Tenant
+Time Zone), or at the time of the sync when none is sent. A signed note by the Visit's Doctor
+shows an In Consultation Visit as Doctor Signed. Otherwise the notes are drafts.
+
+The consultation must belong to the Visit's Patient: the one Patient Sync linked under
+`patientSourceId` or, for a Patient it never linked, the one with its `mrn`. The Tenant must have
+the `CONS` and `PROG` Clinical Note Types, which Tenant provisioning seeds.
+
+| Source Consultation field                                                                  | EMR                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `visitSourceId`                                                                            | The Visit (parked until it exists)                                                                                                                                                                                     |
+| `patientSourceId`, else `mrn`                                                              | Checked against the Visit's Patient                                                                                                                                                                                    |
+| `illnesses[]` (current first), `endVisit.presentingComplaint`, `reviewOfSystems`, `pfsh`   | Consultation note Subjective: Chief complaint, Presenting complaint, Present condition / HPI, Review of systems, Past medical history, Family / social history                                                         |
+| `physicalExam` (systems and `ayurveda`), `endVisit.examinationFinding`                     | Consultation note Objective: Examination / red flags, Examination findings, Prakriti, Vikriti / body condition, Ayurvedic examination                                                                                  |
+| `impression`, `diagnosisRemarks`, diagnoses whose code no master has                       | Consultation note Assessment                                                                                                                                                                                           |
+| `plan`, `endVisit.recommendation`, `endVisit.sickLeave` with `sickLeaveFrom`/`sickLeaveTo` | Consultation note Plan                                                                                                                                                                                                 |
+| `procedureNotes[].text`                                                                    | A Progress Note each                                                                                                                                                                                                   |
+| `vitalSigns[]` (`setId`, `takenAt`, `name`, `value`, `unit`)                               | A Vital Signs row per `setId`, at `takenAt` (else the Visit's check-in time). Pulse, BP (or Systolic/Diastolic), Temp (°F converted), RR, SpO2, Height, Weight and BMI fill their columns; anything else goes to notes |
+| `painAssessments[].score`                                                                  | Pain score on the Vital Signs row taken at the same `enteredAt`, else a row of its own                                                                                                                                 |
+| `diagnoses[]` (`code`, `isPrimary`, `narrative`)                                           | Visit Diagnosis by `code`, ICD-10-CM first then Ayurveda; the first primary per code system is Principal unless the Visit has another; `narrative` is its notes (500 characters)                                       |
+| `endVisit.hasSignature`, `visitEndedAt`, `assessmentCompletedAt`, `endedAt`                | Signed or draft, and the signing time                                                                                                                                                                                  |
+
+Notes are written as `**Label:**` blocks, the format of the Visit's consultation form, so the
+Visit Summary shows them. Not stored yet: the Patient history lists (`allergies`,
+`medicalConditions`, `problems`, `currentMedications`, `prescriptions`, `priorOperations`,
+`immunizations`, `smoking`, `physicalActivity`, `pregnancies`, `growth`), `labs`, `procedures`,
+`consents`, `addenda`, `painEpisodes`, the E/M fields, and the encounter, discharge and education
+parts of `endVisit`.
+
 ## Failures
 
 Ably keeps each delivery in the queue until the worker settles it, by the worst record in it:
 
-| Result                                                                                                                                                 | What the worker does                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Every record applied, skipped as stale, or parked                                                                                                      | Acknowledges it, and Ably removes it                          |
-| Retryable: the database threw, or conflicts (including a Visit the EMR moved on) outlasted three attempts                                              | Waits 5 seconds and returns it to the queue to try again      |
-| Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
+| Result                                                                                                                                                                                           | What the worker does                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| Every record applied, skipped as stale, or parked                                                                                                                                                | Acknowledges it, and Ably removes it                          |
+| Retryable: the database threw, or conflicts (including a Visit the EMR moved on) outlasted three attempts                                                                                        | Waits 5 seconds and returns it to the queue to try again      |
+| Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, a consultation whose Visit has no Doctor, another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
 
 Records already applied from a rejected or requeued batch are skipped as stale when it comes back.
 A delivery that stays unacknowledged while the worker is down waits in the queue for the queue's

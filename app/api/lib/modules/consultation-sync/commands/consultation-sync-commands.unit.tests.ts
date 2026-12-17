@@ -1,0 +1,228 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
+import { consultationSyncRepository } from '../repository/consultation-sync-repository';
+import type { SyncedConsultationValues } from '../schemas/consultation-sync-schema';
+import {
+  validateConsultationSync,
+  validateReleaseParkedConsultations,
+} from '../validator/consultation-sync-validator';
+import { applyConsultationSyncCommand } from './apply-consultation-sync-command';
+import { releaseParkedConsultationsCommand } from './release-parked-consultations-command';
+
+vi.mock('../repository/consultation-sync-repository', () => ({
+  consultationSyncRepository: {
+    parkConsultation: vi.fn(),
+    writeSyncedConsultation: vi.fn(),
+    deleteSyncedConsultation: vi.fn(),
+    deleteParkedConsultation: vi.fn(),
+    findParkedConsultationsForVisit: vi.fn(),
+  },
+}));
+vi.mock('../../source-sync/repository/source-sync-repository', () => ({
+  sourceSyncRepository: { findRemoval: vi.fn(), recordRemoval: vi.fn() },
+}));
+vi.mock('../validator/consultation-sync-validator', () => ({
+  validateConsultationSync: vi.fn(),
+  validateReleaseParkedConsultations: vi.fn(),
+}));
+
+const repo = vi.mocked(consultationSyncRepository);
+const sourceSync = vi.mocked(sourceSyncRepository);
+const validate = vi.mocked(validateConsultationSync);
+const validateRelease = vi.mocked(validateReleaseParkedConsultations);
+const context = { tenantId: 'tenant-1', timeZone: 'Asia/Dubai' };
+const stamp = { sourceId: 14988, sourceVersion: 3, sourceHash: 'a'.repeat(64) };
+const values = { visitId: 55, patientId: 7 } as SyncedConsultationValues;
+const write = { action: 'write' as const, tenantId: 'tenant-1', stamp, values };
+
+function uniqueViolation(constraint: string) {
+  return Object.assign(new Error('duplicate key'), {
+    cause: { code: '23505', constraint },
+  });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+});
+
+describe('applyConsultationSyncCommand', () => {
+  it('should validate first and write nothing when validation fails', async () => {
+    validate.mockResolvedValue({ success: false, errors: ['bad'], status: 422 });
+
+    expect(await applyConsultationSyncCommand({ any: 'payload' }, context)).toEqual({
+      success: false,
+      errors: ['bad'],
+      status: 422,
+    });
+    expect(validate).toHaveBeenCalledWith({ any: 'payload' }, context);
+    expect(repo.writeSyncedConsultation).not.toHaveBeenCalled();
+    expect(repo.deleteSyncedConsultation).not.toHaveBeenCalled();
+    expect(repo.parkConsultation).not.toHaveBeenCalled();
+    expect(repo.deleteParkedConsultation).not.toHaveBeenCalled();
+  });
+
+  it('should report a skip without writing, clearing an older parked version', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'skip', reason: 'stale', tenantId: 'tenant-1', stamp, noteId: 301 },
+    });
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 14988, noteId: 301 },
+    });
+    expect(repo.writeSyncedConsultation).not.toHaveBeenCalled();
+    expect(repo.deleteParkedConsultation).toHaveBeenCalledWith('tenant-1', stamp);
+  });
+
+  it('should write a consultation and report it created', async () => {
+    validate.mockResolvedValue({ success: true, data: write });
+    repo.writeSyncedConsultation.mockResolvedValue({ result: 'created', noteId: 301 });
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'created', sourceId: 14988, noteId: 301 },
+    });
+    expect(repo.writeSyncedConsultation).toHaveBeenCalledWith('tenant-1', stamp, values);
+    expect(repo.deleteParkedConsultation).toHaveBeenCalledWith('tenant-1', stamp);
+  });
+
+  it('should report a write a newer message overtook as skipped', async () => {
+    validate.mockResolvedValue({ success: true, data: write });
+    repo.writeSyncedConsultation.mockResolvedValue({ result: 'stale', noteId: null });
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 14988, noteId: null },
+    });
+  });
+
+  it('should remove a stored consultation', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'remove', tenantId: 'tenant-1', stamp, noteId: 301 },
+    });
+    repo.deleteSyncedConsultation.mockResolvedValue(true);
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'removed', sourceId: 14988, noteId: 301 },
+    });
+    expect(repo.deleteSyncedConsultation).toHaveBeenCalledWith('tenant-1', 301, stamp);
+  });
+
+  it('should record the removal of a consultation the EMR never stored', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'record-removal', tenantId: 'tenant-1', stamp },
+    });
+    sourceSync.recordRemoval.mockResolvedValue(true);
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: true,
+      data: { outcome: 'removed', sourceId: 14988, noteId: null },
+    });
+    expect(sourceSync.recordRemoval).toHaveBeenCalledWith('tenant-1', 'consultation', stamp);
+  });
+
+  it('should park a consultation and stop when its Visit is still missing', async () => {
+    const parked = { stamp, message: { m: 1 }, visitSourceId: 15074 };
+    validate.mockResolvedValue({
+      success: true,
+      data: { action: 'park', tenantId: 'tenant-1', parked },
+    });
+
+    expect(await applyConsultationSyncCommand({ raw: 1 }, context)).toEqual({
+      success: true,
+      data: { outcome: 'parked', sourceId: 14988, noteId: null },
+    });
+    expect(repo.parkConsultation).toHaveBeenCalledWith('tenant-1', parked);
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(repo.deleteParkedConsultation).not.toHaveBeenCalled();
+  });
+
+  it('should apply a parked consultation at once when its Visit arrived meanwhile', async () => {
+    const parked = { stamp, message: { m: 1 }, visitSourceId: 15074 };
+    validate
+      .mockResolvedValueOnce({
+        success: true,
+        data: { action: 'park', tenantId: 'tenant-1', parked },
+      })
+      .mockResolvedValueOnce({ success: true, data: write });
+    repo.writeSyncedConsultation.mockResolvedValue({ result: 'created', noteId: 301 });
+
+    expect(await applyConsultationSyncCommand({ raw: 1 }, context)).toEqual({
+      success: true,
+      data: { outcome: 'created', sourceId: 14988, noteId: 301 },
+    });
+    expect(repo.deleteParkedConsultation).toHaveBeenCalledWith('tenant-1', stamp);
+  });
+
+  it.each([
+    [
+      'clinical_note_tenant_source_idx',
+      'Source Consultation 14988 was synced concurrently. Please retry.',
+    ],
+    [
+      'visit_diagnosis_tenant_visit_principal_idx',
+      'Source Consultation 14988 met a Principal diagnosis added meanwhile. Please retry.',
+    ],
+  ])('should map a %s conflict to a retryable 409', async (constraint, error) => {
+    validate.mockResolvedValue({ success: true, data: write });
+    repo.writeSyncedConsultation.mockRejectedValue(uniqueViolation(constraint));
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: false,
+      errors: [error],
+      status: 409,
+    });
+  });
+
+  it('should rethrow any other database error', async () => {
+    validate.mockResolvedValue({ success: true, data: write });
+    repo.writeSyncedConsultation.mockRejectedValue(new Error('connection lost'));
+
+    await expect(applyConsultationSyncCommand({}, context)).rejects.toThrow('connection lost');
+  });
+});
+
+describe('releaseParkedConsultationsCommand', () => {
+  it('should validate first and read nothing when validation fails', async () => {
+    validateRelease.mockReturnValue({ success: false, errors: ['bad'], status: 400 });
+
+    expect(await releaseParkedConsultationsCommand(0, context)).toEqual({
+      success: false,
+      errors: ['bad'],
+      status: 400,
+    });
+    expect(repo.findParkedConsultationsForVisit).not.toHaveBeenCalled();
+  });
+
+  it('should apply each parked consultation in order and report each result', async () => {
+    validateRelease.mockReturnValue({ success: true, data: { visitSourceId: 15074 } });
+    repo.findParkedConsultationsForVisit.mockResolvedValue([
+      { sourceId: 14988, message: { first: true } },
+      { sourceId: 14989, message: { second: true } },
+    ]);
+    validate
+      .mockResolvedValueOnce({ success: true, data: write })
+      .mockResolvedValueOnce({ success: false, errors: ['no Doctor'], status: 422 });
+    repo.writeSyncedConsultation.mockResolvedValue({ result: 'created', noteId: 301 });
+
+    expect(await releaseParkedConsultationsCommand(15074, context)).toEqual({
+      success: true,
+      data: [
+        {
+          sourceId: 14988,
+          success: true,
+          outcome: { outcome: 'created', sourceId: 14988, noteId: 301 },
+        },
+        { sourceId: 14989, success: false, errors: ['no Doctor'], status: 422 },
+      ],
+    });
+    expect(repo.findParkedConsultationsForVisit).toHaveBeenCalledWith('tenant-1', 15074);
+    expect(validate).toHaveBeenNthCalledWith(1, { first: true }, context);
+    expect(validate).toHaveBeenNthCalledWith(2, { second: true }, context);
+  });
+});

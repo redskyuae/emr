@@ -121,6 +121,31 @@ describe('processQueueDelivery', () => {
     );
   });
 
+  it('should count consultations in their own total and log what a Visit released', async () => {
+    handle
+      .mockResolvedValueOnce([line({ record: 'consultation', outcome: 'parked' })])
+      .mockResolvedValueOnce([
+        line({ record: 'visit', outcome: 'created' }),
+        line({ record: 'consultation', outcome: 'created', releasedBy: 15074 }),
+      ]);
+    const opts = options();
+
+    await processQueueDelivery(opts, delivery({ records: [{}] }, { type: 'consultations' }));
+    await processQueueDelivery(opts, delivery({ records: [{}] }, { type: 'visits' }));
+
+    expect(opts.stats).toMatchObject({
+      consultations: { parked: 1 },
+      visits: { created: 1 },
+      released: { created: 1 },
+    });
+    expect(opts.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'visits',
+        released: expect.objectContaining({ created: 1 }),
+      })
+    );
+  });
+
   it('should requeue a delivery holding a retryable failure', async () => {
     handle.mockResolvedValue([line({ outcome: 'failed', retryable: true, errors: ['x'] })]);
 
