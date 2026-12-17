@@ -14,9 +14,9 @@ import {
   type AppNavItem,
 } from '@/components/app/app-shell-config';
 import { SignOutButton } from '@/components/app/sign-out-button';
-import { brandLogos } from '@/components/brand/brand-config';
+import { getAppBrand } from '@/components/brand/brand-config';
 import { useBrandLogoVariant } from '@/components/brand/brand-provider';
-import { LogoMark } from '@/components/brand/logo';
+import { AppLogoMark } from '@/components/brand/logo';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -162,8 +162,8 @@ export function AppSidebar({
   showDemoPages: boolean;
 }) {
   const { data: currentUser, isLoading } = useCurrentUserQuery();
-  const brandVariant = useBrandLogoVariant();
-  const brand = brandVariant === 'none' ? null : brandLogos[brandVariant];
+  const brand = getAppBrand(useBrandLogoVariant());
+  const brandSubtitle = brand ? brand.subtitle : 'Redsky Consultancy';
 
   const visibleNavGroups = useMemo(
     () =>
@@ -189,14 +189,16 @@ export function AppSidebar({
           href="/dashboard"
           className="focus-visible:ring-sidebar-ring flex min-w-0 items-center gap-3 rounded-lg outline-none group-data-[collapsible=icon]:justify-center focus-visible:ring-2"
         >
-          <LogoMark className="size-9 group-data-[collapsible=icon]:size-8" />
+          <AppLogoMark className="size-9 group-data-[collapsible=icon]:size-8" />
           <span className="grid min-w-0 gap-1 group-data-[collapsible=icon]:hidden">
             <span className="font-heading truncate text-base leading-none font-semibold">
               {brand?.name ?? 'Medical EMR'}
             </span>
-            <span className="text-sidebar-foreground/55 truncate text-xs leading-none">
-              {brand?.subtitle ?? 'Redsky Consultancy'}
-            </span>
+            {brandSubtitle ? (
+              <span className="text-sidebar-foreground/55 truncate text-xs leading-none">
+                {brandSubtitle}
+              </span>
+            ) : null}
           </span>
         </Link>
       </SidebarHeader>

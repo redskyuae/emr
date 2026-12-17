@@ -11,7 +11,7 @@ export default function LoginLoader() {
       {logoVariant !== 'none' ? (
         <Skeleton
           className={
-            logoVariant === 'dhathri-gram' ? 'mx-auto h-40 w-44' : 'mx-auto h-36 w-full max-w-sm'
+            logoVariant === 'dhathri-gram' ? 'mx-auto h-40 w-44' : 'mx-auto h-22.5 w-full max-w-60'
           }
         />
       ) : null}

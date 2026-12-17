@@ -2,7 +2,11 @@ import Link from 'next/link';
 import Image from 'next/image';
 
 import { getSession } from '@/app/api/lib/utils/auth-helpers';
-import { brandLogos, getConfiguredBrandLogoVariant } from '@/components/brand/brand-config';
+import {
+  ayurCodexBrand,
+  getAppBrand,
+  getConfiguredBrandLogoVariant,
+} from '@/components/brand/brand-config';
 import { Logo } from '@/components/brand/logo';
 import { ExistingSessionGate } from '@/components/auth/existing-session-gate';
 import { ReactNode } from 'react';
@@ -11,8 +15,8 @@ import { SquigglyText } from './_components/squiggly-text';
 
 export default async function AuthLayout({ children }: { children: ReactNode }) {
   const session = await getSession();
-  const logoVariant = getConfiguredBrandLogoVariant();
-  const brand = logoVariant === 'none' ? null : brandLogos[logoVariant];
+  const brand = getAppBrand(getConfiguredBrandLogoVariant());
+  const isAyurCodex = brand === ayurCodexBrand;
   const { showBackToSiteLink } = getAuthLinkFlags();
   const logoHref = showBackToSiteLink ? '/site' : '/login';
 
@@ -39,7 +43,12 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
         />
 
         <div className="relative flex w-full flex-col justify-between gap-16 p-10 xl:p-12">
-          <Logo href={logoHref} inverted className="text-white" />
+          <Logo
+            href={logoHref}
+            size={isAyurCodex ? 'lg' : 'default'}
+            inverted
+            className="text-white"
+          />
 
           <div className="max-w-lg space-y-4 pb-4">
             <p className="text-sm font-semibold tracking-widest text-white/80 uppercase">
@@ -76,6 +85,11 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
         <div className="flex flex-1 items-center justify-center px-6 pb-16">
           <div className="w-full max-w-sm">{children}</div>
         </div>
+        {isAyurCodex ? (
+          <p className="text-muted-foreground px-6 pb-6 text-center text-xs">
+            © 2026 AYUR CODEX. All rights reserved.
+          </p>
+        ) : null}
       </div>
     </div>
   );
