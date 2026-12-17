@@ -153,4 +153,14 @@ describe('User Audit export queries', () => {
     ).resolves.toEqual({ success: false, errors: ['Format must be csv or pdf'] });
     expect(getDetail).not.toHaveBeenCalled();
   });
+
+  it('should export the list in the default time zone when the Tenant is missing', async () => {
+    tenants.getTenantById.mockResolvedValue(undefined);
+    const result = await exportUserAuditListQuery({}, 'tenant-1');
+
+    expect(repo.getUserAuditList).toHaveBeenCalledWith(
+      expect.objectContaining({ timeZone: 'Asia/Kolkata' })
+    );
+    expect(result).toMatchObject({ success: true, data: { timeZone: 'Asia/Kolkata' } });
+  });
 });

@@ -17,7 +17,6 @@ import { ProcedureScheduleSection } from '@/app/(protected)/appointments/new/_co
 import { getDurationMinutes } from '@/app/(protected)/appointments/new/_utils/appointment-time';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useHasPermission, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
-import { timeZoneLabel } from '@/lib/tenant-time-zone';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -174,7 +173,7 @@ function RescheduleAppointmentForm({
           <div>
             <p className="font-medium">{reschedule.tenant?.name ?? 'Current Tenant'}</p>
             <p className="text-muted-foreground text-xs">
-              Times use the Tenant time zone, {timeZoneLabel(tenantTimeZone)}
+              Times use the Tenant time zone, {tenantTimeZone}
             </p>
           </div>
         </div>

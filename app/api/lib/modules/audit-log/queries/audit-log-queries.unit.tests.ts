@@ -156,4 +156,15 @@ describe('Audit Log queries', () => {
     expect(repo.getAuditEventsForExport).not.toHaveBeenCalled();
     expect(repo.countAuditEvents).not.toHaveBeenCalled();
   });
+
+  it('should export in the default time zone when the Tenant is missing', async () => {
+    tenants.getTenantById.mockResolvedValue(undefined);
+    const result = await exportAuditEventsQuery({}, 'tenant-1');
+
+    expect(repo.getAuditEventsForExport).toHaveBeenCalledWith(
+      expect.objectContaining({ timeZone: 'Asia/Kolkata' }),
+      AUDIT_EXPORT_MAX_ROWS + 1
+    );
+    expect(result).toMatchObject({ success: true, data: { timeZone: 'Asia/Kolkata' } });
+  });
 });

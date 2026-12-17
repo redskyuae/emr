@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
+import { createTestUser } from '@/test/helpers';
 import { appointmentCancelledReason as appointmentCancelledReasonTable } from '@/app/db/schema/appointment-cancelled-reason';
 import { appointmentMode as appointmentModeTable } from '@/app/db/schema/appointment-mode';
 import { appointmentReason as appointmentReasonTable } from '@/app/db/schema/appointment-reason';
@@ -197,6 +198,22 @@ describe('TenantProvisioning repository', () => {
       await expect(tenantProvisioningRepository.hasSeededWorkOrderMasters(tenantA)).resolves.toBe(
         false
       );
+    });
+  });
+
+  describe('findUserByEmail', () => {
+    it('should find a user by email regardless of case', async () => {
+      const created = await createTestUser({ email: 'Aisha@AlNoor.example' });
+
+      await expect(
+        tenantProvisioningRepository.findUserByEmail('aisha@alnoor.example')
+      ).resolves.toEqual({ id: created.id, email: 'Aisha@AlNoor.example' });
+    });
+
+    it('should return undefined when no user has the email', async () => {
+      await expect(
+        tenantProvisioningRepository.findUserByEmail('nobody@alnoor.example')
+      ).resolves.toBeUndefined();
     });
   });
 });

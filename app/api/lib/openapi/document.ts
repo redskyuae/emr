@@ -9834,7 +9834,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Patient Timeline',
         description:
-          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client renders them in its own time zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
+          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client groups them by day and shows their times in the Tenant Time Zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -11685,7 +11685,7 @@ export const openApiDocument = {
             type: 'string',
             format: 'date-time',
             description:
-              'UTC instant the transition occurred. Rendered by the client in its own time zone; no tenant-local date is sent.',
+              'UTC instant the transition occurred. The client shows it, and groups it by day, in the Tenant Time Zone; no tenant-local date is sent.',
             examples: ['2026-07-21T06:40:19.780Z'],
           },
           reference: {

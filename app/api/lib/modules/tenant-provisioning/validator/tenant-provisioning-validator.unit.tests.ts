@@ -54,6 +54,7 @@ describe('validateTenantProvisioning', () => {
     });
     expect(provisioningRepo.findUserByEmail).not.toHaveBeenCalled();
     expect(tenantRepo.findTenantByName).not.toHaveBeenCalled();
+    expect(tenantRepo.findTenantBySlug).not.toHaveBeenCalled();
   });
 
   it('should return a conflict when the Tenant name is taken', async () => {
@@ -64,6 +65,54 @@ describe('validateTenantProvisioning', () => {
     expect(result).toEqual({
       success: false,
       errors: ['A tenant with this name already exists.'],
+      status: StatusCodes.CONFLICT,
+    });
+  });
+
+  it('should return a conflict when the owner email is taken', async () => {
+    provisioningRepo.findUserByEmail.mockResolvedValue({
+      id: 'user-2',
+      email: 'aisha@alnoor.example',
+    });
+
+    const result = await validateTenantProvisioning(validSignup);
+
+    expect(provisioningRepo.findUserByEmail).toHaveBeenCalledWith('aisha@alnoor.example');
+    expect(result).toEqual({
+      success: false,
+      errors: ['A user with this email already exists.'],
+      status: StatusCodes.CONFLICT,
+    });
+  });
+
+  it('should return a conflict when the Tenant slug is taken', async () => {
+    tenantRepo.findTenantBySlug.mockResolvedValue({ id: 'org-3' } as never);
+
+    const result = await validateTenantProvisioning(validSignup);
+
+    expect(tenantRepo.findTenantBySlug).toHaveBeenCalledWith('al-noor-hospitals');
+    expect(result).toEqual({
+      success: false,
+      errors: ['A tenant with this slug already exists.'],
+      status: StatusCodes.CONFLICT,
+    });
+  });
+
+  it('should report every conflict at once', async () => {
+    provisioningRepo.findUserByEmail.mockResolvedValue({
+      id: 'user-2',
+      email: 'aisha@alnoor.example',
+    });
+    tenantRepo.findTenantByName.mockResolvedValue({ id: 'org-2' } as never);
+    tenantRepo.findTenantBySlug.mockResolvedValue({ id: 'org-2' } as never);
+
+    await expect(validateTenantProvisioning(validSignup)).resolves.toEqual({
+      success: false,
+      errors: [
+        'A user with this email already exists.',
+        'A tenant with this name already exists.',
+        'A tenant with this slug already exists.',
+      ],
       status: StatusCodes.CONFLICT,
     });
   });

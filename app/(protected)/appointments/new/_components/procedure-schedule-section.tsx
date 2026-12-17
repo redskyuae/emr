@@ -19,7 +19,6 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
-import { timeZoneLabel } from '@/lib/tenant-time-zone';
 import { tenantTodayStart } from '../../_utils/appointment-date';
 
 import type { BookAppointmentFormValues } from '../_utils/book-appointment-form-schema';
@@ -142,7 +141,7 @@ export function ProcedureScheduleSection({
             ? 'The selected Session provides the suggested end time, including setup and cleaning. '
             : ''}
           You can adjust either time in 15-minute increments; end time must be after start time. All
-          times are shown in the Tenant time zone, {timeZoneLabel(timeZone)}.
+          times are shown in the Tenant time zone, {timeZone}.
         </p>
       </CardContent>
     </Card>

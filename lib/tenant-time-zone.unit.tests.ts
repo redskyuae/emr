@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   browserTimeZone,
@@ -8,6 +8,8 @@ import {
 } from './tenant-time-zone';
 
 describe('Tenant time zone helpers', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('should default to Asia/Kolkata for Tenants with no time zone recorded', () => {
     expect(DEFAULT_TENANT_TIME_ZONE).toBe('Asia/Kolkata');
   });
@@ -39,6 +41,11 @@ describe('Tenant time zone helpers', () => {
   });
 
   it("should read the browser's time zone under its current IANA name", () => {
-    expect(tenantTimeZoneOptions()).toContain(browserTimeZone());
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Asia/Calcutta',
+    } as Intl.ResolvedDateTimeFormatOptions);
+
+    expect(browserTimeZone()).toBe('Asia/Kolkata');
+    expect(tenantTimeZoneOptions()).toContain('Asia/Kolkata');
   });
 });

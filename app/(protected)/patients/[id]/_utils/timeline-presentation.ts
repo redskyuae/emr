@@ -169,7 +169,8 @@ function utcDay(dayKey: string) {
 
 /** "Today", "Yesterday" or the date, judged against the Tenant's today. */
 export function formatTimelineDayLabel(dayKey: string, timeZone: string, now = new Date()): string {
-  const parsed = new Date(`${dayKey}T00:00:00`);
+  // A Tenant day can be one the browser's own zone skipped, so read it as a UTC date.
+  const parsed = new Date(`${dayKey}T00:00:00Z`);
 
   if (Number.isNaN(parsed.getTime())) {
     return dayKey;
@@ -189,6 +190,7 @@ export function formatTimelineDayLabel(dayKey: string, timeZone: string, now = n
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    timeZone: 'UTC',
   });
 }
 

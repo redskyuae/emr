@@ -128,7 +128,7 @@ export function PatientTimelineSection({ patientId }: { patientId: number }) {
           ) : (
             <div className="space-y-4">
               {groups.map((group) => (
-                <TimelineDayGroupSection key={group.dayKey} group={group} patientId={patientId} />
+                <TimelineDayGroupSection key={group.key} group={group} patientId={patientId} />
               ))}
 
               <TimelineLoadMore

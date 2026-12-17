@@ -17,7 +17,6 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
-import { timeZoneLabel } from '@/lib/tenant-time-zone';
 import { tenantTodayStart } from '../../_utils/appointment-date';
 
 import type { DoctorRotaOption } from '@/app/queries/appointments/useDoctorSlots';
@@ -122,7 +121,7 @@ export function AppointmentScheduleSection({
             <div>
               <h3 className="text-sm font-semibold">Appointment time</h3>
               <p className="text-muted-foreground text-xs">
-                All times shown in the Tenant time zone, {timeZoneLabel(timeZone)}.
+                All times shown in the Tenant time zone, {timeZone}.
               </p>
             </div>
             {canChooseTime ? (
