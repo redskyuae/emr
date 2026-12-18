@@ -125,6 +125,17 @@ describe('consultationVitalSigns', () => {
     expect(row.notes).toBe(['Height: 5 %', 'BP: 120/80 %', 'Temp: 98.6 °'].join('\n'));
   });
 
+  it('should keep a unit in notes that would match a column only with a character dropped', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'Height', value: '1.72', unit: 'm²' },
+      { setId: 1, takenAt: AT, name: 'Weight', value: '70', unit: 'kg*' },
+      { setId: 1, takenAt: AT, name: 'BMI', value: '23.7', unit: 'kg/m²' },
+    ]);
+
+    expect(row).toMatchObject({ heightCm: null, weightKg: null, bmi: 23.7 });
+    expect(row.notes).toBe(['Height: 1.72 m²', 'Weight: 70 kg*'].join('\n'));
+  });
+
   it('should keep a measurement with a unit the column cannot hold in notes', () => {
     const [row] = vitals([
       { setId: 1, takenAt: AT, name: 'Weight', value: '70', unit: 'oz' },

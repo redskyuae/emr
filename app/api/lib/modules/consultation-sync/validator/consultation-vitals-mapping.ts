@@ -78,10 +78,13 @@ function roundTo(value: number, places: number) {
   return Math.round(value * factor) / factor;
 }
 
-// Only a missing unit reads as "" (the schema reads a blank one as missing). Units sent are
-// matched after lower-casing, writing "%" as "percent" and dropping everything but letters and
-// digits, so "°C", "/min" and "kg/m2" read as "c", "min" and "kgm2". One left with nothing (a
-// lone "°", say) reads as "?", which no column holds, rather than as a missing unit.
+// Only a missing unit reads as "" (the schema reads a blank one as missing). A unit sent is
+// lower-cased, with "%" written as "percent" and "²" and "³" as "2" and "3", then read without
+// spaces and the separators ". / - ( ) °", so "°C", "/min" and "kg/m²" read as "c", "min" and
+// "kgm2". A unit with any other character, or nothing left, reads as "?", which no column holds:
+// dropping a character could turn it into one the column does hold ("m²" into "m").
+const UNIT_SEPARATORS = /[\s./()°º-]/g;
+
 function unitKey(unit: string | null) {
   if (unit === null) {
     return '';
@@ -90,8 +93,10 @@ function unitKey(unit: string | null) {
   const key = unit
     .toLowerCase()
     .replace(/%/g, 'percent')
-    .replace(/[^a-z0-9]/g, '');
-  return key || '?';
+    .replace(/²/g, '2')
+    .replace(/³/g, '3')
+    .replace(UNIT_SEPARATORS, '');
+  return /^[a-z0-9]+$/.test(key) ? key : '?';
 }
 
 const BLOOD_PRESSURE_UNITS = ['', 'mmhg'];
