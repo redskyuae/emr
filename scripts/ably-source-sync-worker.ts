@@ -7,9 +7,10 @@
  *
  *   bun run sync:source
  *
- * Each Ably message is one batch: a wrapper naming the record type (patients or visits) whose
- * body holds up to a few dozen records. A Visit whose Patient has not arrived yet is parked and
- * applied as soon as Patient Sync brings the Patient in.
+ * Each Ably message is one batch: a wrapper naming the record type (patients, visits,
+ * treatments, treatment-sessions or consultations) whose body holds up to a few dozen records.
+ * A Visit whose Patient has not arrived yet is parked and applied as soon as Patient Sync brings
+ * the Patient in; a consultation whose Visit has not arrived waits the same way for Visit Sync.
  *
  * Environment:
  *   ABLY_API_KEY             Ably API key allowed to consume the queue (required)

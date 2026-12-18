@@ -1,6 +1,11 @@
 import { StatusCodes } from 'http-status-codes';
 
 import { describeError } from '@/app/api/lib/utils/db-errors';
+import { applyConsultationSyncCommand } from '../../consultation-sync/commands/apply-consultation-sync-command';
+import {
+  releaseParkedConsultationsCommand,
+  releasePatientParkedConsultationsCommand,
+} from '../../consultation-sync/commands/release-parked-consultations-command';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
@@ -15,9 +20,9 @@ import { releaseParkedVisitsCommand } from '../../visit-sync/commands/release-pa
 // same Source record at once, clear on a second attempt; the rest are permanent.
 const MAX_ATTEMPTS = 3;
 
-type SourceSyncType = 'patients' | 'visits' | 'treatments' | 'treatment-sessions';
+type SourceSyncType = 'patients' | 'visits' | 'treatments' | 'treatment-sessions' | 'consultations';
 
-type RecordKind = 'patient' | 'visit' | 'treatment' | 'treatment-session';
+type RecordKind = 'patient' | 'visit' | 'treatment' | 'treatment-session' | 'consultation';
 
 type Outcome = 'created' | 'updated' | 'removed' | 'skipped' | 'parked' | 'failed';
 
@@ -97,6 +102,14 @@ async function applyTreatmentSession(
 
   return result.success
     ? { success: true, outcome: result.data.outcome, emrId: result.data.sessionId }
+    : result;
+}
+
+async function applyConsultation(payload: unknown, context: SourceSyncContext): Promise<Applied> {
+  const result = await applyConsultationSyncCommand(payload, context);
+
+  return result.success
+    ? { success: true, outcome: result.data.outcome, emrId: result.data.noteId }
     : result;
 }
 
@@ -302,10 +315,85 @@ async function releaseParkedVisits(
   }
 }
 
+type ReleasedConsultation = Extract<
+  Awaited<ReturnType<typeof releaseParkedConsultationsCommand>>,
+  { success: true }
+>['data'][number];
+
+function releasedConsultationLine(
+  visitSourceId: number,
+  consultation: ReleasedConsultation
+): SourceSyncLogRecord {
+  return {
+    ...logRecord(
+      'consultation',
+      { sourceId: consultation.sourceId },
+      consultation.success
+        ? {
+            success: true,
+            outcome: consultation.outcome.outcome,
+            emrId: consultation.outcome.noteId,
+            retryable: false,
+          }
+        : { ...consultation, retryable: consultation.status === StatusCodes.CONFLICT }
+    ),
+    releasedBy: visitSourceId,
+  };
+}
+
+/**
+ * Applies the consultations parked for a Source Visit that Visit Sync has just applied: a
+ * consultation can arrive before its Visit.
+ */
+async function releaseParkedConsultations(
+  visitSourceId: number,
+  context: SourceSyncContext
+): Promise<SourceSyncLogRecord[]> {
+  try {
+    const released = await releaseParkedConsultationsCommand(visitSourceId, context);
+
+    if (!released.success) {
+      return [];
+    }
+
+    return released.data.map((consultation) =>
+      releasedConsultationLine(visitSourceId, consultation)
+    );
+  } catch (error) {
+    return [releaseFailed('consultation', visitSourceId, error)];
+  }
+}
+
+/**
+ * Applies the consultations parked for any of a synced Patient's Visits: those its parked
+ * Visits just brought in, and any whose release failed on an earlier delivery.
+ */
+async function releasePatientParkedConsultations(
+  patientSourceId: number,
+  patientId: number,
+  context: SourceSyncContext
+): Promise<SourceSyncLogRecord[]> {
+  try {
+    const released = await releasePatientParkedConsultationsCommand(patientId, context);
+
+    if (!released.success) {
+      return [];
+    }
+
+    return released.data.flatMap((visit) =>
+      visit.released.map((consultation) =>
+        releasedConsultationLine(visit.visitSourceId, consultation)
+      )
+    );
+  } catch (error) {
+    return [releaseFailed('consultation', patientSourceId, error)];
+  }
+}
+
 /**
  * Applies one Source Sync record and returns what to log: the record's own line and one line
- * per parked record it released (a Patient releases Visits and treatments, a treatment its
- * sessions).
+ * per parked record it released (a Patient releases Visits, their consultations and
+ * treatments, a Visit its consultations, a treatment its sessions).
  */
 export async function handleSourceSyncRecord(
   type: SourceSyncType,
@@ -326,7 +414,16 @@ export async function handleSourceSyncRecord(
       return [visit];
     }
 
-    return [visit, ...(await linkSourceVisitSessions(visit.sourceId, context))];
+    return [
+      visit,
+      ...(await linkSourceVisitSessions(visit.sourceId, context)),
+      ...(await releaseParkedConsultations(visit.sourceId, context)),
+    ];
+  }
+
+  if (type === 'consultations') {
+    const applied = await applyWithRetry(() => applyConsultation(payload, context));
+    return [logRecord('consultation', payload, applied)];
   }
 
   if (type === 'treatment-sessions') {
@@ -376,6 +473,7 @@ export async function handleSourceSyncRecord(
     patient,
     ...(await releaseParkedVisits(patient.sourceId, mrn, context)),
     ...(await linkPatientSourceVisitSessions(patient.sourceId, context)),
+    ...(await releasePatientParkedConsultations(patient.sourceId, applied.emrId, context)),
     ...(await releaseParkedTreatmentRecords('patient', patient.sourceId, mrn, context)),
   ];
 }

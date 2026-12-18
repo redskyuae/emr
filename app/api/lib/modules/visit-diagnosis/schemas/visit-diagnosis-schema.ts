@@ -7,7 +7,7 @@ import {
 
 export { VISIT_DIAGNOSIS_CODE_SYSTEMS, VISIT_DIAGNOSIS_TYPES };
 
-const MAX_VISIT_DIAGNOSES = 20;
+export const MAX_VISIT_DIAGNOSES = 20;
 
 const positiveIdSchema = (label: string) =>
   z
