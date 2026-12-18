@@ -265,9 +265,10 @@ async function deleteOwnedRows(tx: Transaction, tenantId: string, sourceId: numb
 }
 
 // Whether the Visit Diagnoses a consultation is about to write still fit beside the Visit's
-// others: no code twice, and no more than the Visit editor saves. Two consultations of one Visit
-// validated at once each saw the Visit without the other's, so this is checked again under a
-// lock on the Visit that every consultation writing diagnoses there takes.
+// others: no code twice, and no more than the Visit editor saves. They were counted when the
+// consultation was validated, so they are counted again here under a lock on the Visit row: the
+// lock the Visit editor takes to save a Visit's diagnoses, so a save there, or another
+// consultation of the Visit, waits for this write or this one sees what it wrote.
 async function diagnosesStillFit(
   tx: Transaction,
   tenantId: string,
@@ -278,9 +279,11 @@ async function diagnosesStillFit(
     return true;
   }
 
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtext(${`source-consultation-visit:${tenantId}`}), ${values.visitId})`
-  );
+  await tx
+    .select({ id: visitTable.id })
+    .from(visitTable)
+    .where(and(eq(visitTable.id, values.visitId), eq(visitTable.tenantId, tenantId)))
+    .for('update');
 
   const others = await findOtherVisitDiagnoses(tenantId, values.visitId, sourceId, tx);
   const key = (diagnosis: OtherVisitDiagnosis) =>

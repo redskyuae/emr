@@ -108,6 +108,17 @@ describe('consultationVitalSigns', () => {
     expect(row.notes).toBeNull();
   });
 
+  it('should read a "%" in the value only for SpO2', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'SpO2', value: '98%' },
+      { setId: 1, takenAt: AT, name: 'Height', value: '5%' },
+      { setId: 1, takenAt: AT, name: 'BP', value: '120%/80%' },
+    ]);
+
+    expect(row).toMatchObject({ spo2: 98, heightCm: null, systolic: null, diastolic: null });
+    expect(row.notes).toBe(['Height: 5%', 'BP: 120%/80%'].join('\n'));
+  });
+
   it('should not read a unit that is only a symbol as a missing unit', () => {
     const [row] = vitals([
       { setId: 1, takenAt: AT, name: 'Height', value: '5', unit: '%' },

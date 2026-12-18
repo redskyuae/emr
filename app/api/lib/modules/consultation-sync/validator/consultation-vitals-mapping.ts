@@ -68,8 +68,10 @@ function nameKey(name: string) {
   return name.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function parseNumber(value: string) {
-  const text = value.replace(/%$/, '').trim();
+// A number, with a trailing "%" allowed only where the reading is a percentage (SpO2): "5%" is
+// no height, so it is not read as one.
+function parseNumber(value: string, percent = false) {
+  const text = (percent ? value.replace(/%$/, '') : value).trim();
   return NUMBER_PATTERN.test(text) ? Number(text) : null;
 }
 
@@ -218,7 +220,7 @@ function readInto(set: VitalSet, vital: SourceConsultation['vitalSigns'][number]
     return;
   }
 
-  const number = parseNumber(vital.value);
+  const number = parseNumber(vital.value, alias === 'spo2');
   const converted = number === null ? null : inColumnUnit(alias, number, vital.unit);
   put(set, alias, converted === null ? null : accepted(alias, converted), raw);
 }

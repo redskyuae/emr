@@ -433,6 +433,38 @@ describe('validateConsultationSync', () => {
     ]);
   });
 
+  it('should keep the narrative of a code the Visit already has in the Assessment', async () => {
+    repo.findDiagnosisCodeIds.mockResolvedValue(new Map([['m54.5', 21]]));
+    repo.findOtherVisitDiagnoses.mockResolvedValue([
+      {
+        codeSystem: 'ICD10CM',
+        diagnosisType: 'PRINCIPAL',
+        diagnosisCodeId: 21,
+        ayurvedaDiagnosisCodeId: null,
+      },
+    ]);
+
+    const values = await writeValues(
+      message({
+        diagnoses: [
+          { code: 'M54.5', description: 'Low back pain', narrative: 'Since childhood' },
+          { code: 'm54.5', narrative: 'Worse at night' },
+          { code: 'M54.5' },
+        ],
+      })
+    );
+
+    expect(values.diagnoses).toEqual([]);
+    expect(values.consultationNote.assessment).toContain(
+      [
+        '**Notes on diagnoses already on the Visit:**',
+        '',
+        'M54.5 — Low back pain — Since childhood',
+        'm54.5 — Worse at night',
+      ].join('\n')
+    );
+  });
+
   it('should write diagnoses past the Visit limit into the Assessment', async () => {
     const codes = Array.from({ length: 21 }, (_, index) => `C${index + 1}`);
     repo.findDiagnosisCodeIds.mockResolvedValue(

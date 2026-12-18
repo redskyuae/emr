@@ -24,7 +24,7 @@ function source(data: Record<string, unknown> = {}): SourceConsultation {
 
 describe('consultationNoteSections', () => {
   it('should leave every section null when the consultation says nothing', () => {
-    expect(consultationNoteSections(source(), [])).toEqual({
+    expect(consultationNoteSections(source())).toEqual({
       plan: null,
       objective: null,
       subjective: null,
@@ -45,7 +45,7 @@ describe('consultationNoteSections', () => {
           },
         ],
       }),
-      []
+      {}
     );
 
     expect(subjective).toBe(
@@ -59,7 +59,7 @@ describe('consultationNoteSections', () => {
   it('should not repeat the complaint in the HPI of a single illness', () => {
     const { subjective } = consultationNoteSections(
       source({ illnesses: [{ chiefComplaint: 'Low back pain', severity: '7/10' }] }),
-      []
+      {}
     );
 
     expect(subjective).toContain('**Present condition / HPI:**\n\nSeverity: 7/10');
@@ -81,7 +81,7 @@ describe('consultationNoteSections', () => {
         },
         endVisit: { presentingComplaint: 'Back pain after lifting' },
       }),
-      []
+      {}
     );
 
     expect(subjective).toContain('**Presenting complaint:**\n\nBack pain after lifting');
@@ -104,7 +104,7 @@ describe('consultationNoteSections', () => {
         },
         endVisit: { examinationFinding: 'Tender L4-L5' },
       }),
-      []
+      {}
     );
 
     expect(objective).toBe(
@@ -121,10 +121,12 @@ describe('consultationNoteSections', () => {
   it('should write the impression, remarks and diagnoses no master holds', () => {
     const { assessment } = consultationNoteSections(
       source({ impression: 'Lumbar strain.', diagnosisRemarks: 'Mechanical' }),
-      [
-        { code: 'XYZ1', description: 'Unknown code', narrative: null },
-        { code: null, description: 'Described only', narrative: 'Described only' },
-      ]
+      {
+        unmatched: [
+          { code: 'XYZ1', description: 'Unknown code', narrative: null },
+          { code: null, description: 'Described only', narrative: 'Described only' },
+        ],
+      }
     );
 
     expect(assessment).toBe(
@@ -147,11 +149,11 @@ describe('consultationNoteSections', () => {
           sickLeaveTo: '2026-11-26',
         },
       }),
-      []
+      {}
     );
     const refused = consultationNoteSections(
       source({ endVisit: { sickLeave: false, sickLeaveFrom: '2026-11-24' } }),
-      []
+      {}
     );
 
     expect(granted.plan).toBe(
@@ -194,6 +196,21 @@ describe('progressNoteTexts', () => {
       'Treatment response:\n\nTolerated well',
       'Reviewed Chief complaint: back pain, **not a heading**',
     ]);
+  });
+
+  it('should unbold headings that unbolding once would leave bold', () => {
+    const [treatment, consultation] = progressNoteTexts(
+      source({
+        procedureNotes: [
+          { text: '****Treatment response:****\n\nTolerated well' },
+          { text: 'Seen. ******Chief complaint:****** back pain, **urgent**' },
+        ],
+      })
+    );
+
+    expect(treatment).toBe('Treatment response:\n\nTolerated well');
+    expect(consultation).toBe('Seen. Chief complaint: back pain, **urgent**');
+    expect(`${treatment}${consultation}`).not.toMatch(/\*\*[^*\n]+:\*\*/);
   });
 
   it('should never write a Treatment Session note heading', () => {

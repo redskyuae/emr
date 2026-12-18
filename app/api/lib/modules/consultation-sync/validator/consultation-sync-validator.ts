@@ -25,6 +25,7 @@ import {
 import {
   consultationNoteSections,
   progressNoteTexts,
+  type NotedDiagnoses,
   type NotedDiagnosis,
 } from './consultation-note-mapping';
 import { consultationVitalSigns } from './consultation-vitals-mapping';
@@ -55,8 +56,7 @@ function belongsToVisitPatient(source: SourceConsultation, visit: ConsultationVi
 
 type ResolvedDiagnoses = {
   diagnoses: SyncedDiagnosisValues[];
-  unmatched: NotedDiagnosis[];
-  overLimit: NotedDiagnosis[];
+  noted: Required<NotedDiagnoses>;
 };
 
 type CodedDiagnosis = NotedDiagnosis & {
@@ -77,7 +77,8 @@ function codeKey(codeSystem: SyncedDiagnosisValues['codeSystem'], id: number | n
  * diagnoses: the Visit editor saves the whole list, and refuses a repeated code or one too many.
  * The first primary diagnosis in each code system is the Principal one, unless the Visit already
  * has a Principal there that this consultation does not own; the rest are Secondary. A code in
- * neither master, and a diagnosis past the limit, are returned to be written in the Assessment.
+ * neither master, a diagnosis past the limit, and the narrative of one whose code the Visit
+ * already has are returned to be written in the Assessment.
  */
 async function resolveDiagnoses(
   tenantId: string,
@@ -106,6 +107,7 @@ async function resolveDiagnoses(
     )
   );
   const coded = new Map<string, CodedDiagnosis>();
+  const onVisitNoted = new Map<string, NotedDiagnosis>();
   const unmatched: NotedDiagnosis[] = [];
 
   for (const diagnosis of source.diagnoses) {
@@ -131,6 +133,12 @@ async function resolveDiagnoses(
     const same = coded.get(key);
 
     if (onVisit.has(key)) {
+      // The Visit's own row is left as it is; a narrative this one brings is kept in the note.
+      const narrativeKey = `${key}:${diagnosis.narrative}`;
+
+      if (diagnosis.narrative && !onVisitNoted.has(narrativeKey)) {
+        onVisitNoted.set(narrativeKey, noted);
+      }
       continue;
     }
 
@@ -167,7 +175,7 @@ async function resolveDiagnoses(
     };
   });
 
-  return { diagnoses, unmatched, overLimit };
+  return { diagnoses, noted: { unmatched, overLimit, onVisit: [...onVisitNoted.values()] } };
 }
 
 // A signed consultation is signed when the Source System ended or assessed it; one that says it
@@ -234,12 +242,7 @@ async function resolveSyncedValues(
     return unprocessable(errors);
   }
 
-  const { diagnoses, unmatched, overLimit } = await resolveDiagnoses(
-    tenantId,
-    visit.id,
-    sourceId,
-    source
-  );
+  const { diagnoses, noted } = await resolveDiagnoses(tenantId, visit.id, sourceId, source);
   const signed = signing(source, timeZone, now);
 
   return {
@@ -260,7 +263,7 @@ async function resolveSyncedValues(
       })),
       consultationNote: {
         ...signed,
-        ...consultationNoteSections(source, unmatched, overLimit),
+        ...consultationNoteSections(source, noted),
         noteTypeId: consultationTypeId,
       },
     },
