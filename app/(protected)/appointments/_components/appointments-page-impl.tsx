@@ -455,6 +455,7 @@ export function AppointmentsPageImpl() {
 
       <AppointmentDetailSheet
         appointmentId={selectedAppointmentId}
+        showTherapistNotes={activeView === 'therapist-day'}
         onClose={() => void setAppointmentParam(null)}
       />
       {canExport && activeView === 'therapist-day' && exportParam === 'therapist-day' ? (
