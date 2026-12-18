@@ -27,7 +27,6 @@ function AppSplashFrame({ fading, children }: { fading: boolean; children: React
 
 function AppSplashBrand({ pulse }: { pulse: boolean }) {
   const brand = getAppBrand(useBrandLogoVariant());
-  const subtitle = brand ? brand.subtitle : 'Redsky Consultancy';
 
   return (
     <div className="flex flex-col items-center gap-3 text-center">
@@ -38,7 +37,9 @@ function AppSplashBrand({ pulse }: { pulse: boolean }) {
         <span className="font-heading text-lg leading-none font-semibold tracking-tight">
           {brand?.name ?? 'Medical EMR'}
         </span>
-        {subtitle ? <span className="text-muted-foreground text-xs">{subtitle}</span> : null}
+        {brand?.subtitle ? (
+          <span className="text-muted-foreground text-xs">{brand.subtitle}</span>
+        ) : null}
       </div>
     </div>
   );

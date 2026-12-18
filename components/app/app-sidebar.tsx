@@ -163,7 +163,6 @@ export function AppSidebar({
 }) {
   const { data: currentUser, isLoading } = useCurrentUserQuery();
   const brand = getAppBrand(useBrandLogoVariant());
-  const brandSubtitle = brand ? brand.subtitle : 'Redsky Consultancy';
 
   const visibleNavGroups = useMemo(
     () =>
@@ -194,9 +193,9 @@ export function AppSidebar({
             <span className="font-heading truncate text-base leading-none font-semibold">
               {brand?.name ?? 'Medical EMR'}
             </span>
-            {brandSubtitle ? (
+            {brand?.subtitle ? (
               <span className="text-sidebar-foreground/55 truncate text-xs leading-none">
-                {brandSubtitle}
+                {brand.subtitle}
               </span>
             ) : null}
           </span>
