@@ -108,6 +108,23 @@ describe('consultationVitalSigns', () => {
     expect(row.notes).toBeNull();
   });
 
+  it('should not read a unit that is only a symbol as a missing unit', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'Height', value: '5', unit: '%' },
+      { setId: 1, takenAt: AT, name: 'BP', value: '120/80', unit: '%' },
+      { setId: 1, takenAt: AT, name: 'Temp', value: '98.6', unit: '°' },
+      { setId: 1, takenAt: AT, name: 'SpO2', value: '97', unit: '%' },
+    ]);
+
+    expect(row).toMatchObject({
+      spo2: 97,
+      heightCm: null,
+      systolic: null,
+      temperatureC: null,
+    });
+    expect(row.notes).toBe(['Height: 5 %', 'BP: 120/80 %', 'Temp: 98.6 °'].join('\n'));
+  });
+
   it('should keep a measurement with a unit the column cannot hold in notes', () => {
     const [row] = vitals([
       { setId: 1, takenAt: AT, name: 'Weight', value: '70', unit: 'oz' },
@@ -173,6 +190,20 @@ describe('consultationVitalSigns', () => {
 
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ pulseBpm: 78, respRate: 16, painScore: 3 });
+  });
+
+  it('should keep times apart that differ below a millisecond', () => {
+    const rows = vitals(
+      [
+        { takenAt: `${AT}.0001`, name: 'Pulse', value: '78' },
+        { takenAt: `${AT}.0002`, name: 'RR', value: '16' },
+      ],
+      [{ enteredAt: `${AT}.00020`, score: 3 }]
+    );
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ pulseBpm: 78, painScore: null });
+    expect(rows[1]).toMatchObject({ respRate: 16, painScore: 3 });
   });
 
   it('should keep times with different fractional seconds apart', () => {

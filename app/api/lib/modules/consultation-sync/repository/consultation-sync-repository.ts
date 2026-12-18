@@ -13,6 +13,7 @@ import { sourceSyncRemoval as sourceSyncRemovalTable } from '@/app/db/schema/sou
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitDiagnosis as visitDiagnosisTable } from '@/app/db/schema/visit-diagnosis';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
+import { MAX_VISIT_DIAGNOSES } from '../../visit-diagnosis/schemas/visit-diagnosis-schema';
 import { isBlockedByRemoval, type SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type {
   ConsultationVisit,
@@ -201,9 +202,11 @@ async function findAyurvedaDiagnosisCodeIds(
 async function findOtherVisitDiagnoses(
   tenantId: string,
   visitId: number,
-  sourceConsultationId: number
+  sourceConsultationId: number,
+  // A caller's transaction, to read under its locks.
+  executor: Pick<typeof db, 'select'> = db
 ): Promise<OtherVisitDiagnosis[]> {
-  return db
+  return executor
     .select({
       codeSystem: visitDiagnosisTable.codeSystem,
       diagnosisType: visitDiagnosisTable.diagnosisType,
@@ -261,22 +264,59 @@ async function deleteOwnedRows(tx: Transaction, tenantId: string, sourceId: numb
     );
 }
 
+// Whether the Visit Diagnoses a consultation is about to write still fit beside the Visit's
+// others: no code twice, and no more than the Visit editor saves. Two consultations of one Visit
+// validated at once each saw the Visit without the other's, so this is checked again under a
+// lock on the Visit that every consultation writing diagnoses there takes.
+async function diagnosesStillFit(
+  tx: Transaction,
+  tenantId: string,
+  sourceId: number,
+  values: SyncedConsultationValues
+) {
+  if (values.diagnoses.length === 0) {
+    return true;
+  }
+
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`source-consultation-visit:${tenantId}`}), ${values.visitId})`
+  );
+
+  const others = await findOtherVisitDiagnoses(tenantId, values.visitId, sourceId, tx);
+  const key = (diagnosis: OtherVisitDiagnosis) =>
+    `${diagnosis.codeSystem}:${diagnosis.diagnosisCodeId ?? diagnosis.ayurvedaDiagnosisCodeId}`;
+  const onVisit = new Set(others.map(key));
+
+  return (
+    others.length + values.diagnoses.length <= MAX_VISIT_DIAGNOSES &&
+    !values.diagnoses.some((diagnosis) => onVisit.has(key(diagnosis)))
+  );
+}
+
 /**
  * Writes a Source Consultation under its Visit in one transaction: its Consultation note,
  * created or updated by source id, then its Progress Notes, Vital Signs and Visit Diagnoses
  * replaced as a set. `stale` means a newer message already reached the note, or a removal at
- * least as new was recorded; nothing is written.
+ * least as new was recorded; `diagnoses-changed` means another consultation wrote Visit
+ * Diagnoses there since this one was validated. Neither writes anything.
  */
 async function writeSyncedConsultation(
   tenantId: string,
   stamp: SourceStamp,
   values: SyncedConsultationValues
-): Promise<{ result: 'created' | 'updated' | 'stale'; noteId: number | null }> {
+): Promise<{
+  result: 'created' | 'updated' | 'stale' | 'diagnoses-changed';
+  noteId: number | null;
+}> {
   return db.transaction(async (tx) => {
     await lockSourceConsultation(tx, tenantId, stamp.sourceId);
 
     if (await isBlockedByRecordedRemoval(tx, tenantId, stamp)) {
       return { result: 'stale', noteId: null };
+    }
+
+    if (!(await diagnosesStillFit(tx, tenantId, stamp.sourceId, values))) {
+      return { result: 'diagnoses-changed', noteId: null };
     }
 
     const now = new Date();

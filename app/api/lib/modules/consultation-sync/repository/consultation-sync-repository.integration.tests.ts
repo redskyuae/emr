@@ -526,6 +526,39 @@ describe('consultationSyncRepository writes', () => {
     ).toBe('created');
   });
 
+  it('should write no diagnoses that no longer fit beside those another consultation wrote', async () => {
+    const otherSource = SOURCE_ID + 1;
+    await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(1, HASH_1, otherSource),
+      values(fixtures)
+    );
+
+    // Validated before the other consultation wrote M54.5: the same code is now on the Visit.
+    expect(
+      await consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), values(fixtures))
+    ).toEqual({ result: 'diagnoses-changed', noteId: null });
+
+    // Twenty diagnoses beside the other's one would pass the Visit editor's limit.
+    const tooMany = Array.from({ length: 20 }, (_, index) => ({
+      notes: null,
+      sortOrder: index + 1,
+      codeSystem: 'AYURVEDA' as const,
+      diagnosisType: 'SECONDARY' as const,
+      diagnosisCodeId: null,
+      ayurvedaDiagnosisCodeId: fixtures.ayurvedaCodeId + index,
+    }));
+    expect(
+      await consultationSyncRepository.writeSyncedConsultation(
+        tenantA,
+        stamp(1),
+        values(fixtures, { diagnoses: tooMany })
+      )
+    ).toEqual({ result: 'diagnoses-changed', noteId: null });
+    expect(await liveNotes(fixtures.visitId)).toHaveLength(2);
+    expect(await liveDiagnoses(fixtures.visitId)).toHaveLength(1);
+  });
+
   it('should refuse a second Consultation note for the same source id, deleted or not', async () => {
     await consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), values(fixtures));
     await db

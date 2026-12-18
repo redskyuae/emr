@@ -78,10 +78,20 @@ function roundTo(value: number, places: number) {
   return Math.round(value * factor) / factor;
 }
 
-// Units are matched after lower-casing and dropping everything but letters and digits, so
-// "°C", "/min" and "kg/m2" read as "c", "min" and "kgm2". No unit, or "%", reads as "".
+// Only a missing unit reads as "" (the schema reads a blank one as missing). Units sent are
+// matched after lower-casing, writing "%" as "percent" and dropping everything but letters and
+// digits, so "°C", "/min" and "kg/m2" read as "c", "min" and "kgm2". One left with nothing (a
+// lone "°", say) reads as "?", which no column holds, rather than as a missing unit.
 function unitKey(unit: string | null) {
-  return unit?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? '';
+  if (unit === null) {
+    return '';
+  }
+
+  const key = unit
+    .toLowerCase()
+    .replace(/%/g, 'percent')
+    .replace(/[^a-z0-9]/g, '');
+  return key || '?';
 }
 
 const BLOOD_PRESSURE_UNITS = ['', 'mmhg'];
@@ -137,8 +147,8 @@ function accepted(measurement: Measurement, value: number) {
   return stored >= min && stored <= max ? stored : null;
 }
 
-// `time` is the instant a set was taken, in milliseconds, or null when the Source gave none.
-type VitalSet = { time: number | null; values: SyncedVitalSignValues; notes: string[] };
+// `time` identifies when a set was taken (see timeKey), or is null when the Source gave none.
+type VitalSet = { time: string | null; values: SyncedVitalSignValues; notes: string[] };
 
 function emptyValues(recordedAt: Date): SyncedVitalSignValues {
   return {
@@ -209,6 +219,16 @@ function readInto(set: VitalSet, vital: SourceConsultation['vitalSigns'][number]
 }
 
 /**
+ * A Source time as a key that equal times share: the instant to the millisecond, then any finer
+ * digits the Source sent (it may send seven), without trailing zeros. So 09:00:00 and
+ * 09:00:00.000 are one time, while 09:00:00.0001 and 09:00:00.0002 stay apart.
+ */
+function timeKey(at: string, timeZone: string) {
+  const finer = /\.\d{3}(\d*)$/.exec(at)?.[1].replace(/0+$/, '') ?? '';
+  return `${tenantLocalToInstant(at, timeZone).getTime()}${finer && `.${finer}`}`;
+}
+
+/**
  * The Vital Signs rows a Source Consultation records: one per vital sign set (its setId, or its
  * time when it has none), taken at its takenAt in the Tenant Time Zone, or else at `fallback`.
  * A pain score joins the set taken at the same time, or makes a row of its own. Measurements
@@ -220,17 +240,16 @@ export function consultationVitalSigns(
   fallback: Date
 ): SyncedVitalSignValues[] {
   const sets = new Map<string, VitalSet>();
-  // Times are compared as instants, so 09:00:00 and 09:00:00.000 are one time.
-  const timeOf = (at: string | null) => (at ? tenantLocalToInstant(at, timeZone).getTime() : null);
-  const setFor = (key: string, time: number | null) => {
+  const timeOf = (at: string | null) => (at === null ? null : timeKey(at, timeZone));
+  const setFor = (key: string, at: string | null) => {
     const existing = sets.get(key);
 
     if (existing) {
       return existing;
     }
 
-    const recordedAt = time === null ? fallback : new Date(time);
-    const created: VitalSet = { time, values: emptyValues(recordedAt), notes: [] };
+    const recordedAt = at === null ? fallback : tenantLocalToInstant(at, timeZone);
+    const created: VitalSet = { time: timeOf(at), values: emptyValues(recordedAt), notes: [] };
     sets.set(key, created);
     return created;
   };
@@ -238,7 +257,7 @@ export function consultationVitalSigns(
   for (const vital of source.vitalSigns) {
     const time = timeOf(vital.takenAt);
     const key = vital.setId === null ? `at:${time ?? ''}` : `set:${vital.setId}`;
-    readInto(setFor(key, time), vital);
+    readInto(setFor(key, vital.takenAt), vital);
   }
 
   for (const [index, pain] of source.painAssessments.entries()) {
@@ -253,7 +272,7 @@ export function consultationVitalSigns(
       (set) => set.time !== null && set.time === time && set.values.painScore === null
     );
 
-    put(sameTime ?? setFor(`pain:${index}`, time), 'painScore', score, raw);
+    put(sameTime ?? setFor(`pain:${index}`, pain.enteredAt), 'painScore', score, raw);
   }
 
   return [...sets.values()].flatMap((set) => {

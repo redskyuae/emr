@@ -203,6 +203,20 @@ describe('applyConsultationSyncCommand', () => {
     });
   });
 
+  it('should report Visit Diagnoses another consultation added meanwhile as a retryable 409', async () => {
+    validate.mockResolvedValue({ success: true, data: write });
+    repo.writeSyncedConsultation.mockResolvedValue({ result: 'diagnoses-changed', noteId: null });
+
+    expect(await applyConsultationSyncCommand({}, context)).toEqual({
+      success: false,
+      errors: [
+        'Source Consultation 14988 met Visit Diagnoses added to its Visit meanwhile. Please retry.',
+      ],
+      status: 409,
+    });
+    expect(repo.deleteParkedConsultation).not.toHaveBeenCalled();
+  });
+
   it('should rethrow any other database error', async () => {
     validate.mockResolvedValue({ success: true, data: write });
     repo.writeSyncedConsultation.mockRejectedValue(new Error('connection lost'));

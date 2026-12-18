@@ -10,6 +10,10 @@ import type {
 } from '../schemas/consultation-sync-schema';
 import { validateConsultationSync } from '../validator/consultation-sync-validator';
 
+// Another consultation of the same Visit wrote Visit Diagnoses after this one was validated;
+// validating again sees them.
+class DiagnosesChangedError extends Error {}
+
 function planStamp(plan: ConsultationSyncPlan) {
   return plan.action === 'park' ? plan.parked.stamp : plan.stamp;
 }
@@ -35,6 +39,10 @@ async function applyPlan(plan: ConsultationSyncPlan): Promise<ConsultationSyncOu
         plan.stamp,
         plan.values
       );
+      if (result === 'diagnoses-changed') {
+        throw new DiagnosesChangedError();
+      }
+
       // Stale means a newer message landed between validation and this write.
       return {
         outcome: result === 'stale' ? 'skipped' : result,
@@ -112,6 +120,16 @@ export async function applyConsultationSyncCommand(
   try {
     return { success: true, data: await apply(plan, payload, context) };
   } catch (error) {
+    if (error instanceof DiagnosesChangedError) {
+      return {
+        success: false,
+        errors: [
+          `Source Consultation ${planStamp(plan).sourceId} met Visit Diagnoses added to its Visit meanwhile. Please retry.`,
+        ],
+        status: StatusCodes.CONFLICT,
+      };
+    }
+
     const dbError = getDatabaseError(error);
     const constraint = dbError?.code === '23505' ? (dbError.constraint ?? '') : '';
 

@@ -588,6 +588,94 @@ describe('handleSourceSyncRecord', () => {
     );
   });
 
+  it('should finish a failed consultation release when the Patient is delivered again', async () => {
+    applyPatient.mockResolvedValue({
+      success: true,
+      data: { outcome: 'skipped', sourceId: 4512, patientId: 80, mrn: 'MF1234' },
+    });
+    releasePatientConsultations
+      .mockResolvedValueOnce({
+        success: true,
+        data: [
+          {
+            visitSourceId: 901,
+            released: [{ sourceId: 14988, success: false, errors: ['busy'], status: 409 }],
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        data: [
+          {
+            visitSourceId: 901,
+            released: [
+              {
+                sourceId: 14988,
+                success: true,
+                outcome: { outcome: 'created', sourceId: 14988, noteId: 301 },
+              },
+            ],
+          },
+        ],
+      });
+
+    const first = await handleSourceSyncRecord('patients', patient, context);
+    // Visit 901 left parking on the first delivery, so none is released the second time.
+    release.mockResolvedValue({ success: true, data: [] });
+    const second = await handleSourceSyncRecord('patients', patient, context);
+
+    expect(first).toContainEqual(
+      expect.objectContaining({ record: 'consultation', sourceId: 14988, outcome: 'failed' })
+    );
+    expect(second).toContainEqual(
+      expect.objectContaining({
+        record: 'consultation',
+        sourceId: 14988,
+        outcome: 'created',
+        releasedBy: 901,
+      })
+    );
+    expect(releasePatientConsultations).toHaveBeenCalledTimes(2);
+  });
+
+  it('should release the consultations of Visits a release applied before it threw', async () => {
+    applyPatient.mockResolvedValue({
+      success: true,
+      data: { outcome: 'created', sourceId: 4512, patientId: 80, mrn: 'MF1234' },
+    });
+    // Visit 901 was applied, then releasing Visit 902 threw: the release returns no list.
+    release.mockRejectedValue(new Error('connection lost'));
+    releasePatientConsultations.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          visitSourceId: 901,
+          released: [
+            {
+              sourceId: 14988,
+              success: true,
+              outcome: { outcome: 'created', sourceId: 14988, noteId: 301 },
+            },
+          ],
+        },
+      ],
+    });
+
+    const records = await handleSourceSyncRecord('patients', patient, context);
+
+    expect(records).toContainEqual(
+      expect.objectContaining({ record: 'visit', outcome: 'failed', retryable: true })
+    );
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        record: 'consultation',
+        sourceId: 14988,
+        outcome: 'created',
+        releasedBy: 901,
+      })
+    );
+  });
+
   it("should still release a Patient's consultations when its Visit release throws", async () => {
     applyPatient.mockResolvedValue({
       success: true,
