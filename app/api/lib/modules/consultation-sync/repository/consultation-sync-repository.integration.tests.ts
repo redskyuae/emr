@@ -302,19 +302,25 @@ describe('consultationSyncRepository lookups', () => {
     expect(await consultationSyncRepository.findDiagnosisCodeIds(tenantA, [])).toEqual(new Map());
   });
 
-  it('should report Principal code systems the consultation does not own', async () => {
+  it('should find the live Visit Diagnoses the consultation does not own', async () => {
     await consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), values(fixtures));
 
     expect(
-      await consultationSyncRepository.findOtherPrincipalCodeSystems(
-        tenantA,
-        fixtures.visitId,
-        SOURCE_ID
-      )
+      await consultationSyncRepository.findOtherVisitDiagnoses(tenantA, fixtures.visitId, SOURCE_ID)
     ).toEqual([]);
     expect(
-      await consultationSyncRepository.findOtherPrincipalCodeSystems(tenantA, fixtures.visitId, 777)
-    ).toEqual(['ICD10CM']);
+      await consultationSyncRepository.findOtherVisitDiagnoses(tenantA, fixtures.visitId, 777)
+    ).toEqual([
+      {
+        codeSystem: 'ICD10CM',
+        diagnosisType: 'PRINCIPAL',
+        diagnosisCodeId: fixtures.diagnosisCodeId,
+        ayurvedaDiagnosisCodeId: null,
+      },
+    ]);
+    expect(
+      await consultationSyncRepository.findOtherVisitDiagnoses(tenantB, fixtures.visitId, 777)
+    ).toEqual([]);
   });
 });
 
@@ -456,6 +462,70 @@ describe('consultationSyncRepository writes', () => {
     expect(await liveNotes(fixtures.visitId)).toHaveLength(2);
   });
 
+  it('should record the removal of a consultation the EMR holds no note for', async () => {
+    expect(await consultationSyncRepository.recordConsultationRemoval(tenantA, stamp(5))).toEqual({
+      removed: true,
+      noteId: null,
+    });
+    expect(await consultationSyncRepository.recordConsultationRemoval(tenantA, stamp(5))).toEqual({
+      removed: false,
+      noteId: null,
+    });
+
+    const older = await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(4),
+      values(fixtures)
+    );
+    const sameVersion = await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(5, HASH_2),
+      values(fixtures)
+    );
+
+    expect(older).toEqual({ result: 'stale', noteId: null });
+    expect(sameVersion).toEqual({ result: 'stale', noteId: null });
+    expect(await liveNotes(fixtures.visitId)).toEqual([]);
+
+    const newer = await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(6),
+      values(fixtures)
+    );
+
+    expect(newer.result).toBe('created');
+    expect(await liveNotes(fixtures.visitId)).toHaveLength(2);
+  });
+
+  it('should remove a note written after the removal was validated', async () => {
+    const created = await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(4),
+      values(fixtures)
+    );
+
+    expect(await consultationSyncRepository.recordConsultationRemoval(tenantA, stamp(5))).toEqual({
+      removed: true,
+      noteId: created.noteId,
+    });
+    expect(await liveNotes(fixtures.visitId)).toEqual([]);
+    expect(await liveDiagnoses(fixtures.visitId)).toEqual([]);
+  });
+
+  it('should keep a removal of one Tenant from blocking another', async () => {
+    await consultationSyncRepository.recordConsultationRemoval(tenantB, stamp(5));
+
+    expect(
+      (
+        await consultationSyncRepository.writeSyncedConsultation(
+          tenantA,
+          stamp(4),
+          values(fixtures)
+        )
+      ).result
+    ).toBe('created');
+  });
+
   it('should refuse a second Consultation note for the same source id, deleted or not', async () => {
     await consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), values(fixtures));
     await db
@@ -517,10 +587,59 @@ describe('consultationSyncRepository parking', () => {
   it('should delete a parked version only once a message at least as new settled it', async () => {
     await consultationSyncRepository.parkConsultation(tenantA, parked(3));
 
-    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(2));
+    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(2), false);
     expect(await readParked()).toHaveLength(1);
 
-    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(3));
+    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(3), false);
+    expect(await readParked()).toEqual([]);
+  });
+
+  it("should find the Source Visits of a Patient's live Visits with parked consultations", async () => {
+    const other = await createFixtures(tenantB);
+    await createVisit(tenantA, {
+      patientId: fixtures.patientId,
+      doctorId: null,
+      sourceId: 15091,
+      queueToken: 2,
+      isDeleted: true,
+    });
+    await consultationSyncRepository.parkConsultation(tenantA, {
+      ...parked(1),
+      visitSourceId: 15074,
+    });
+    await consultationSyncRepository.parkConsultation(tenantA, {
+      ...parked(1),
+      stamp: stamp(1, HASH_1, 14989),
+      visitSourceId: 15091,
+    });
+    await consultationSyncRepository.parkConsultation(tenantA, {
+      ...parked(1),
+      stamp: stamp(1, HASH_1, 14990),
+      visitSourceId: 15099,
+    });
+    await consultationSyncRepository.parkConsultation(tenantB, {
+      ...parked(1),
+      visitSourceId: 15074,
+    });
+
+    expect(
+      await consultationSyncRepository.findParkedVisitSourceIdsForPatient(
+        tenantA,
+        fixtures.patientId
+      )
+    ).toEqual([15074]);
+    expect(
+      await consultationSyncRepository.findParkedVisitSourceIdsForPatient(tenantA, other.patientId)
+    ).toEqual([]);
+  });
+
+  it('should keep a parked same-version correction unless a removal settled it', async () => {
+    await consultationSyncRepository.parkConsultation(tenantA, parked(3, HASH_2));
+
+    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(3), false);
+    expect(await readParked()).toHaveLength(1);
+
+    await consultationSyncRepository.deleteParkedConsultation(tenantA, stamp(3), true);
     expect(await readParked()).toEqual([]);
   });
 });

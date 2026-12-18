@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { ayurvedaDiagnosisCode as ayurvedaDiagnosisCodeTable } from '@/app/db/schema/ayurveda-diagnosis-code';
@@ -9,11 +9,14 @@ import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { parkedSourceConsultation as parkedSourceConsultationTable } from '@/app/db/schema/parked-source-consultation';
 import { patient as patientTable } from '@/app/db/schema/patient';
 import { patientVitalSign as patientVitalSignTable } from '@/app/db/schema/patient-vital-sign';
+import { sourceSyncRemoval as sourceSyncRemovalTable } from '@/app/db/schema/source-sync-removal';
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitDiagnosis as visitDiagnosisTable } from '@/app/db/schema/visit-diagnosis';
-import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
+import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
+import { isBlockedByRemoval, type SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type {
   ConsultationVisit,
+  OtherVisitDiagnosis,
   ParkedConsultation,
   SyncedConsultationNote,
   SyncedConsultationValues,
@@ -33,6 +36,35 @@ function isNewerThanStored(stamp: SourceStamp) {
       and not ${clinicalNoteTable.isDeleted}
       and ${clinicalNoteTable.sourceHash} is distinct from ${stamp.sourceHash})
   )`;
+}
+
+/**
+ * Serializes every write of one Source Consultation for the rest of the transaction. Its first
+ * upsert and a removal of it can both arrive while the EMR holds no note to lock, so without
+ * this a removal could be recorded just as an older upsert created the note, leaving it live.
+ */
+async function lockSourceConsultation(tx: Transaction, tenantId: string, sourceId: number) {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`source-consultation:${tenantId}`}), ${sourceId})`
+  );
+}
+
+// Whether a removal recorded for the consultation (while the EMR held no note) is as new as
+// the upsert, which must then not bring the consultation back.
+async function isBlockedByRecordedRemoval(tx: Transaction, tenantId: string, stamp: SourceStamp) {
+  const [removal] = await tx
+    .select({ sourceVersion: sourceSyncRemovalTable.sourceVersion })
+    .from(sourceSyncRemovalTable)
+    .where(
+      and(
+        eq(sourceSyncRemovalTable.tenantId, tenantId),
+        eq(sourceSyncRemovalTable.recordType, 'consultation'),
+        eq(sourceSyncRemovalTable.sourceId, stamp.sourceId)
+      )
+    )
+    .limit(1);
+
+  return removal !== undefined && isBlockedByRemoval(removal, stamp);
 }
 
 async function findConsultationNoteBySourceId(
@@ -163,31 +195,33 @@ async function findAyurvedaDiagnosisCodeIds(
 }
 
 /**
- * The code systems in which the Visit already has a Principal diagnosis that this Source
- * Consultation does not own: one entered in the EMR, or written by another consultation.
+ * The live Visit Diagnoses on the Visit that this Source Consultation does not own: those
+ * entered in the EMR, or written by another consultation.
  */
-async function findOtherPrincipalCodeSystems(
+async function findOtherVisitDiagnoses(
   tenantId: string,
   visitId: number,
   sourceConsultationId: number
-): Promise<Array<'ICD10CM' | 'AYURVEDA'>> {
-  const rows = await db
-    .select({ codeSystem: visitDiagnosisTable.codeSystem })
+): Promise<OtherVisitDiagnosis[]> {
+  return db
+    .select({
+      codeSystem: visitDiagnosisTable.codeSystem,
+      diagnosisType: visitDiagnosisTable.diagnosisType,
+      diagnosisCodeId: visitDiagnosisTable.diagnosisCodeId,
+      ayurvedaDiagnosisCodeId: visitDiagnosisTable.ayurvedaDiagnosisCodeId,
+    })
     .from(visitDiagnosisTable)
     .where(
       and(
         eq(visitDiagnosisTable.tenantId, tenantId),
         eq(visitDiagnosisTable.visitId, visitId),
         eq(visitDiagnosisTable.isDeleted, false),
-        eq(visitDiagnosisTable.diagnosisType, 'PRINCIPAL'),
         or(
           isNull(visitDiagnosisTable.sourceConsultationId),
           ne(visitDiagnosisTable.sourceConsultationId, sourceConsultationId)
         )
       )
     );
-
-  return [...new Set(rows.map((row) => row.codeSystem))];
 }
 
 // Soft-deletes what the consultation wrote under its Visit last time: its Progress Notes, Vital
@@ -230,7 +264,8 @@ async function deleteOwnedRows(tx: Transaction, tenantId: string, sourceId: numb
 /**
  * Writes a Source Consultation under its Visit in one transaction: its Consultation note,
  * created or updated by source id, then its Progress Notes, Vital Signs and Visit Diagnoses
- * replaced as a set. `stale` means a newer message already reached the note; nothing is written.
+ * replaced as a set. `stale` means a newer message already reached the note, or a removal at
+ * least as new was recorded; nothing is written.
  */
 async function writeSyncedConsultation(
   tenantId: string,
@@ -238,6 +273,12 @@ async function writeSyncedConsultation(
   values: SyncedConsultationValues
 ): Promise<{ result: 'created' | 'updated' | 'stale'; noteId: number | null }> {
   return db.transaction(async (tx) => {
+    await lockSourceConsultation(tx, tenantId, stamp.sourceId);
+
+    if (await isBlockedByRecordedRemoval(tx, tenantId, stamp)) {
+      return { result: 'stale', noteId: null };
+    }
+
     const now = new Date();
     const owner = {
       tenantId,
@@ -309,6 +350,36 @@ async function writeSyncedConsultation(
   });
 }
 
+// Soft-deletes the Consultation note and everything it wrote, unless a newer message already
+// reached the note.
+async function removeNote(tx: Transaction, tenantId: string, noteId: number, stamp: SourceStamp) {
+  const now = new Date();
+  const [removed] = await tx
+    .update(clinicalNoteTable)
+    .set({
+      isDeleted: true,
+      modifiedOn: now,
+      sourceHash: stamp.sourceHash,
+      sourceVersion: stamp.sourceVersion,
+      deletedOn: sql`coalesce(${clinicalNoteTable.deletedOn}, ${now})`,
+    })
+    .where(
+      and(
+        eq(clinicalNoteTable.id, noteId),
+        eq(clinicalNoteTable.tenantId, tenantId),
+        isNewerThanStored(stamp)
+      )
+    )
+    .returning({ id: clinicalNoteTable.id });
+
+  if (!removed) {
+    return false;
+  }
+
+  await deleteOwnedRows(tx, tenantId, stamp.sourceId, now);
+  return true;
+}
+
 /**
  * Soft-deletes a Source Consultation's Consultation note and everything it wrote under its
  * Visit. Returns false when a newer message already reached the note.
@@ -319,31 +390,43 @@ async function deleteSyncedConsultation(
   stamp: SourceStamp
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const now = new Date();
-    const [removed] = await tx
-      .update(clinicalNoteTable)
-      .set({
-        isDeleted: true,
-        modifiedOn: now,
-        sourceHash: stamp.sourceHash,
-        sourceVersion: stamp.sourceVersion,
-        deletedOn: sql`coalesce(${clinicalNoteTable.deletedOn}, ${now})`,
-      })
+    await lockSourceConsultation(tx, tenantId, stamp.sourceId);
+    return removeNote(tx, tenantId, noteId, stamp);
+  });
+}
+
+/**
+ * Removes a Source Consultation the EMR held no note for when the removal was validated. Under
+ * the consultation's lock it looks again: a note written meanwhile is removed as usual, and
+ * otherwise the removal is recorded, so an older upsert arriving later cannot create the note.
+ * Returns whether it changed anything, and the note it removed.
+ */
+async function recordConsultationRemoval(
+  tenantId: string,
+  stamp: SourceStamp
+): Promise<{ removed: boolean; noteId: number | null }> {
+  return db.transaction(async (tx) => {
+    await lockSourceConsultation(tx, tenantId, stamp.sourceId);
+
+    const [note] = await tx
+      .select({ id: clinicalNoteTable.id })
+      .from(clinicalNoteTable)
       .where(
         and(
-          eq(clinicalNoteTable.id, noteId),
           eq(clinicalNoteTable.tenantId, tenantId),
-          isNewerThanStored(stamp)
+          eq(clinicalNoteTable.sourceId, stamp.sourceId)
         )
       )
-      .returning({ id: clinicalNoteTable.id });
+      .limit(1);
 
-    if (!removed) {
-      return false;
+    if (note) {
+      return { removed: await removeNote(tx, tenantId, note.id, stamp), noteId: note.id };
     }
 
-    await deleteOwnedRows(tx, tenantId, stamp.sourceId, now);
-    return true;
+    return {
+      removed: await sourceSyncRepository.recordRemoval(tenantId, 'consultation', stamp, tx),
+      noteId: null,
+    };
   });
 }
 
@@ -400,17 +483,62 @@ async function findParkedConsultationsForVisit(
 }
 
 /**
- * Removes a parked Source Consultation once a message at least as new reached its note. Parked
- * rows are transient sync state, so this is a hard delete (ADR 0012's named exception).
+ * The Source Visits of a Patient's live Visits that have consultations parked for them. Read
+ * from the Visits the EMR holds, not from what one delivery released, so a release that failed
+ * after its Visit left parking is found again when the Patient is delivered again.
  */
-async function deleteParkedConsultation(tenantId: string, stamp: SourceStamp): Promise<void> {
+async function findParkedVisitSourceIdsForPatient(
+  tenantId: string,
+  patientId: number
+): Promise<number[]> {
+  const rows = await db
+    .selectDistinct({ visitSourceId: parkedSourceConsultationTable.visitSourceId })
+    .from(parkedSourceConsultationTable)
+    .innerJoin(
+      visitTable,
+      and(
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.sourceId, parkedSourceConsultationTable.visitSourceId)
+      )
+    )
+    .where(
+      and(
+        eq(parkedSourceConsultationTable.tenantId, tenantId),
+        eq(visitTable.patientId, patientId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .orderBy(asc(parkedSourceConsultationTable.visitSourceId));
+
+  return rows.map((row) => row.visitSourceId);
+}
+
+/**
+ * Removes the parked versions of a Source Consultation that a settled message makes obsolete:
+ * older ones, and the same version with the same content. A parked correction (same version,
+ * other content) still waits for its Visit, unless the message was a removal, which no
+ * same-version upsert can undo. Parked rows are transient sync state, so this is a hard delete
+ * (ADR 0012's named exception).
+ */
+async function deleteParkedConsultation(
+  tenantId: string,
+  stamp: SourceStamp,
+  removal: boolean
+): Promise<void> {
+  const sameVersion = eq(parkedSourceConsultationTable.sourceVersion, stamp.sourceVersion);
+
   await db
     .delete(parkedSourceConsultationTable)
     .where(
       and(
         eq(parkedSourceConsultationTable.tenantId, tenantId),
         eq(parkedSourceConsultationTable.sourceId, stamp.sourceId),
-        lte(parkedSourceConsultationTable.sourceVersion, stamp.sourceVersion)
+        or(
+          lt(parkedSourceConsultationTable.sourceVersion, stamp.sourceVersion),
+          removal
+            ? sameVersion
+            : and(sameVersion, eq(parkedSourceConsultationTable.sourceHash, stamp.sourceHash))
+        )
       )
     );
 }
@@ -423,8 +551,10 @@ export const consultationSyncRepository = {
   writeSyncedConsultation,
   deleteSyncedConsultation,
   deleteParkedConsultation,
+  recordConsultationRemoval,
   findAyurvedaDiagnosisCodeIds,
-  findOtherPrincipalCodeSystems,
+  findOtherVisitDiagnoses,
   findConsultationNoteBySourceId,
   findParkedConsultationsForVisit,
+  findParkedVisitSourceIdsForPatient,
 };

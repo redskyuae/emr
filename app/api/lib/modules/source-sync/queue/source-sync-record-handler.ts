@@ -2,7 +2,10 @@ import { StatusCodes } from 'http-status-codes';
 
 import { describeError } from '@/app/api/lib/utils/db-errors';
 import { applyConsultationSyncCommand } from '../../consultation-sync/commands/apply-consultation-sync-command';
-import { releaseParkedConsultationsCommand } from '../../consultation-sync/commands/release-parked-consultations-command';
+import {
+  releaseParkedConsultationsCommand,
+  releasePatientParkedConsultationsCommand,
+} from '../../consultation-sync/commands/release-parked-consultations-command';
 import { applyPatientSyncCommand } from '../../patient-sync/commands/apply-patient-sync-command';
 import { isSourceOperation, type SourceSyncContext } from '../schemas/source-sync-schema';
 import { applyTreatmentSessionSyncCommand } from '../../treatment-sync/commands/apply-treatment-session-sync-command';
@@ -312,6 +315,32 @@ async function releaseParkedVisits(
   }
 }
 
+type ReleasedConsultation = Extract<
+  Awaited<ReturnType<typeof releaseParkedConsultationsCommand>>,
+  { success: true }
+>['data'][number];
+
+function releasedConsultationLine(
+  visitSourceId: number,
+  consultation: ReleasedConsultation
+): SourceSyncLogRecord {
+  return {
+    ...logRecord(
+      'consultation',
+      { sourceId: consultation.sourceId },
+      consultation.success
+        ? {
+            success: true,
+            outcome: consultation.outcome.outcome,
+            emrId: consultation.outcome.noteId,
+            retryable: false,
+          }
+        : { ...consultation, retryable: consultation.status === StatusCodes.CONFLICT }
+    ),
+    releasedBy: visitSourceId,
+  };
+}
+
 /**
  * Applies the consultations parked for a Source Visit that Visit Sync has just applied: a
  * consultation can arrive before its Visit.
@@ -327,45 +356,38 @@ async function releaseParkedConsultations(
       return [];
     }
 
-    return released.data.map((consultation) => ({
-      ...logRecord(
-        'consultation',
-        { sourceId: consultation.sourceId },
-        consultation.success
-          ? {
-              success: true,
-              outcome: consultation.outcome.outcome,
-              emrId: consultation.outcome.noteId,
-              retryable: false,
-            }
-          : { ...consultation, retryable: consultation.status === StatusCodes.CONFLICT }
-      ),
-      releasedBy: visitSourceId,
-    }));
+    return released.data.map((consultation) =>
+      releasedConsultationLine(visitSourceId, consultation)
+    );
   } catch (error) {
     return [releaseFailed('consultation', visitSourceId, error)];
   }
 }
 
-// The consultations parked for each Visit a Patient's release just applied.
-async function releaseConsultationsOfReleasedVisits(
-  visits: SourceSyncLogRecord[],
+/**
+ * Applies the consultations parked for any of a synced Patient's Visits: those its parked
+ * Visits just brought in, and any whose release failed on an earlier delivery.
+ */
+async function releasePatientParkedConsultations(
+  patientSourceId: number,
+  patientId: number,
   context: SourceSyncContext
 ): Promise<SourceSyncLogRecord[]> {
-  const lines: SourceSyncLogRecord[] = [];
+  try {
+    const released = await releasePatientParkedConsultationsCommand(patientId, context);
 
-  for (const visit of visits) {
-    if (
-      visit.record === 'visit' &&
-      visit.sourceId !== null &&
-      visit.emrId !== null &&
-      (visit.outcome === 'created' || visit.outcome === 'updated' || visit.outcome === 'skipped')
-    ) {
-      lines.push(...(await releaseParkedConsultations(visit.sourceId, context)));
+    if (!released.success) {
+      return [];
     }
-  }
 
-  return lines;
+    return released.data.flatMap((visit) =>
+      visit.released.map((consultation) =>
+        releasedConsultationLine(visit.visitSourceId, consultation)
+      )
+    );
+  } catch (error) {
+    return [releaseFailed('consultation', patientSourceId, error)];
+  }
 }
 
 /**
@@ -447,13 +469,11 @@ export async function handleSourceSyncRecord(
 
   const mrn = applied.mrn ?? null;
 
-  const releasedVisits = await releaseParkedVisits(patient.sourceId, mrn, context);
-
   return [
     patient,
-    ...releasedVisits,
+    ...(await releaseParkedVisits(patient.sourceId, mrn, context)),
     ...(await linkPatientSourceVisitSessions(patient.sourceId, context)),
-    ...(await releaseConsultationsOfReleasedVisits(releasedVisits, context)),
+    ...(await releasePatientParkedConsultations(patient.sourceId, applied.emrId, context)),
     ...(await releaseParkedTreatmentRecords('patient', patient.sourceId, mrn, context)),
   ];
 }

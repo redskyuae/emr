@@ -2,7 +2,10 @@ import type { CommandResult } from '@/app/api/lib/utils/types';
 import type { SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
 import { consultationSyncRepository } from '../repository/consultation-sync-repository';
 import type { ConsultationSyncOutcome } from '../schemas/consultation-sync-schema';
-import { validateReleaseParkedConsultations } from '../validator/consultation-sync-validator';
+import {
+  validateReleaseParkedConsultations,
+  validateReleasePatientParkedConsultations,
+} from '../validator/consultation-sync-validator';
 import { applyConsultationSyncCommand } from './apply-consultation-sync-command';
 
 type ReleasedConsultation =
@@ -42,4 +45,36 @@ export async function releaseParkedConsultationsCommand(
   }
 
   return { success: true, data: released };
+}
+
+/**
+ * Applies the Source Consultations parked for any of a synced Patient's Visits. Visits found
+ * through the Patient, not only those its delivery just released, so a Patient delivered again
+ * finishes a release that failed after its Visits left parking.
+ */
+export async function releasePatientParkedConsultationsCommand(
+  patientId: number,
+  context: SourceSyncContext
+): Promise<CommandResult<Array<{ visitSourceId: number; released: ReleasedConsultation[] }>>> {
+  const validation = validateReleasePatientParkedConsultations(patientId);
+
+  if (!validation.success) {
+    return validation;
+  }
+
+  const visitSourceIds = await consultationSyncRepository.findParkedVisitSourceIdsForPatient(
+    context.tenantId,
+    validation.data.patientId
+  );
+  const visits: Array<{ visitSourceId: number; released: ReleasedConsultation[] }> = [];
+
+  for (const visitSourceId of visitSourceIds) {
+    const released = await releaseParkedConsultationsCommand(visitSourceId, context);
+
+    if (released.success) {
+      visits.push({ visitSourceId, released: released.data });
+    }
+  }
+
+  return { success: true, data: visits };
 }

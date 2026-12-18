@@ -65,6 +65,17 @@ describe('consultationVitalSigns', () => {
     expect(row).toMatchObject({ systolic: 120, diastolic: 80 });
   });
 
+  it('should keep a blood pressure reading in notes unless it is exactly two parts in mmHg', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'BP', value: '120/80/90', unit: 'mmHg' },
+      { setId: 1, takenAt: AT, name: 'BP', value: '120', unit: 'mmHg' },
+      { setId: 1, takenAt: AT, name: 'BP', value: '16/10', unit: 'kPa' },
+    ]);
+
+    expect(row).toMatchObject({ systolic: null, diastolic: null });
+    expect(row.notes).toBe(['BP: 120/80/90 mmHg', 'BP: 120 mmHg', 'BP: 16/10 kPa'].join('\n'));
+  });
+
   it('should convert °F to °C', () => {
     const [byUnit] = vitals([{ setId: 1, takenAt: AT, name: 'Temp', value: '98.6', unit: '°F' }]);
     const [byRange] = vitals([{ setId: 1, takenAt: AT, name: 'Temperature', value: '100.4' }]);
@@ -81,8 +92,31 @@ describe('consultationVitalSigns', () => {
       { setId: 1, takenAt: AT, name: 'Weight', value: '154', unit: 'lbs' },
     ]);
 
-    expect(row.heightCm).toBeCloseTo(172);
+    expect(row.heightCm).toBe(172);
     expect(row.weightKg).toBe(69.9);
+  });
+
+  it('should read units written out in full', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'Height', value: '1.72', unit: 'metres' },
+      { setId: 1, takenAt: AT, name: 'Weight', value: '70', unit: 'Kg' },
+      { setId: 1, takenAt: AT, name: 'Pulse', value: '78', unit: 'beats/min' },
+      { setId: 1, takenAt: AT, name: 'SpO2', value: '98', unit: '%' },
+    ]);
+
+    expect(row).toMatchObject({ heightCm: 172, weightKg: 70, pulseBpm: 78, spo2: 98 });
+    expect(row.notes).toBeNull();
+  });
+
+  it('should keep a measurement with a unit the column cannot hold in notes', () => {
+    const [row] = vitals([
+      { setId: 1, takenAt: AT, name: 'Weight', value: '70', unit: 'oz' },
+      { setId: 1, takenAt: AT, name: 'Height', value: '5', unit: 'ft' },
+      { setId: 1, takenAt: AT, name: 'Temp', value: '310', unit: 'K' },
+    ]);
+
+    expect(row).toMatchObject({ weightKg: null, heightCm: null, temperatureC: null });
+    expect(row.notes).toBe(['Weight: 70 oz', 'Height: 5 ft', 'Temp: 310 K'].join('\n'));
   });
 
   it('should keep unknown, unreadable and out-of-range measurements in notes', () => {
@@ -126,6 +160,28 @@ describe('consultationVitalSigns', () => {
 
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ pulseBpm: 78, painScore: 7 });
+  });
+
+  it('should match times written with and without fractional seconds', () => {
+    const rows = vitals(
+      [
+        { takenAt: AT, name: 'Pulse', value: '78' },
+        { takenAt: `${AT}.000`, name: 'RR', value: '16' },
+      ],
+      [{ enteredAt: `${AT}.0`, score: 3 }]
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ pulseBpm: 78, respRate: 16, painScore: 3 });
+  });
+
+  it('should keep times with different fractional seconds apart', () => {
+    const rows = vitals(
+      [{ takenAt: AT, name: 'Pulse', value: '78' }],
+      [{ enteredAt: `${AT}.5`, score: 3 }]
+    );
+
+    expect(rows).toHaveLength(2);
   });
 
   it('should make a row of its own for a pain score taken at another time', () => {

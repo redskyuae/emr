@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   hasNoNul,
+  isWellFormedText,
   optionalText,
   sourceDateTime,
   sourceIdentifier,
@@ -147,6 +148,7 @@ function measurementText(field: string) {
     .optional()
     .transform((value) => (value === null || value === undefined ? null : String(value).trim()))
     .refine(hasNoNul, `${field} must not contain a NUL character.`)
+    .refine(isWellFormedText, `${field} must not contain a broken character.`)
     .transform((value) => value || null);
 }
 
@@ -376,6 +378,12 @@ export type SyncedDiagnosisValues = {
   diagnosisCodeId: number | null;
   ayurvedaDiagnosisCodeId: number | null;
 };
+
+/** A Visit Diagnosis already on the Visit that a Source Consultation does not own. */
+export type OtherVisitDiagnosis = Pick<
+  SyncedDiagnosisValues,
+  'codeSystem' | 'diagnosisType' | 'diagnosisCodeId' | 'ayurvedaDiagnosisCodeId'
+>;
 
 /** Everything one Source Consultation writes under its Visit. */
 export type SyncedConsultationValues = {

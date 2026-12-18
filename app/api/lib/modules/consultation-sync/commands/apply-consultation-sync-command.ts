@@ -2,7 +2,6 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { CommandResult } from '@/app/api/lib/utils/types';
-import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceSyncContext } from '../../source-sync/schemas/source-sync-schema';
 import { consultationSyncRepository } from '../repository/consultation-sync-repository';
 import type {
@@ -21,16 +20,11 @@ async function applyPlan(plan: ConsultationSyncPlan): Promise<ConsultationSyncOu
       return { outcome: 'skipped', sourceId: plan.stamp.sourceId, noteId: plan.noteId ?? null };
     case 'record-removal': {
       // An older or repeated removal changes nothing, so it counts as skipped.
-      const recorded = await sourceSyncRepository.recordRemoval(
+      const { removed, noteId } = await consultationSyncRepository.recordConsultationRemoval(
         plan.tenantId,
-        'consultation',
         plan.stamp
       );
-      return {
-        outcome: recorded ? 'removed' : 'skipped',
-        sourceId: plan.stamp.sourceId,
-        noteId: null,
-      };
+      return { outcome: removed ? 'removed' : 'skipped', sourceId: plan.stamp.sourceId, noteId };
     }
     case 'park':
       await consultationSyncRepository.parkConsultation(plan.tenantId, plan.parked);
@@ -84,7 +78,12 @@ async function apply(
   }
 
   // A version of this consultation parked earlier is now settled by this one.
-  await consultationSyncRepository.deleteParkedConsultation(context.tenantId, planStamp(plan));
+  const removal = plan.action === 'remove' || plan.action === 'record-removal';
+  await consultationSyncRepository.deleteParkedConsultation(
+    context.tenantId,
+    planStamp(plan),
+    removal
+  );
   return outcome;
 }
 

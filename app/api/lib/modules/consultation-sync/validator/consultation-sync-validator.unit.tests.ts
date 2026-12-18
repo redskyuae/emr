@@ -9,6 +9,7 @@ import type {
 import {
   validateConsultationSync,
   validateReleaseParkedConsultations,
+  validateReleasePatientParkedConsultations,
 } from './consultation-sync-validator';
 
 vi.mock('../../source-sync/repository/source-sync-repository', () => ({
@@ -21,7 +22,7 @@ vi.mock('../repository/consultation-sync-repository', () => ({
     findDiagnosisCodeIds: vi.fn(),
     findNoteTypeIdsByCode: vi.fn(),
     findAyurvedaDiagnosisCodeIds: vi.fn(),
-    findOtherPrincipalCodeSystems: vi.fn(),
+    findOtherVisitDiagnoses: vi.fn(),
     findConsultationNoteBySourceId: vi.fn(),
   },
 }));
@@ -88,7 +89,7 @@ beforeEach(() => {
   );
   repo.findDiagnosisCodeIds.mockResolvedValue(new Map());
   repo.findAyurvedaDiagnosisCodeIds.mockResolvedValue(new Map());
-  repo.findOtherPrincipalCodeSystems.mockResolvedValue([]);
+  repo.findOtherVisitDiagnoses.mockResolvedValue([]);
   sourceSync.findRemoval.mockResolvedValue(undefined);
 });
 
@@ -348,7 +349,7 @@ describe('validateConsultationSync', () => {
       '**Diagnoses not in the master:**\n\nZZ9 — Not in any master'
     );
     expect(repo.findDiagnosisCodeIds).toHaveBeenCalledWith('tenant-1', ['M54.5', 'AY-12', 'ZZ9']);
-    expect(repo.findOtherPrincipalCodeSystems).toHaveBeenCalledWith('tenant-1', 55, 14988);
+    expect(repo.findOtherVisitDiagnoses).toHaveBeenCalledWith('tenant-1', 55, 14988);
   });
 
   it('should make only the first primary diagnosis Principal in a code system', async () => {
@@ -376,11 +377,101 @@ describe('validateConsultationSync', () => {
 
   it('should make a primary diagnosis Secondary when the Visit has a Principal it does not own', async () => {
     repo.findDiagnosisCodeIds.mockResolvedValue(new Map([['m54.5', 21]]));
-    repo.findOtherPrincipalCodeSystems.mockResolvedValue(['ICD10CM']);
+    repo.findOtherVisitDiagnoses.mockResolvedValue([
+      {
+        codeSystem: 'ICD10CM',
+        diagnosisType: 'PRINCIPAL',
+        diagnosisCodeId: 99,
+        ayurvedaDiagnosisCodeId: null,
+      },
+    ]);
 
     const values = await writeValues(message({ diagnoses: [{ code: 'M54.5', isPrimary: true }] }));
 
     expect(values.diagnoses[0].diagnosisType).toBe('SECONDARY');
+  });
+
+  it('should record entries naming one code once, Primary if any of them is', async () => {
+    repo.findDiagnosisCodeIds.mockResolvedValue(new Map([['j45.909', 21]]));
+
+    const values = await writeValues(
+      message({
+        diagnoses: [
+          { code: 'J45.909', narrative: null, isPrimary: false },
+          { code: 'j45.909', narrative: 'Mild', isPrimary: true },
+        ],
+      })
+    );
+
+    expect(values.diagnoses).toEqual([
+      expect.objectContaining({ diagnosisCodeId: 21, notes: 'Mild', diagnosisType: 'PRINCIPAL' }),
+    ]);
+  });
+
+  it('should not record a code the Visit already has from the EMR', async () => {
+    repo.findDiagnosisCodeIds.mockResolvedValue(
+      new Map([
+        ['m54.5', 21],
+        ['m54.4', 22],
+      ])
+    );
+    repo.findOtherVisitDiagnoses.mockResolvedValue([
+      {
+        codeSystem: 'ICD10CM',
+        diagnosisType: 'SECONDARY',
+        diagnosisCodeId: 21,
+        ayurvedaDiagnosisCodeId: null,
+      },
+    ]);
+
+    const values = await writeValues(
+      message({ diagnoses: [{ code: 'M54.5' }, { code: 'M54.4' }] })
+    );
+
+    expect(values.diagnoses).toEqual([
+      expect.objectContaining({ diagnosisCodeId: 22, sortOrder: 1 }),
+    ]);
+  });
+
+  it('should write diagnoses past the Visit limit into the Assessment', async () => {
+    const codes = Array.from({ length: 21 }, (_, index) => `C${index + 1}`);
+    repo.findDiagnosisCodeIds.mockResolvedValue(
+      new Map(codes.map((code, index) => [code.toLowerCase(), 100 + index]))
+    );
+    repo.findOtherVisitDiagnoses.mockResolvedValue([
+      {
+        codeSystem: 'AYURVEDA',
+        diagnosisType: 'SECONDARY',
+        diagnosisCodeId: null,
+        ayurvedaDiagnosisCodeId: 7,
+      },
+    ]);
+
+    const values = await writeValues(
+      message({
+        diagnoses: codes.map((code) => ({ code, description: `Diagnosis ${code}` })),
+      })
+    );
+
+    expect(values.diagnoses).toHaveLength(19);
+    expect(values.consultationNote.assessment).toContain(
+      '**Diagnoses over the Visit limit:**\n\nC20 — Diagnosis C20\nC21 — Diagnosis C21'
+    );
+  });
+
+  it('should keep the narrative of a diagnosis not in the master', async () => {
+    const values = await writeValues(
+      message({
+        diagnoses: [
+          { code: 'ZZ9', description: 'Not in any master', narrative: 'Since childhood' },
+          { code: 'ZZ8', description: null, narrative: 'Only a narrative' },
+        ],
+      })
+    );
+
+    expect(values.consultationNote.assessment).toContain(
+      '**Diagnoses not in the master:**\n\nZZ9 — Not in any master — Since childhood\nZZ8 — Only a narrative'
+    );
   });
 
   it('should cut diagnosis notes to 500 characters', async () => {
@@ -406,6 +497,23 @@ describe('validateReleaseParkedConsultations', () => {
     expect(validateReleaseParkedConsultations('15074')).toEqual({
       success: false,
       errors: ['visitSourceId must be a positive integer.'],
+      status: 400,
+    });
+  });
+});
+
+describe('validateReleasePatientParkedConsultations', () => {
+  it('should accept a Patient id', () => {
+    expect(validateReleasePatientParkedConsultations(80)).toEqual({
+      success: true,
+      data: { patientId: 80 },
+    });
+  });
+
+  it('should refuse anything else with 400', () => {
+    expect(validateReleasePatientParkedConsultations(-1)).toEqual({
+      success: false,
+      errors: ['patientId must be a positive integer.'],
       status: 400,
     });
   });

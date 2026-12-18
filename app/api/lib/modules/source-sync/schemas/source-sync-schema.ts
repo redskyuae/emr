@@ -6,13 +6,24 @@ export function hasNoNul(value: string | null | undefined) {
 }
 
 /**
+ * Whether text is well-formed UTF-16: a lone surrogate (half of a character, such as \ud800)
+ * cannot be encoded as UTF-8, and PostgreSQL refuses it in JSONB, so a parked record holding one
+ * would fail to park on every delivery.
+ */
+export function isWellFormedText(value: string | null | undefined) {
+  return value?.isWellFormed() ?? true;
+}
+
+/**
  * Optional Source System text: trimmed, with blank or missing values read as null. Text with a
- * NUL character is refused here, so it fails validation instead of every write retrying it.
+ * NUL character or a lone surrogate is refused here, so it fails validation instead of every
+ * write retrying it.
  */
 export function optionalText(field: string) {
   return z
     .string({ error: `${field} must be text.` })
     .refine(hasNoNul, `${field} must not contain a NUL character.`)
+    .refine(isWellFormedText, `${field} must not contain a broken character.`)
     .nullable()
     .optional()
     .transform((value) => {

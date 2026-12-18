@@ -122,8 +122,8 @@ describe('consultationNoteSections', () => {
     const { assessment } = consultationNoteSections(
       source({ impression: 'Lumbar strain.', diagnosisRemarks: 'Mechanical' }),
       [
-        { code: 'XYZ1', description: 'Unknown code' },
-        { code: null, description: 'Described only' },
+        { code: 'XYZ1', description: 'Unknown code', narrative: null },
+        { code: null, description: 'Described only', narrative: 'Described only' },
       ]
     );
 
@@ -178,6 +178,22 @@ describe('progressNoteTexts', () => {
         })
       )
     ).toEqual(['Abhyanga done', 'Swedana']);
+  });
+
+  it('should keep the words of a heading but drop its bold, so the Visit Summary cannot misread it', () => {
+    expect(
+      progressNoteTexts(
+        source({
+          procedureNotes: [
+            { text: '**Treatment response:**\n\nTolerated well' },
+            { text: 'Reviewed **Chief complaint:** back pain, **not a heading**' },
+          ],
+        })
+      )
+    ).toEqual([
+      'Treatment response:\n\nTolerated well',
+      'Reviewed Chief complaint: back pain, **not a heading**',
+    ]);
   });
 
   it('should never write a Treatment Session note heading', () => {

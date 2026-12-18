@@ -10,6 +10,7 @@ import {
   type SourceStamp,
   type SourceSyncContext,
 } from '../../source-sync/schemas/source-sync-schema';
+import { MAX_VISIT_DIAGNOSES } from '../../visit-diagnosis/schemas/visit-diagnosis-schema';
 import { tenantLocalToInstant } from '../../visit-sync/validator/source-visit-mapping';
 import { consultationSyncRepository } from '../repository/consultation-sync-repository';
 import {
@@ -24,7 +25,7 @@ import {
 import {
   consultationNoteSections,
   progressNoteTexts,
-  type UnmatchedDiagnosis,
+  type NotedDiagnosis,
 } from './consultation-note-mapping';
 import { consultationVitalSigns } from './consultation-vitals-mapping';
 
@@ -52,64 +53,121 @@ function belongsToVisitPatient(source: SourceConsultation, visit: ConsultationVi
   return source.mrn !== null && source.mrn.toLowerCase() === visit.patientMrn.toLowerCase();
 }
 
+type ResolvedDiagnoses = {
+  diagnoses: SyncedDiagnosisValues[];
+  unmatched: NotedDiagnosis[];
+  overLimit: NotedDiagnosis[];
+};
+
+type CodedDiagnosis = NotedDiagnosis & {
+  id: number;
+  isPrimary: boolean;
+  codeSystem: SyncedDiagnosisValues['codeSystem'];
+};
+
+function codeKey(codeSystem: SyncedDiagnosisValues['codeSystem'], id: number | null) {
+  return `${codeSystem}:${id}`;
+}
+
 /**
  * The Visit Diagnoses a Source Consultation records, by code against the Tenant's ICD-10-CM
- * codes first, then its Ayurveda codes. The first primary diagnosis in each code system is the
- * Principal one, unless the Visit already has a Principal there that this consultation does not
- * own; the rest are Secondary. A code in neither master is returned as unmatched.
+ * codes first, then its Ayurveda codes. Entries naming one code (J45.909 and j45.909) are one
+ * diagnosis, Primary if any of them is. A code the Visit already has from the EMR or another
+ * consultation is not recorded twice, and the Visit keeps to the Visit editor's limit of
+ * diagnoses: the Visit editor saves the whole list, and refuses a repeated code or one too many.
+ * The first primary diagnosis in each code system is the Principal one, unless the Visit already
+ * has a Principal there that this consultation does not own; the rest are Secondary. A code in
+ * neither master, and a diagnosis past the limit, are returned to be written in the Assessment.
  */
 async function resolveDiagnoses(
   tenantId: string,
   visitId: number,
   sourceId: number,
   source: SourceConsultation
-): Promise<{ diagnoses: SyncedDiagnosisValues[]; unmatched: UnmatchedDiagnosis[] }> {
+): Promise<ResolvedDiagnoses> {
   const codes = [
     ...new Set(source.diagnoses.flatMap((diagnosis) => (diagnosis.code ? [diagnosis.code] : []))),
   ];
-  const [icdIds, ayurvedaIds, otherPrincipals] = await Promise.all([
+  const [icdIds, ayurvedaIds, others] = await Promise.all([
     consultationSyncRepository.findDiagnosisCodeIds(tenantId, codes),
     consultationSyncRepository.findAyurvedaDiagnosisCodeIds(tenantId, codes),
     source.diagnoses.length > 0
-      ? consultationSyncRepository.findOtherPrincipalCodeSystems(tenantId, visitId, sourceId)
+      ? consultationSyncRepository.findOtherVisitDiagnoses(tenantId, visitId, sourceId)
       : Promise.resolve([]),
   ]);
-  const principalTaken = new Set<string>(otherPrincipals);
-  const diagnoses: SyncedDiagnosisValues[] = [];
-  const unmatched: UnmatchedDiagnosis[] = [];
+  const principalTaken = new Set(
+    others.flatMap((other) => (other.diagnosisType === 'PRINCIPAL' ? [other.codeSystem] : []))
+  );
+  const onVisit = new Set(
+    others.map((other) =>
+      other.codeSystem === 'ICD10CM'
+        ? codeKey('ICD10CM', other.diagnosisCodeId)
+        : codeKey('AYURVEDA', other.ayurvedaDiagnosisCodeId)
+    )
+  );
+  const coded = new Map<string, CodedDiagnosis>();
+  const unmatched: NotedDiagnosis[] = [];
 
   for (const diagnosis of source.diagnoses) {
-    const key = diagnosis.code?.toLowerCase();
-    const icdId = key === undefined ? undefined : icdIds.get(key);
-    const ayurvedaId = key === undefined ? undefined : ayurvedaIds.get(key);
+    const lookup = diagnosis.code?.toLowerCase();
+    const icdId = lookup === undefined ? undefined : icdIds.get(lookup);
+    const ayurvedaId = lookup === undefined ? undefined : ayurvedaIds.get(lookup);
+    const noted = {
+      code: diagnosis.code,
+      narrative: diagnosis.narrative,
+      description: diagnosis.description,
+    };
+    const id = icdId ?? ayurvedaId;
 
-    if (icdId === undefined && ayurvedaId === undefined) {
-      const description = diagnosis.description ?? diagnosis.narrative;
-
-      if (diagnosis.code || description) {
-        unmatched.push({ code: diagnosis.code, description });
+    if (id === undefined) {
+      if (diagnosis.code || diagnosis.description || diagnosis.narrative) {
+        unmatched.push(noted);
       }
       continue;
     }
 
     const codeSystem = icdId !== undefined ? 'ICD10CM' : 'AYURVEDA';
-    const principal = diagnosis.isPrimary && !principalTaken.has(codeSystem);
+    const key = codeKey(codeSystem, id);
+    const same = coded.get(key);
 
-    if (principal) {
-      principalTaken.add(codeSystem);
+    if (onVisit.has(key)) {
+      continue;
     }
 
-    diagnoses.push({
-      codeSystem,
-      sortOrder: diagnoses.length + 1,
-      notes: clip(diagnosis.narrative, DIAGNOSIS_NOTES_MAX),
-      diagnosisType: principal ? 'PRINCIPAL' : 'SECONDARY',
-      diagnosisCodeId: icdId ?? null,
-      ayurvedaDiagnosisCodeId: icdId === undefined ? (ayurvedaId ?? null) : null,
-    });
+    if (same) {
+      same.isPrimary ||= diagnosis.isPrimary === true;
+      same.narrative ??= diagnosis.narrative;
+      continue;
+    }
+
+    coded.set(key, { ...noted, id, codeSystem, isPrimary: diagnosis.isPrimary === true });
   }
 
-  return { diagnoses, unmatched };
+  const room = Math.max(0, MAX_VISIT_DIAGNOSES - others.length);
+  const recorded = [...coded.values()].slice(0, room);
+  const overLimit = [...coded.values()].slice(room).map(({ code, narrative, description }) => ({
+    code,
+    narrative,
+    description,
+  }));
+  const diagnoses = recorded.map((diagnosis, index): SyncedDiagnosisValues => {
+    const principal = diagnosis.isPrimary && !principalTaken.has(diagnosis.codeSystem);
+
+    if (principal) {
+      principalTaken.add(diagnosis.codeSystem);
+    }
+
+    return {
+      sortOrder: index + 1,
+      codeSystem: diagnosis.codeSystem,
+      notes: clip(diagnosis.narrative, DIAGNOSIS_NOTES_MAX),
+      diagnosisType: principal ? 'PRINCIPAL' : 'SECONDARY',
+      diagnosisCodeId: diagnosis.codeSystem === 'ICD10CM' ? diagnosis.id : null,
+      ayurvedaDiagnosisCodeId: diagnosis.codeSystem === 'AYURVEDA' ? diagnosis.id : null,
+    };
+  });
+
+  return { diagnoses, unmatched, overLimit };
 }
 
 // A signed consultation is signed when the Source System ended or assessed it; one that says it
@@ -176,7 +234,12 @@ async function resolveSyncedValues(
     return unprocessable(errors);
   }
 
-  const { diagnoses, unmatched } = await resolveDiagnoses(tenantId, visit.id, sourceId, source);
+  const { diagnoses, unmatched, overLimit } = await resolveDiagnoses(
+    tenantId,
+    visit.id,
+    sourceId,
+    source
+  );
   const signed = signing(source, timeZone, now);
 
   return {
@@ -197,7 +260,7 @@ async function resolveSyncedValues(
       })),
       consultationNote: {
         ...signed,
-        ...consultationNoteSections(source, unmatched),
+        ...consultationNoteSections(source, unmatched, overLimit),
         noteTypeId: consultationTypeId,
       },
     },
@@ -311,4 +374,23 @@ export function validateReleaseParkedConsultations(
   }
 
   return { success: true, data: { visitSourceId: parsed.data } };
+}
+
+const patientIdSchema = sourceIdentifier('patientId');
+
+/** Checks the EMR Patient whose Visits' parked consultations are about to be applied. */
+export function validateReleasePatientParkedConsultations(
+  patientId: unknown
+): ValidationResult<{ patientId: number }> {
+  const parsed = patientIdSchema.safeParse(patientId);
+
+  if (!parsed.success) {
+    return {
+      success: false,
+      errors: formatValidationErrors(parsed.error),
+      status: StatusCodes.BAD_REQUEST,
+    };
+  }
+
+  return { success: true, data: { patientId: parsed.data } };
 }

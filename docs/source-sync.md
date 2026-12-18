@@ -368,24 +368,35 @@ the message.
 
 **Parked consultations.** A consultation whose Visit the EMR does not have yet is held in
 `parked_source_consultation` and the delivery is acknowledged. As soon as Visit Sync applies that
-Visit (or a Patient's sync releases it), its parked consultations are applied in the order they
-arrived. One that still fails stays parked and is tried again the next time the Visit syncs.
+Visit, its parked consultations are applied in the order they arrived. Every delivery of a
+Patient also applies the consultations parked for any of that Patient's Visits, found through the
+Visits the EMR holds, so a release that failed is finished when the Patient comes again. A
+released consultation that still fails (its Visit has no Doctor, say) stays parked, and the
+delivery that released it is still acknowledged: it is not dead-lettered. Correct the cause, then
+have the Source System send the Visit or its Patient again to retry it. A parked same-version
+correction waits for its Visit even when the version it corrects is applied meanwhile.
 
 **What one consultation writes.** Each consultation owns a set of rows under its Visit:
 
 - one Consultation note (Clinical Note Type `CONS`), keyed by the consultation's `sourceId` with
   its `source_version` and `source_hash`, like a Visit;
 - one Progress Note (Clinical Note Type `PROG`) per entry in `procedureNotes`, with its `text` as
-  Subjective;
+  Subjective. A `**Label:**` heading in the text keeps its words but loses its bold: the Visit
+  Summary reads such headings to find Treatment Session and consultation notes;
 - one Vital Signs row per vital sign set;
-- one Visit Diagnosis per diagnosis whose code the Tenant has.
+- one Visit Diagnosis per code the Tenant has. Entries naming one code, in any case, are one
+  diagnosis, Primary if any of them is. A code the Visit already has, from the EMR or another
+  consultation, is not recorded again, and the Visit keeps to the Visit editor's limit of 20
+  diagnoses; the rest are listed in the Assessment under "Diagnoses over the Visit limit".
 
 The Progress Notes, Vital Signs and Visit Diagnoses carry `source_consultation_id` and are
 replaced as a set on every applied upsert: the old set is soft-deleted and the new one inserted.
 Rows entered in the EMR have no `source_consultation_id` and are never touched. A removed or
 merged consultation soft-deletes its note and its whole set. Ordering, repeats and removals follow
 [How a record is applied](#how-a-record-is-applied), keyed on the Consultation note
-(`clinical_note_tenant_source_idx` includes deleted rows).
+(`clinical_note_tenant_source_idx` includes deleted rows). Writes and removals of one consultation
+take a transaction lock on its source id, so a removal and an older upsert arriving together
+cannot leave the consultation live.
 
 **Author and signing (ADR 0054).** Every row is authored and recorded as the user of the Visit's
 Doctor, so a Visit with no Doctor refuses the consultation. When `endVisit.hasSignature` is true
@@ -397,19 +408,19 @@ The consultation must belong to the Visit's Patient: the one Patient Sync linked
 `patientSourceId` or, for a Patient it never linked, the one with its `mrn`. The Tenant must have
 the `CONS` and `PROG` Clinical Note Types, which Tenant provisioning seeds.
 
-| Source Consultation field                                                                  | EMR                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `visitSourceId`                                                                            | The Visit (parked until it exists)                                                                                                                                                                                     |
-| `patientSourceId`, else `mrn`                                                              | Checked against the Visit's Patient                                                                                                                                                                                    |
-| `illnesses[]` (current first), `endVisit.presentingComplaint`, `reviewOfSystems`, `pfsh`   | Consultation note Subjective: Chief complaint, Presenting complaint, Present condition / HPI, Review of systems, Past medical history, Family / social history                                                         |
-| `physicalExam` (systems and `ayurveda`), `endVisit.examinationFinding`                     | Consultation note Objective: Examination / red flags, Examination findings, Prakriti, Vikriti / body condition, Ayurvedic examination                                                                                  |
-| `impression`, `diagnosisRemarks`, diagnoses whose code no master has                       | Consultation note Assessment                                                                                                                                                                                           |
-| `plan`, `endVisit.recommendation`, `endVisit.sickLeave` with `sickLeaveFrom`/`sickLeaveTo` | Consultation note Plan                                                                                                                                                                                                 |
-| `procedureNotes[].text`                                                                    | A Progress Note each                                                                                                                                                                                                   |
-| `vitalSigns[]` (`setId`, `takenAt`, `name`, `value`, `unit`)                               | A Vital Signs row per `setId`, at `takenAt` (else the Visit's check-in time). Pulse, BP (or Systolic/Diastolic), Temp (°F converted), RR, SpO2, Height, Weight and BMI fill their columns; anything else goes to notes |
-| `painAssessments[].score`                                                                  | Pain score on the Vital Signs row taken at the same `enteredAt`, else a row of its own                                                                                                                                 |
-| `diagnoses[]` (`code`, `isPrimary`, `narrative`)                                           | Visit Diagnosis by `code`, ICD-10-CM first then Ayurveda; the first primary per code system is Principal unless the Visit has another; `narrative` is its notes (500 characters)                                       |
-| `endVisit.hasSignature`, `visitEndedAt`, `assessmentCompletedAt`, `endedAt`                | Signed or draft, and the signing time                                                                                                                                                                                  |
+| Source Consultation field                                                                  | EMR                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `visitSourceId`                                                                            | The Visit (parked until it exists)                                                                                                                                                                                                                                                          |
+| `patientSourceId`, else `mrn`                                                              | Checked against the Visit's Patient                                                                                                                                                                                                                                                         |
+| `illnesses[]` (current first), `endVisit.presentingComplaint`, `reviewOfSystems`, `pfsh`   | Consultation note Subjective: Chief complaint, Presenting complaint, Present condition / HPI, Review of systems, Past medical history, Family / social history                                                                                                                              |
+| `physicalExam` (systems and `ayurveda`), `endVisit.examinationFinding`                     | Consultation note Objective: Examination / red flags, Examination findings, Prakriti, Vikriti / body condition, Ayurvedic examination                                                                                                                                                       |
+| `impression`, `diagnosisRemarks`, diagnoses whose code no master has or past the limit     | Consultation note Assessment, each diagnosis as code — description — narrative                                                                                                                                                                                                              |
+| `plan`, `endVisit.recommendation`, `endVisit.sickLeave` with `sickLeaveFrom`/`sickLeaveTo` | Consultation note Plan                                                                                                                                                                                                                                                                      |
+| `procedureNotes[].text`                                                                    | A Progress Note each                                                                                                                                                                                                                                                                        |
+| `vitalSigns[]` (`setId`, `takenAt`, `name`, `value`, `unit`)                               | A Vital Signs row per `setId`, at `takenAt` (else the Visit's check-in time). Pulse, BP (`120/80` or Systolic/Diastolic, mmHg), Temp (°F converted), RR, SpO2, Height (m and in converted), Weight (lb converted) and BMI fill their columns; any other unit, name or reading goes to notes |
+| `painAssessments[].score`                                                                  | Pain score on the Vital Signs row taken at the same `enteredAt`, else a row of its own                                                                                                                                                                                                      |
+| `diagnoses[]` (`code`, `isPrimary`, `narrative`)                                           | Visit Diagnosis by `code`, ICD-10-CM first then Ayurveda; the first primary per code system is Principal unless the Visit has another; `narrative` is its notes (500 characters)                                                                                                            |
+| `endVisit.hasSignature`, `visitEndedAt`, `assessmentCompletedAt`, `endedAt`                | Signed or draft, and the signing time                                                                                                                                                                                                                                                       |
 
 Notes are written as `**Label:**` blocks, the format of the Visit's consultation form, so the
 Visit Summary shows them. Not stored yet: the Patient history lists (`allergies`,
@@ -422,11 +433,11 @@ parts of `endVisit`.
 
 Ably keeps each delivery in the queue until the worker settles it, by the worst record in it:
 
-| Result                                                                                                                                                                                           | What the worker does                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| Every record applied, skipped as stale, or parked                                                                                                                                                | Acknowledges it, and Ably removes it                          |
-| Retryable: the database threw, or conflicts (including a Visit the EMR moved on) outlasted three attempts                                                                                        | Waits 5 seconds and returns it to the queue to try again      |
-| Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, a consultation whose Visit has no Doctor, another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
+| Result                                                                                                                                                                                                                                                         | What the worker does                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Every record applied, skipped as stale, or parked                                                                                                                                                                                                              | Acknowledges it, and Ably removes it                          |
+| Retryable: the database threw, or conflicts (including a Visit the EMR moved on) outlasted three attempts                                                                                                                                                      | Waits 5 seconds and returns it to the queue to try again      |
+| Permanent: an invalid batch or record, an MRN or Emirates ID that belongs to another Patient, an unknown Doctor, a second Active Visit, a consultation delivered for a Visit with no Doctor (a parked one released later stays parked instead), another client | Rejects it to the Ably dead letter queue `<appId>:deadletter` |
 
 Records already applied from a rejected or requeued batch are skipped as stale when it comes back.
 A delivery that stays unacknowledged while the worker is down waits in the queue for the queue's

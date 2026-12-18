@@ -27,6 +27,7 @@ const LABELS = {
   impression: 'Impression',
   diagnosisRemarks: 'Diagnosis remarks',
   unmatchedDiagnoses: 'Diagnoses not in the master',
+  overLimitDiagnoses: 'Diagnoses over the Visit limit',
   plan: 'Plan',
   recommendation: 'Recommendation',
   sickLeave: 'Sick leave',
@@ -45,8 +46,23 @@ const HPI_LABELS = {
 
 type Illness = SourceConsultation['illnesses'][number];
 
-/** A diagnosis whose code names nothing in the Tenant's Diagnosis Code masters. */
-export type UnmatchedDiagnosis = { code: string | null; description: string | null };
+/**
+ * A diagnosis written into the Assessment rather than recorded as a Visit Diagnosis: its code
+ * names nothing in the Tenant's Diagnosis Code masters, or the Visit has no room left for it.
+ */
+export type NotedDiagnosis = {
+  code: string | null;
+  narrative: string | null;
+  description: string | null;
+};
+
+// "code — description — narrative", leaving out what is missing or says the same again.
+function diagnosisLine(diagnosis: NotedDiagnosis) {
+  const description = diagnosis.description ?? diagnosis.narrative;
+  const narrative = diagnosis.narrative === description ? null : diagnosis.narrative;
+
+  return [diagnosis.code, description, narrative].filter(Boolean).join(' — ');
+}
 
 type ConsultationNoteSections = {
   plan: string | null;
@@ -159,15 +175,16 @@ function objective(source: SourceConsultation) {
   ]);
 }
 
-function assessment(source: SourceConsultation, unmatched: UnmatchedDiagnosis[]) {
-  const diagnoses = unmatched.map((diagnosis) =>
-    [diagnosis.code, diagnosis.description].filter(Boolean).join(' — ')
-  );
-
+function assessment(
+  source: SourceConsultation,
+  unmatched: NotedDiagnosis[],
+  overLimit: NotedDiagnosis[]
+) {
   return joinBlocks([
     labelled(LABELS.impression, source.impression),
     labelled(LABELS.diagnosisRemarks, source.diagnosisRemarks),
-    labelled(LABELS.unmatchedDiagnoses, lines(diagnoses)),
+    labelled(LABELS.unmatchedDiagnoses, lines(unmatched.map(diagnosisLine))),
+    labelled(LABELS.overLimitDiagnoses, lines(overLimit.map(diagnosisLine))),
   ]);
 }
 
@@ -195,20 +212,29 @@ function plan(source: SourceConsultation) {
 /** The Consultation note's SOAP sections, as labelled blocks; a section with nothing is null. */
 export function consultationNoteSections(
   source: SourceConsultation,
-  unmatchedDiagnoses: UnmatchedDiagnosis[]
+  unmatchedDiagnoses: NotedDiagnosis[],
+  overLimitDiagnoses: NotedDiagnosis[] = []
 ): ConsultationNoteSections {
   return {
     plan: plan(source),
     objective: objective(source),
     subjective: subjective(source),
-    assessment: assessment(source, unmatchedDiagnoses),
+    assessment: assessment(source, unmatchedDiagnoses, overLimitDiagnoses),
   };
 }
 
+// A `**Label:**` heading, the marker the Visit Summary classifies notes by.
+const HEADING_PATTERN = /\*\*([^*\n]+):\*\*/g;
+
 /**
- * The text of each Progress Note, one per procedure note that has any. Plain text, never a
- * `**Treatment response:**` block, which the Visit Summary reads as a Treatment Session note.
+ * The text of each Progress Note, one per procedure note that has any. The Visit Summary tells
+ * notes apart by their headings, not their type (a Treatment Session note is a PROG note too):
+ * one starting `**Treatment response:**` is a Treatment Session record, and one holding
+ * `**Chief complaint:**` a consultation. So a heading in procedure text keeps its words but
+ * loses its bold, and the note always reads as the Progress Note it is.
  */
 export function progressNoteTexts(source: SourceConsultation): string[] {
-  return source.procedureNotes.flatMap((note) => (note.text ? [note.text] : []));
+  return source.procedureNotes.flatMap((note) =>
+    note.text ? [note.text.replace(HEADING_PATTERN, '$1:')] : []
+  );
 }

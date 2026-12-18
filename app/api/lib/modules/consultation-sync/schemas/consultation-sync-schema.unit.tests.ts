@@ -139,6 +139,26 @@ describe('consultationSyncMessageSchema', () => {
     );
   });
 
+  it('should refuse text with a lone surrogate, but keep a whole one', () => {
+    expect(errorsOf(message({ impression: 'bad\ud800text' }))).toContain(
+      'impression must not contain a broken character.'
+    );
+    expect(errorsOf(message({ vitalSigns: [{ name: 'Pulse', value: '7\udc008' }] }))).toContain(
+      'vitalSigns.value must not contain a broken character.'
+    );
+    expect(dataOf(message({ impression: 'Pain 😣' })).impression).toBe('Pain 😣');
+  });
+
+  it.each(['visitSourceId', 'patientSourceId'])(
+    'should accept %s up to 2147483647 and refuse one above',
+    (field) => {
+      expect(errorsOf(message({ [field]: 2_147_483_647 }))).toEqual([]);
+      expect(errorsOf(message({ [field]: 2_147_483_648 }))).toEqual([
+        `${field} must be at most 2147483647.`,
+      ]);
+    }
+  );
+
   it('should refuse a list that is not a list', () => {
     expect(errorsOf(message({ diagnoses: 'J45' }))).toContain('diagnoses must be a list.');
   });

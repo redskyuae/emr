@@ -78,26 +78,56 @@ function roundTo(value: number, places: number) {
   return Math.round(value * factor) / factor;
 }
 
-// Converts to the unit the column holds; an unknown unit is taken as already in it.
+// Units are matched after lower-casing and dropping everything but letters and digits, so
+// "°C", "/min" and "kg/m2" read as "c", "min" and "kgm2". No unit, or "%", reads as "".
+function unitKey(unit: string | null) {
+  return unit?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? '';
+}
+
+const BLOOD_PRESSURE_UNITS = ['', 'mmhg'];
+const FAHRENHEIT_UNITS = ['f', 'degf', 'fahrenheit', 'degreesf'];
+const METRE_UNITS = ['m', 'meter', 'meters', 'metre', 'metres'];
+const INCH_UNITS = ['in', 'inch', 'inches'];
+const POUND_UNITS = ['lb', 'lbs', 'pound', 'pounds'];
+
+// The units each column already holds; no unit is taken as the column's own.
+const COLUMN_UNITS: Record<Measurement, string[]> = {
+  bmi: ['', 'kgm2'],
+  spo2: ['', 'percent', 'pct'],
+  heightCm: ['', 'cm', 'centimeter', 'centimeters', 'centimetre', 'centimetres'],
+  weightKg: ['', 'kg', 'kgs', 'kilogram', 'kilograms'],
+  systolic: BLOOD_PRESSURE_UNITS,
+  pulseBpm: ['', 'bpm', 'min', 'perminute', 'beatsmin', 'beatsperminute'],
+  respRate: ['', 'bpm', 'min', 'rpm', 'brpm', 'perminute', 'breathsmin', 'breathsperminute'],
+  diastolic: BLOOD_PRESSURE_UNITS,
+  painScore: ['', '10'],
+  temperatureC: ['', 'c', 'degc', 'celsius', 'degreesc'],
+};
+
+/**
+ * Converts to the unit the column holds, or returns null for a unit the column neither holds
+ * nor converts from, so the reading is kept in notes rather than stored under the wrong unit.
+ */
 function inColumnUnit(measurement: Measurement, value: number, unit: string | null) {
-  const key = unit?.toLowerCase().replace(/[^a-z]/g, '') ?? '';
+  const key = unitKey(unit);
 
   if (measurement === 'temperatureC') {
     // °F by unit, or with no unit a reading no human temperature in °C could be.
-    const fahrenheit = key === 'f' || key === 'fahrenheit' || (key === '' && value > 45);
-    return fahrenheit ? roundTo(((value - 32) * 5) / 9, 1) : value;
+    if (FAHRENHEIT_UNITS.includes(key) || (key === '' && value > 45)) {
+      return roundTo(((value - 32) * 5) / 9, 1);
+    }
   }
 
   if (measurement === 'heightCm') {
-    if (key === 'm') return value * 100;
-    if (key === 'in' || key === 'inch' || key === 'inches') return roundTo(value * 2.54, 1);
+    if (METRE_UNITS.includes(key)) return roundTo(value * 100, 1);
+    if (INCH_UNITS.includes(key)) return roundTo(value * 2.54, 1);
   }
 
-  if (measurement === 'weightKg' && (key === 'lb' || key === 'lbs' || key === 'pound')) {
+  if (measurement === 'weightKg' && POUND_UNITS.includes(key)) {
     return roundTo(value * 0.453592, 1);
   }
 
-  return value;
+  return COLUMN_UNITS[measurement].includes(key) ? value : null;
 }
 
 function accepted(measurement: Measurement, value: number) {
@@ -107,7 +137,8 @@ function accepted(measurement: Measurement, value: number) {
   return stored >= min && stored <= max ? stored : null;
 }
 
-type VitalSet = { at: string | null; values: SyncedVitalSignValues; notes: string[] };
+// `time` is the instant a set was taken, in milliseconds, or null when the Source gave none.
+type VitalSet = { time: number | null; values: SyncedVitalSignValues; notes: string[] };
 
 function emptyValues(recordedAt: Date): SyncedVitalSignValues {
   return {
@@ -152,9 +183,17 @@ function readInto(set: VitalSet, vital: SourceConsultation['vitalSigns'][number]
   }
 
   if (alias === 'bloodPressure') {
-    const [systolic, diastolic] = vital.value.split('/').map((part) => parseNumber(part.trim()));
+    const parts = vital.value.split('/').map((part) => parseNumber(part.trim()));
+    const [systolic, diastolic] = parts;
 
-    if (systolic === null || diastolic === null || diastolic === undefined) {
+    // Exactly "systolic/diastolic", in mmHg; anything else is kept as it was sent.
+    if (
+      parts.length !== 2 ||
+      systolic === null ||
+      diastolic === null ||
+      diastolic === undefined ||
+      !BLOOD_PRESSURE_UNITS.includes(unitKey(vital.unit))
+    ) {
       set.notes.push(raw);
       return;
     }
@@ -165,8 +204,8 @@ function readInto(set: VitalSet, vital: SourceConsultation['vitalSigns'][number]
   }
 
   const number = parseNumber(vital.value);
-  const value = number === null ? null : accepted(alias, inColumnUnit(alias, number, vital.unit));
-  put(set, alias, value, raw);
+  const converted = number === null ? null : inColumnUnit(alias, number, vital.unit);
+  put(set, alias, converted === null ? null : accepted(alias, converted), raw);
 }
 
 /**
@@ -181,22 +220,25 @@ export function consultationVitalSigns(
   fallback: Date
 ): SyncedVitalSignValues[] {
   const sets = new Map<string, VitalSet>();
-  const instant = (at: string | null) => (at ? tenantLocalToInstant(at, timeZone) : fallback);
-  const setFor = (key: string, at: string | null) => {
+  // Times are compared as instants, so 09:00:00 and 09:00:00.000 are one time.
+  const timeOf = (at: string | null) => (at ? tenantLocalToInstant(at, timeZone).getTime() : null);
+  const setFor = (key: string, time: number | null) => {
     const existing = sets.get(key);
 
     if (existing) {
       return existing;
     }
 
-    const created: VitalSet = { at, values: emptyValues(instant(at)), notes: [] };
+    const recordedAt = time === null ? fallback : new Date(time);
+    const created: VitalSet = { time, values: emptyValues(recordedAt), notes: [] };
     sets.set(key, created);
     return created;
   };
 
   for (const vital of source.vitalSigns) {
-    const key = vital.setId === null ? `at:${vital.takenAt ?? ''}` : `set:${vital.setId}`;
-    readInto(setFor(key, vital.takenAt), vital);
+    const time = timeOf(vital.takenAt);
+    const key = vital.setId === null ? `at:${time ?? ''}` : `set:${vital.setId}`;
+    readInto(setFor(key, time), vital);
   }
 
   for (const [index, pain] of source.painAssessments.entries()) {
@@ -205,12 +247,13 @@ export function consultationVitalSigns(
     }
 
     const raw = `Pain score: ${pain.score}`;
+    const time = timeOf(pain.enteredAt);
     const score = accepted('painScore', pain.score);
     const sameTime = [...sets.values()].find(
-      (set) => set.at !== null && set.at === pain.enteredAt && set.values.painScore === null
+      (set) => set.time !== null && set.time === time && set.values.painScore === null
     );
 
-    put(sameTime ?? setFor(`pain:${index}`, pain.enteredAt), 'painScore', score, raw);
+    put(sameTime ?? setFor(`pain:${index}`, time), 'painScore', score, raw);
   }
 
   return [...sets.values()].flatMap((set) => {
