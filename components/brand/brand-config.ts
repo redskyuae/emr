@@ -49,6 +49,7 @@ export function isAyurvedaBrand(variant: BrandLogoVariant) {
   return variant !== 'none';
 }
 
+/** A missing or unrecognised `LOGIN_LOGO_VARIANT` falls back to `dhathri-ayurvedic`. */
 export function resolveBrandLogoVariant(value: string | undefined): BrandLogoVariant {
   if (value === 'dhathri-gram' || value === 'none') {
     return value;
