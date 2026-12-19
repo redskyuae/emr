@@ -3,27 +3,19 @@
 import Link from 'next/link';
 import Image from 'next/image';
 
-import { brandLogos } from '@/components/brand/brand-config';
+import { brandLogos, getAppBrand } from '@/components/brand/brand-config';
 import { useBrandLogoVariant } from '@/components/brand/brand-provider';
 import { cn } from '@/lib/utils';
 
-export function LogoMark({ className }: { className?: string }) {
-  const variant = useBrandLogoVariant();
+function BrandMarkImage({ src, className }: { src: string; className?: string }) {
+  return (
+    <span className={cn('relative flex size-7 shrink-0', className)} aria-hidden="true">
+      <Image src={src} alt="" fill sizes="64px" className="object-contain" />
+    </span>
+  );
+}
 
-  if (variant !== 'none') {
-    return (
-      <span className={cn('relative flex size-7 shrink-0', className)} aria-hidden="true">
-        <Image
-          src={brandLogos[variant].markSrc}
-          alt=""
-          fill
-          sizes="48px"
-          className="object-contain"
-        />
-      </span>
-    );
-  }
-
+function MedicalEmrMark({ className }: { className?: string }) {
   return (
     <span
       aria-hidden="true"
@@ -45,40 +37,77 @@ export function LogoMark({ className }: { className?: string }) {
   );
 }
 
+/** The hospital's mark, for patient documents, letterheads and receipts. */
+export function LogoMark({ className }: { className?: string }) {
+  const variant = useBrandLogoVariant();
+
+  if (variant !== 'none') {
+    return <BrandMarkImage src={brandLogos[variant].markSrc} className={className} />;
+  }
+
+  return <MedicalEmrMark className={className} />;
+}
+
+/** The product's mark, for app chrome: sign-in, loading screens and the sidebar. */
+export function AppLogoMark({ className }: { className?: string }) {
+  const brand = getAppBrand(useBrandLogoVariant());
+
+  if (brand) {
+    return <BrandMarkImage src={brand.markSrc} className={className} />;
+  }
+
+  return <MedicalEmrMark className={className} />;
+}
+
 export function Logo({
   className,
   href = '/',
+  size = 'default',
   inverted = false,
   showCompany = false,
 }: {
   className?: string;
   href?: string;
+  size?: 'default' | 'lg';
   inverted?: boolean;
   showCompany?: boolean;
 }) {
-  const variant = useBrandLogoVariant();
-  const brand = variant === 'none' ? null : brandLogos[variant];
+  const brand = getAppBrand(useBrandLogoVariant());
+  const large = size === 'lg';
 
   return (
     <Link
       href={href}
-      className={cn('flex items-center gap-2.5 outline-none focus-visible:opacity-80', className)}
+      className={cn(
+        'flex items-center outline-none focus-visible:opacity-80',
+        large ? 'gap-3.5' : 'gap-2.5',
+        className
+      )}
     >
-      <LogoMark className={inverted && !brand ? 'text-primary bg-white' : undefined} />
+      <AppLogoMark
+        className={cn(large && 'size-12 xl:size-14', inverted && !brand && 'text-primary bg-white')}
+      />
       <span className="flex flex-col">
         {brand ? (
           <>
-            <span className="font-heading text-lg leading-none font-semibold tracking-tight">
-              {brand.name}
-            </span>
             <span
               className={cn(
-                'mt-1 text-xs leading-none',
-                inverted ? 'text-white/70' : 'text-muted-foreground'
+                'font-heading leading-none font-semibold tracking-tight',
+                large ? 'text-2xl xl:text-3xl' : 'text-lg'
               )}
             >
-              {brand.subtitle}
+              {brand.name}
             </span>
+            {brand.subtitle ? (
+              <span
+                className={cn(
+                  'mt-1 text-xs leading-none',
+                  inverted ? 'text-white/70' : 'text-muted-foreground'
+                )}
+              >
+                {brand.subtitle}
+              </span>
+            ) : null}
           </>
         ) : (
           <span className="font-heading text-lg leading-none font-semibold tracking-tight">

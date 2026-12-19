@@ -33,8 +33,10 @@ import { AppointmentsTabToolbar } from './appointments-tab-toolbar';
 import { TherapistDayBoard } from './therapist-day-board';
 import { TherapistDayToolbar } from './therapist-day-toolbar';
 import { CancelAppointmentDialog } from './_modals/cancel-appointment-dialog';
+import { DeleteAppointmentDialog } from './_modals/delete-appointment-dialog';
 import { TherapistDayExportDialog } from './_modals/therapist-day-export-dialog';
 import { AppointmentDetailSheet } from './_sheets/appointment-detail-sheet';
+import { EditAppointmentSheet } from './_sheets/edit-appointment-sheet';
 
 const PAGE_SIZE = 5;
 const TODAY_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
@@ -44,6 +46,10 @@ const THERAPIST_DAY_LIMIT = 999;
 const VIEWS = ['today', 'upcoming', 'therapist-day'] as const;
 
 type AppointmentView = (typeof VIEWS)[number];
+
+function toAppointmentId(value: string | null) {
+  return value && /^\d+$/.test(value) ? Number(value) : null;
+}
 
 function toAppointmentView(value: string | null): AppointmentView {
   return VIEWS.find((view) => view === value) ?? 'today';
@@ -63,7 +69,9 @@ export function AppointmentsPageImpl() {
     parseAsInteger.withDefault(1)
   );
   const [appointmentParam, setAppointmentParam] = useQueryState('appointment');
+  const [editParam, setEditParam] = useQueryState('edit');
   const [cancelParam, setCancelParam] = useQueryState('cancel');
+  const [deleteParam, setDeleteParam] = useQueryState('delete');
   // `therapist-day` while the Therapist Day Schedule download is open (ADR 0010).
   const [exportParam, setExportParam] = useQueryState('export');
   const [searchTerm, setSearchTerm] = useState('');
@@ -71,11 +79,19 @@ export function AppointmentsPageImpl() {
 
   const { data: currentUser } = useCurrentUserQuery();
   const canCreate = currentUser?.permissions.includes('appointment:create') ?? false;
+  const canUpdate = currentUser?.permissions.includes('appointment:update') ?? false;
+  const canDelete = currentUser?.permissions.includes('appointment:delete') ?? false;
   const canCancel = currentUser?.permissions.includes('appointment:cancel') ?? false;
   const canReschedule = currentUser?.permissions.includes('appointment:reschedule') ?? false;
   const canExport = currentUser?.permissions.includes('appointment:export') ?? false;
+  const openEdit = canUpdate
+    ? (appointment: { id: number }) => void setEditParam(String(appointment.id))
+    : undefined;
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
+    : undefined;
+  const openDelete = canDelete
+    ? (appointment: { id: number }) => void setDeleteParam(String(appointment.id))
     : undefined;
   const tenantTimeZone = currentUser?.tenant.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
 
@@ -95,8 +111,7 @@ export function AppointmentsPageImpl() {
   const doctorId = doctorParam ? Number(doctorParam) : undefined;
   const therapistId = therapistParam ? Number(therapistParam) : undefined;
   const appointmentStatusId = statusParam ? Number(statusParam) : undefined;
-  const selectedAppointmentId =
-    appointmentParam && /^\d+$/.test(appointmentParam) ? Number(appointmentParam) : null;
+  const selectedAppointmentId = toAppointmentId(appointmentParam);
 
   const sharedFilters = {
     doctorId,
@@ -153,11 +168,11 @@ export function AppointmentsPageImpl() {
     query: activeView === 'today' ? todayAppointmentsQuery : upcomingAppointmentsQuery,
     resultCount: (activeView === 'today' ? todayMeta : upcomingMeta)?.total,
   });
-  const cancellingAppointmentId =
-    cancelParam && /^\d+$/.test(cancelParam) ? Number(cancelParam) : null;
-  const cancellingAppointment = canCancel
-    ? (appointments.find((appointment) => appointment.id === cancellingAppointmentId) ?? null)
-    : null;
+  const findAppointment = (param: string | null) =>
+    appointments.find((appointment) => appointment.id === toAppointmentId(param)) ?? null;
+  const editingAppointment = canUpdate ? findAppointment(editParam) : null;
+  const cancellingAppointment = canCancel ? findAppointment(cancelParam) : null;
+  const deletingAppointment = canDelete ? findAppointment(deleteParam) : null;
 
   useEffect(() => {
     const correction = getPaginationCorrection({
@@ -329,7 +344,9 @@ export function AppointmentsPageImpl() {
               isFiltered={isFiltered}
               canCreate={canCreate}
               onPageChange={(page) => void setTodayPage(page)}
+              onEdit={openEdit}
               onCancel={openCancel}
+              onDelete={openDelete}
               canReschedule={canReschedule}
             />
           )}
@@ -388,7 +405,9 @@ export function AppointmentsPageImpl() {
               }
               canCreate={canCreate}
               onPageChange={(page) => void setUpcomingPage(page)}
+              onEdit={openEdit}
               onCancel={openCancel}
+              onDelete={openDelete}
               canReschedule={canReschedule}
             />
           )}
@@ -463,6 +482,19 @@ export function AppointmentsPageImpl() {
           date={therapistDayDate}
           therapistId={therapistId}
           onClose={() => void setExportParam(null)}
+        />
+      ) : null}
+      {editingAppointment ? (
+        <EditAppointmentSheet
+          key={editingAppointment.id}
+          appointment={editingAppointment}
+          onClose={() => void setEditParam(null)}
+        />
+      ) : null}
+      {deletingAppointment ? (
+        <DeleteAppointmentDialog
+          appointment={deletingAppointment}
+          onClose={() => void setDeleteParam(null)}
         />
       ) : null}
       {cancellingAppointment ? (

@@ -184,6 +184,8 @@ const permissionGroups = [
     actions: [
       ['read', 'View Appointments.'],
       ['create', 'Book Appointments.'],
+      ['update', 'Edit Appointment booking details.'],
+      ['delete', 'Delete Appointments.'],
       ['reassign-therapist', 'Reassign Therapists on Procedure Appointments.'],
       ['cancel', 'Cancel Appointments.'],
       ['reschedule', 'Reschedule Appointments.'],

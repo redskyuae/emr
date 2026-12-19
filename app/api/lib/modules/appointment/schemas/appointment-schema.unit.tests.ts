@@ -7,6 +7,7 @@ import {
   procedureResourceAvailabilitySchema,
   rescheduleAppointmentSchema,
   therapistDayScheduleSchema,
+  updateAppointmentSchema,
 } from './appointment-schema';
 
 const validPayload = {
@@ -542,6 +543,59 @@ describe('Appointment schema', () => {
           therapistIds: therapistIds.slice(1),
         }).success
       ).toBe(true);
+    });
+  });
+
+  describe('updateAppointmentSchema', () => {
+    const consultation = {
+      bookingPath: 'CONSULTATION',
+      appointmentModeId: 2,
+      appointmentTypeId: 3,
+      appointmentReasonId: 4,
+    };
+    const procedure = { bookingPath: 'PROCEDURE', roomId: 7, doctorId: null };
+
+    it('should trim remarks and treat empty remarks as cleared', () => {
+      expect(updateAppointmentSchema.parse({ ...consultation, remarks: ' Note ' })).toEqual({
+        ...consultation,
+        remarks: 'Note',
+      });
+      expect(
+        updateAppointmentSchema.parse({ ...procedure, remarks: '   ' }).remarks
+      ).toBeUndefined();
+    });
+
+    it('should require a Procedure Doctor to be given, even as null', () => {
+      expect(updateAppointmentSchema.parse(procedure)).toMatchObject(procedure);
+      expect(
+        updateAppointmentSchema.safeParse({ bookingPath: 'PROCEDURE', roomId: 7 }).success
+      ).toBe(false);
+    });
+
+    it('should require every Consultation detail', () => {
+      expect(
+        updateAppointmentSchema
+          .safeParse({ bookingPath: 'CONSULTATION' })
+          .error?.issues.map((issue) => issue.path[0])
+      ).toEqual(['appointmentModeId', 'appointmentTypeId', 'appointmentReasonId']);
+    });
+
+    it.each([
+      ['the schedule', { ...consultation, slotDate: '31-12-2099' }],
+      ['the Consultation Doctor', { ...consultation, doctorId: 1 }],
+      ['the Therapist', { ...procedure, therapistId: 8 }],
+      ['the Tenant', { ...procedure, tenantId: 'tenant-2' }],
+    ])('should reject changing %s', (_field, payload) => {
+      expect(updateAppointmentSchema.safeParse(payload).success).toBe(false);
+    });
+
+    it('should limit remarks to 1000 characters', () => {
+      expect(
+        updateAppointmentSchema.safeParse({ ...procedure, remarks: 'a'.repeat(1000) }).success
+      ).toBe(true);
+      expect(
+        updateAppointmentSchema.safeParse({ ...procedure, remarks: 'a'.repeat(1001) }).success
+      ).toBe(false);
     });
   });
 });

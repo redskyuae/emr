@@ -6,6 +6,7 @@ Tenant holds one or more **Facilities**. All clinical and operational data is sc
 Built with Next.js (App Router), TypeScript, PostgreSQL through Drizzle ORM, BetterAuth, Zod,
 Tailwind CSS and shadcn/ui. Bun is the package manager and script runner.
 
+
 ## Setup
 
 Requirements: [Bun](https://bun.sh) and a PostgreSQL database (a second one for integration tests).

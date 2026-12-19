@@ -492,6 +492,8 @@ describe('OpenAPI feature permission contracts', () => {
     ['/api/v1/patients/{id}/chart', 'get', 'patient-chart:read'],
     ['/api/v1/patients/{id}/timeline', 'get', 'patient-timeline:read'],
     ['/api/v1/patients/{id}/consolidated-report', 'get', 'report:read'],
+    ['/api/v1/appointments/{id}', 'put', 'appointment:update'],
+    ['/api/v1/appointments/{id}', 'delete', 'appointment:delete'],
     ['/api/v1/appointments/{id}/cancel', 'post', 'appointment:cancel'],
     ['/api/v1/appointments/{id}/reschedule', 'post', 'appointment:reschedule'],
     ['/api/v1/appointments/export', 'get', 'appointment:export'],

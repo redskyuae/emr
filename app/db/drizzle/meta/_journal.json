@@ -659,6 +659,13 @@
       "when": 1797230996189,
       "tag": "0093_treatment_plan_assigned_visit",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797682979240,
+      "tag": "0094_appointment_edit_delete_permissions",
+      "breakpoints": true
     }
   ]
 }

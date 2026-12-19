@@ -43,8 +43,12 @@ type AppointmentDaySectionProps = {
   isLoading: boolean;
   isFetching: boolean;
   onPageChange: (page: number) => void;
+  /** Omitted without `appointment:update`. */
+  onEdit?: (appointment: Appointment) => void;
   /** Omitted without `appointment:cancel`. */
   onCancel?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`. */
+  onDelete?: (appointment: Appointment) => void;
   canReschedule: boolean;
 };
 
@@ -64,7 +68,9 @@ export function AppointmentDaySection({
   isLoading,
   isFetching,
   onPageChange,
+  onEdit,
   onCancel,
+  onDelete,
   canReschedule,
 }: AppointmentDaySectionProps) {
   const Icon = kind === 'today' ? CiCalendar : CiCalendarDate;
@@ -101,7 +107,9 @@ export function AppointmentDaySection({
             pageSize={pageSize}
             isFetching={isFetching}
             onPageChange={onPageChange}
+            onEdit={onEdit}
             onCancel={onCancel}
+            onDelete={onDelete}
             canReschedule={canReschedule}
           />
         ) : (

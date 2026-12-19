@@ -141,14 +141,16 @@ const provisionalPatientSchema = z
     }
   });
 
+const remarksSchema = z
+  .string()
+  .trim()
+  .max(1000, 'Remarks must be at most 1000 characters')
+  .transform((remarks) => (remarks === '' ? undefined : remarks))
+  .optional();
+
 const commonAppointmentShape = {
   slotDate: slotDateSchema,
-  remarks: z
-    .string()
-    .trim()
-    .max(1000, 'Remarks must be at most 1000 characters')
-    .transform((remarks) => (remarks === '' ? undefined : remarks))
-    .optional(),
+  remarks: remarksSchema,
 };
 
 const createConsultationAppointmentSchema = z
@@ -308,6 +310,33 @@ export const cancelAppointmentSchema = z
   })
   .strict();
 
+const updateConsultationAppointmentSchema = z
+  .object({
+    bookingPath: z.literal('CONSULTATION'),
+    remarks: remarksSchema,
+    appointmentModeId: positiveIdSchema('Appointment mode ID'),
+    appointmentTypeId: positiveIdSchema('Appointment type ID'),
+    appointmentReasonId: positiveIdSchema('Appointment reason ID'),
+  })
+  .strict();
+
+const updateProcedureAppointmentSchema = z
+  .object({
+    bookingPath: z.literal('PROCEDURE'),
+    remarks: remarksSchema,
+    roomId: positiveIdSchema('Room ID'),
+    // Null means N/A. It must be sent, so a forgotten field never unassigns the Doctor.
+    doctorId: positiveIdSchema('Doctor ID').nullable(),
+  })
+  .strict();
+
+// The booking details that are not part of the schedule. The date, time, DoctorSlots and a
+// Consultation's Doctor change through Appointment Rescheduling instead.
+export const updateAppointmentSchema = z.discriminatedUnion('bookingPath', [
+  updateConsultationAppointmentSchema,
+  updateProcedureAppointmentSchema,
+]);
+
 export const createAppointmentSchema = z
   .discriminatedUnion('bookingPath', [
     createConsultationAppointmentSchema,
@@ -387,8 +416,13 @@ export const therapistDayScheduleSchema = z.object({
 
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type CancelAppointmentInput = z.infer<typeof cancelAppointmentSchema>;
+export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;
 export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
 export type ValidatedCancelAppointmentData = CancelAppointmentInput & {
+  id: number;
+  tenantId: string;
+};
+export type ValidatedUpdateAppointmentData = UpdateAppointmentInput & {
   id: number;
   tenantId: string;
 };

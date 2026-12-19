@@ -1,8 +1,8 @@
 'use client';
 
-import { brandLogos } from '@/components/brand/brand-config';
+import { getAppBrand } from '@/components/brand/brand-config';
 import { useBrandLogoVariant } from '@/components/brand/brand-provider';
-import { LogoMark } from '@/components/brand/logo';
+import { AppLogoMark } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
@@ -26,21 +26,20 @@ function AppSplashFrame({ fading, children }: { fading: boolean; children: React
 }
 
 function AppSplashBrand({ pulse }: { pulse: boolean }) {
-  const variant = useBrandLogoVariant();
-  const brand = variant === 'none' ? null : brandLogos[variant];
+  const brand = getAppBrand(useBrandLogoVariant());
 
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      <LogoMark
+      <AppLogoMark
         className={cn('size-12 rounded-xl', pulse && 'animate-pulse motion-reduce:animate-none')}
       />
       <div className="grid gap-0.5">
         <span className="font-heading text-lg leading-none font-semibold tracking-tight">
           {brand?.name ?? 'Medical EMR'}
         </span>
-        <span className="text-muted-foreground text-xs">
-          {brand?.subtitle ?? 'Redsky Consultancy'}
-        </span>
+        {brand?.subtitle ? (
+          <span className="text-muted-foreground text-xs">{brand.subtitle}</span>
+        ) : null}
       </div>
     </div>
   );

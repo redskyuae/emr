@@ -2,7 +2,11 @@ import Link from 'next/link';
 import Image from 'next/image';
 
 import { getSession } from '@/app/api/lib/utils/auth-helpers';
-import { brandLogos, getConfiguredBrandLogoVariant } from '@/components/brand/brand-config';
+import {
+  ayurCodexBrand,
+  getAppBrand,
+  getConfiguredBrandLogoVariant,
+} from '@/components/brand/brand-config';
 import { Logo } from '@/components/brand/logo';
 import { ExistingSessionGate } from '@/components/auth/existing-session-gate';
 import { ReactNode } from 'react';
@@ -11,8 +15,8 @@ import { SquigglyText } from './_components/squiggly-text';
 
 export default async function AuthLayout({ children }: { children: ReactNode }) {
   const session = await getSession();
-  const logoVariant = getConfiguredBrandLogoVariant();
-  const brand = logoVariant === 'none' ? null : brandLogos[logoVariant];
+  const brand = getAppBrand(getConfiguredBrandLogoVariant());
+  const isAyurCodex = brand === ayurCodexBrand;
   const { showBackToSiteLink } = getAuthLinkFlags();
   const logoHref = showBackToSiteLink ? '/site' : '/login';
 
@@ -26,8 +30,16 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
       {/* Neutral black scrim + white text, independent of theme, so any photo stays legible. */}
       <div className="relative hidden overflow-hidden bg-neutral-950 text-white lg:flex">
         <Image
-          src="/brand/dhathri-ayurvedic-care.jpg"
-          alt="A welcoming Ayurvedic care room with a wooden treatment table and botanical surroundings"
+          src={
+            isAyurCodex
+              ? '/brand/Ayur-Codex-EMR-background.jpg'
+              : '/brand/dhathri-ayurvedic-care.jpg'
+          }
+          alt={
+            isAyurCodex
+              ? 'A bright consulting room with a laptop showing appointments, a stethoscope and a clipboard on the desk'
+              : 'A welcoming care room with a wooden treatment table and botanical surroundings'
+          }
           fill
           priority
           sizes="(min-width: 1024px) 50vw, 100vw"
@@ -39,18 +51,23 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
         />
 
         <div className="relative flex w-full flex-col justify-between gap-16 p-10 xl:p-12">
-          <Logo href={logoHref} inverted className="text-white" />
+          <Logo
+            href={logoHref}
+            size={isAyurCodex ? 'lg' : 'default'}
+            inverted
+            className="text-white"
+          />
 
           <div className="max-w-lg space-y-4 pb-4">
-            <p className="text-sm font-semibold tracking-widest text-white/80 uppercase">
-              {brand?.wordmarkAlt ?? 'Ayurvedic hospital care'}
+            <p className="text-sm font-semibold tracking-widest text-white uppercase">
+              {brand?.wordmarkAlt ?? 'Hospital care'}
             </p>
             <h2 className="font-heading text-4xl leading-tight font-semibold text-balance xl:text-5xl">
-              <SquigglyText>Care rooted in Ayurveda.</SquigglyText>
+              <SquigglyText>Smarter Healthcare, Better Care.</SquigglyText>
             </h2>
             <p className="max-w-md text-base leading-relaxed text-white/90">
-              A calm, welcoming setting for Ayurvedic consultations, traditional therapies, and
-              thoughtful ongoing care.
+              A connected healthcare platform for managing patients, appointments, clinical
+              workflows, and hospital operations efficiently.
             </p>
           </div>
         </div>
@@ -76,6 +93,11 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
         <div className="flex flex-1 items-center justify-center px-6 pb-16">
           <div className="w-full max-w-sm">{children}</div>
         </div>
+        {isAyurCodex ? (
+          <p className="text-muted-foreground px-6 pb-6 text-center text-xs">
+            © 2026 CODEX. All rights reserved.
+          </p>
+        ) : null}
       </div>
     </div>
   );
