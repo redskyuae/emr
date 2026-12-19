@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { CiCalendarDate, CiCircleRemove, CiPhone, CiUser } from 'react-icons/ci';
+import { CiCalendarDate, CiCircleRemove, CiEdit, CiPhone, CiTrash, CiUser } from 'react-icons/ci';
 import { PiDotsThreeLight, PiPlusLight } from 'react-icons/pi';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
@@ -11,6 +11,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -20,7 +21,7 @@ import {
   tableHeadRowClass,
 } from '@/components/ui/table-styles';
 import { cn } from '@/lib/utils';
-import { canCancelAppointment } from '../_utils/appointment-cancellation';
+import { canChangeAppointment } from '../_utils/appointment-eligibility';
 import { appointmentStatusVariant } from '../_utils/appointment-status';
 
 function formatSlotRange(appointment: Appointment) {
@@ -50,7 +51,9 @@ export function AppointmentsTable({
   pageSize,
   isFetching,
   onPageChange,
+  onEdit,
   onCancel,
+  onDelete,
   canReschedule,
   label = 'Appointments',
 }: {
@@ -61,8 +64,12 @@ export function AppointmentsTable({
   pageSize: number;
   isFetching: boolean;
   onPageChange: (page: number) => void;
+  /** Omitted without `appointment:update`, which hides Edit. */
+  onEdit?: (appointment: Appointment) => void;
   /** Omitted without `appointment:cancel`, which hides Cancel Appointment. */
   onCancel?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`, which hides Delete. */
+  onDelete?: (appointment: Appointment) => void;
   /** The user holds `appointment:reschedule`; without it Reschedule is hidden. */
   canReschedule: boolean;
   label?: string;
@@ -86,10 +93,7 @@ export function AppointmentsTable({
           </thead>
           <tbody>
             {appointments.map((appointment) => {
-              const reschedulable =
-                appointment.appointmentStatus.category === 'scheduled' ||
-                appointment.appointmentStatus.category === 'confirmed';
-              const cancellable = canCancelAppointment(appointment.appointmentStatus.category);
+              const changeable = canChangeAppointment(appointment.appointmentStatus.category);
 
               return (
                 <tr key={appointment.id} className="hover:bg-muted/50 border-b last:border-b-0">
@@ -153,7 +157,16 @@ export function AppointmentsTable({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {!canReschedule ? null : reschedulable ? (
+                        {onEdit ? (
+                          <DropdownMenuItem
+                            disabled={!changeable}
+                            onSelect={() => onEdit(appointment)}
+                          >
+                            <CiEdit className="size-4" />
+                            Edit
+                          </DropdownMenuItem>
+                        ) : null}
+                        {!canReschedule ? null : changeable ? (
                           <DropdownMenuItem asChild>
                             <Link href={`/appointments/${appointment.id}/reschedule`}>
                               <CiCalendarDate className="size-4" />
@@ -168,7 +181,7 @@ export function AppointmentsTable({
                         )}
                         {onCancel ? (
                           <DropdownMenuItem
-                            disabled={!cancellable}
+                            disabled={!changeable}
                             className="text-destructive focus:text-destructive"
                             onSelect={() => onCancel(appointment)}
                           >
@@ -188,6 +201,19 @@ export function AppointmentsTable({
                             Create Visit
                           </Link>
                         </DropdownMenuItem>
+                        {onDelete ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              disabled={!changeable}
+                              className="text-destructive focus:text-destructive"
+                              onSelect={() => onDelete(appointment)}
+                            >
+                              <CiTrash className="size-4" />
+                              Delete
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </td>

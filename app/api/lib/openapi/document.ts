@@ -1041,6 +1041,21 @@ const rescheduleProcedureAppointmentRequestExample = {
   endTime: '12:15',
 };
 
+const updateConsultationAppointmentRequestExample = {
+  bookingPath: 'CONSULTATION',
+  appointmentModeId: 1,
+  appointmentTypeId: 2,
+  appointmentReasonId: 3,
+  remarks: 'Patient will bring earlier blood reports.',
+};
+
+const updateProcedureAppointmentRequestExample = {
+  bookingPath: 'PROCEDURE',
+  roomId: 7,
+  doctorId: null,
+  remarks: 'Ground-floor Room requested.',
+};
+
 const cancelAppointmentRequestExample = {
   appointmentCancelledReasonId: 5,
 };
@@ -9959,6 +9974,148 @@ export const openApiDocument = {
           '500': responseRef('InternalServerError'),
         },
       },
+      put: {
+        tags: ['Appointment'],
+        summary: 'Update Appointment',
+        description:
+          'Replaces the booking details of a Scheduled or Confirmed Appointment in the active Tenant. A Consultation accepts its AppointmentMode, AppointmentType, AppointmentReason, and remarks; a Procedure accepts its Room, Doctor, and remarks. Omitted or empty remarks are cleared, and a null doctorId leaves a Procedure without a Doctor. The Booking Number, Patient, status, and schedule are unchanged: use Reschedule Appointment to change the date, time, or a Consultation Doctor. References that are not changed are kept even if they were since removed or deactivated. The tenantId is resolved from the active authenticated Session. Requires `appointment:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Appointment')],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: schemaRef('UpdateAppointmentRequest'),
+              examples: {
+                consultation: {
+                  summary: 'Correct the details of a Consultation',
+                  value: updateConsultationAppointmentRequestExample,
+                },
+                procedure: {
+                  summary: 'Change the Room of a Procedure and leave it without a Doctor',
+                  value: updateProcedureAppointmentRequestExample,
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Appointment updated.',
+            content: jsonContent(dataEnvelopeSchema('Appointment'), { data: appointmentExample }),
+          },
+          '400': {
+            description: 'The request or identifier is invalid, or the body is not valid JSON.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  missingMode: {
+                    summary: 'Missing AppointmentMode',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Appointment mode ID is required'],
+                    },
+                  },
+                  invalidJson: {
+                    summary: 'Invalid JSON',
+                    value: { message: 'Request body must be valid JSON' },
+                  },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:update'),
+          '404': {
+            description: 'No such Appointment exists in the active Tenant.',
+            content: jsonContent(schemaRef('NotFoundError'), {
+              message: 'Appointment not found',
+              errors: ['Appointment 101 was not found.'],
+            }),
+          },
+          '409': {
+            description:
+              'The Appointment is not Scheduled or Confirmed, the Booking Path differs, a changed reference is unavailable, or the Room is booked for an overlapping Procedure.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  ineligibleStatus: {
+                    value: {
+                      message: 'Only Scheduled or Confirmed Appointments can be edited.',
+                      errors: ['Only Scheduled or Confirmed Appointments can be edited.'],
+                    },
+                  },
+                  roomBooked: {
+                    value: {
+                      message: 'The selected Room is already booked for this time.',
+                      errors: ['The selected Room is already booked for this time.'],
+                    },
+                  },
+                  invalidReference: {
+                    value: {
+                      message: 'Appointment mode 99 is Invalid.',
+                      errors: ['Appointment mode 99 is Invalid.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      delete: {
+        tags: ['Appointment'],
+        summary: 'Delete Appointment',
+        description:
+          'Soft-deletes a Scheduled or Confirmed Appointment booked by mistake in the active Tenant. It leaves every list, export, and the Patient Timeline, and its DoctorSlots or Patient Treatment Plan Session are released atomically. Its Booking Number is never reused. An Appointment with a Visit, including a cancelled one, cannot be deleted; use Cancel Appointment to keep a record of why an Appointment did not happen. The tenantId is resolved from the active authenticated Session. Requires `appointment:delete`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Appointment')],
+        responses: {
+          '204': { description: 'Appointment deleted.' },
+          '400': {
+            description: 'The Appointment identifier was not a positive integer.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Validation failed',
+              errors: ['Appointment abc is Invalid.'],
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:delete'),
+          '404': {
+            description: 'No such Appointment exists in the active Tenant.',
+            content: jsonContent(schemaRef('NotFoundError'), {
+              message: 'Appointment not found',
+              errors: ['Appointment 101 was not found.'],
+            }),
+          },
+          '409': {
+            description: 'The Appointment is not Scheduled or Confirmed, or it has a Visit.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  ineligibleStatus: {
+                    value: {
+                      message: 'Only Scheduled or Confirmed Appointments can be deleted.',
+                      errors: ['Only Scheduled or Confirmed Appointments can be deleted.'],
+                    },
+                  },
+                  hasVisit: {
+                    value: {
+                      message: 'An Appointment with a Visit cannot be deleted. Cancel it instead.',
+                      errors: ['An Appointment with a Visit cannot be deleted. Cancel it instead.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
+        },
+      },
     },
     '/api/v1/appointments/{id}/reschedule': {
       post: {
@@ -14395,6 +14552,58 @@ export const openApiDocument = {
           mapping: {
             CONSULTATION: '#/components/schemas/RescheduleConsultationAppointmentRequest',
             PROCEDURE: '#/components/schemas/RescheduleProcedureAppointmentRequest',
+          },
+        },
+      },
+      UpdateAppointmentRequest: {
+        oneOf: [
+          schemaRef('UpdateConsultationAppointmentRequest'),
+          schemaRef('UpdateProcedureAppointmentRequest'),
+        ],
+        discriminator: {
+          propertyName: 'bookingPath',
+          mapping: {
+            CONSULTATION: '#/components/schemas/UpdateConsultationAppointmentRequest',
+            PROCEDURE: '#/components/schemas/UpdateProcedureAppointmentRequest',
+          },
+        },
+      },
+      UpdateConsultationAppointmentRequest: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['bookingPath', 'appointmentModeId', 'appointmentTypeId', 'appointmentReasonId'],
+        properties: {
+          bookingPath: { type: 'string', enum: ['CONSULTATION'] },
+          appointmentModeId: { type: 'integer', minimum: 1 },
+          appointmentTypeId: { type: 'integer', minimum: 1 },
+          appointmentReasonId: { type: 'integer', minimum: 1 },
+          remarks: {
+            type: 'string',
+            maxLength: 1000,
+            description: 'Omitted or empty remarks are cleared.',
+          },
+        },
+      },
+      UpdateProcedureAppointmentRequest: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['bookingPath', 'roomId', 'doctorId'],
+        properties: {
+          bookingPath: { type: 'string', enum: ['PROCEDURE'] },
+          roomId: {
+            type: 'integer',
+            minimum: 1,
+            description: 'A changed Room must be available and free for the Procedure time.',
+          },
+          doctorId: {
+            type: ['integer', 'null'],
+            minimum: 1,
+            description: 'Active Doctor identifier, or null for no Doctor.',
+          },
+          remarks: {
+            type: 'string',
+            maxLength: 1000,
+            description: 'Omitted or empty remarks are cleared.',
           },
         },
       },

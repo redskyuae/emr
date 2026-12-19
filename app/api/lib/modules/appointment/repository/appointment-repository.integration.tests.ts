@@ -33,6 +33,7 @@ import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
+import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { visitRepository } from '../../visit/repository/visit-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
@@ -1547,6 +1548,250 @@ describe('Appointment repository', () => {
       success: false,
       outcome: 'potential-patient-match',
       patientMatches: [{ id: fixtures.patient.id, firstName: 'Asha', lastName: 'Rao' }],
+    });
+  });
+
+  describe('updateAppointment', () => {
+    async function createProcedure(
+      fixtures: Awaited<ReturnType<typeof createFixtures>>,
+      patientId = fixtures.patient.id
+    ) {
+      const plan = await createExistingPlan(fixtures, patientId);
+      const created = await appointmentRepository.createAppointment(
+        procedureData(fixtures, plan, { patientId })
+      );
+      if (!created.success) throw new Error('procedure creation failed');
+      return created.data;
+    }
+
+    async function createRoom(
+      fixtures: Awaited<ReturnType<typeof createFixtures>>,
+      roomNumber: string
+    ) {
+      const [existing] = await db
+        .select({ roomTypeId: roomTable.roomTypeId })
+        .from(roomTable)
+        .where(eq(roomTable.id, fixtures.roomId));
+      const [room] = await db
+        .insert(roomTable)
+        .values({ tenantId: fixtures.tenantId, roomTypeId: existing.roomTypeId, roomNumber })
+        .returning({ id: roomTable.id });
+      return room.id;
+    }
+
+    it('should change Consultation details and keep the schedule, slots, and status', async () => {
+      const fixtures = await createFixtures();
+      const created = await appointmentRepository.createAppointment(
+        appointmentData(fixtures, { remarks: 'First note' })
+      );
+      if (!created.success) throw new Error('appointment creation failed');
+      const [videoMode] = await db
+        .insert(appointmentModeTable)
+        .values({ tenantId: fixtures.tenantId, name: 'Video', code: 'VID' })
+        .returning({ id: appointmentModeTable.id });
+
+      const result = await appointmentRepository.updateAppointment({
+        id: created.data.id,
+        tenantId: fixtures.tenantId,
+        bookingPath: 'CONSULTATION',
+        appointmentModeId: videoMode.id,
+        appointmentTypeId: fixtures.type.id,
+        appointmentReasonId: fixtures.reason.id,
+        remarks: undefined,
+      });
+
+      expect(result).toEqual({
+        success: true,
+        data: {
+          ...created.data,
+          remarks: null,
+          appointmentMode: { id: videoMode.id, name: 'Video', code: 'VID' },
+        },
+      });
+    });
+
+    it('should move a Procedure to a free Room and remove its Doctor', async () => {
+      const fixtures = await createFixtures();
+      const procedure = await createProcedure(fixtures);
+      const roomId = await createRoom(fixtures, 'FREE');
+
+      await expect(
+        appointmentRepository.updateAppointment({
+          id: procedure.id,
+          tenantId: fixtures.tenantId,
+          bookingPath: 'PROCEDURE',
+          roomId,
+          doctorId: null,
+          remarks: 'Ground floor',
+        })
+      ).resolves.toMatchObject({
+        success: true,
+        data: {
+          roomId,
+          doctor: null,
+          remarks: 'Ground floor',
+          startTime: procedure.startTime,
+          therapist: { id: fixtures.therapistId },
+        },
+      });
+    });
+
+    it('should reject a Room booked for an overlapping Procedure', async () => {
+      const fixtures = await createFixtures();
+      const procedure = await createProcedure(fixtures);
+      const bookedRoomId = await createRoom(fixtures, 'BOOKED');
+      const otherPatient = await createAdditionalPatient(fixtures);
+      await db.insert(appointmentTable).values({
+        tenantId: fixtures.tenantId,
+        bookingPath: 'PROCEDURE',
+        bookingNumber: 'APT-OVERLAP',
+        patientId: otherPatient.id,
+        roomId: bookedRoomId,
+        slotDate: '2099-12-31',
+        startTime: '10:30',
+        endTime: '11:30',
+        appointmentStatusId: fixtures.scheduledStatus.id,
+      });
+
+      await expect(
+        appointmentRepository.updateAppointment({
+          id: procedure.id,
+          tenantId: fixtures.tenantId,
+          bookingPath: 'PROCEDURE',
+          roomId: bookedRoomId,
+          doctorId: null,
+        })
+      ).resolves.toEqual({ success: false, outcome: 'room-unavailable' });
+      await expect(
+        appointmentRepository.getAppointmentById(procedure.id, fixtures.tenantId)
+      ).resolves.toMatchObject({ roomId: fixtures.roomId });
+    });
+
+    it('should not update another Tenant, another Booking Path, or a cancelled Appointment', async () => {
+      const fixtures = await createFixtures();
+      const otherTenant = await createFixtures();
+      const procedure = await createProcedure(fixtures);
+      const data = {
+        id: procedure.id,
+        tenantId: fixtures.tenantId,
+        bookingPath: 'PROCEDURE' as const,
+        roomId: fixtures.roomId,
+        doctorId: null,
+        remarks: 'Should not be saved',
+      };
+
+      await expect(
+        appointmentRepository.updateAppointment({ ...data, tenantId: otherTenant.tenantId })
+      ).resolves.toEqual({ success: false, outcome: 'not-found' });
+      await expect(
+        appointmentRepository.updateAppointment({
+          id: procedure.id,
+          tenantId: fixtures.tenantId,
+          bookingPath: 'CONSULTATION',
+          appointmentModeId: fixtures.mode.id,
+          appointmentTypeId: fixtures.type.id,
+          appointmentReasonId: fixtures.reason.id,
+        })
+      ).resolves.toEqual({ success: false, outcome: 'booking-path-mismatch' });
+
+      await db
+        .update(appointmentTable)
+        .set({ appointmentStatusId: fixtures.cancelledStatus.id })
+        .where(eq(appointmentTable.id, procedure.id));
+      await expect(appointmentRepository.updateAppointment(data)).resolves.toEqual({
+        success: false,
+        outcome: 'ineligible',
+      });
+      await expect(
+        appointmentRepository.getAppointmentById(procedure.id, fixtures.tenantId)
+      ).resolves.toMatchObject({ remarks: null });
+    });
+  });
+
+  describe('deleteAppointment', () => {
+    it('should hide a deleted Consultation and release its Doctor slots for booking', async () => {
+      const fixtures = await createFixtures();
+      const created = await appointmentRepository.createAppointment(appointmentData(fixtures));
+      if (!created.success) throw new Error('appointment creation failed');
+
+      await expect(
+        appointmentRepository.deleteAppointment(created.data.id, fixtures.tenantId)
+      ).resolves.toEqual({ success: true, data: { id: created.data.id } });
+
+      await expect(
+        appointmentRepository.getAppointmentById(created.data.id, fixtures.tenantId)
+      ).resolves.toBeUndefined();
+      await expect(
+        appointmentRepository.getAppointments({ tenantId: fixtures.tenantId })
+      ).resolves.toEqual({ total: 0, data: [] });
+      const [row] = await db
+        .select({ isDeleted: appointmentTable.isDeleted, deletedOn: appointmentTable.deletedOn })
+        .from(appointmentTable)
+        .where(eq(appointmentTable.id, created.data.id));
+      expect(row).toEqual({ isDeleted: true, deletedOn: expect.any(Date) });
+
+      const rebooked = await appointmentRepository.createAppointment(appointmentData(fixtures));
+      expect(rebooked).toMatchObject({ success: true });
+      if (!rebooked.success) return;
+      // A Booking Number is never reused, even after its Appointment is removed.
+      expect(rebooked.data.bookingNumber).not.toBe(created.data.bookingNumber);
+    });
+
+    it('should release the Patient Treatment Plan Session of a deleted Procedure', async () => {
+      const fixtures = await createFixtures();
+      const plan = await createExistingPlan(fixtures);
+      const created = await appointmentRepository.createAppointment(procedureData(fixtures, plan));
+      if (!created.success) throw new Error('procedure creation failed');
+
+      await appointmentRepository.deleteAppointment(created.data.id, fixtures.tenantId);
+
+      await expect(
+        appointmentRepository.createAppointment(procedureData(fixtures, plan))
+      ).resolves.toMatchObject({ success: true });
+    });
+
+    it('should not delete another Tenant or a cancelled Appointment', async () => {
+      const fixtures = await createFixtures();
+      const otherTenant = await createFixtures();
+      const created = await appointmentRepository.createAppointment(appointmentData(fixtures));
+      if (!created.success) throw new Error('appointment creation failed');
+
+      await expect(
+        appointmentRepository.deleteAppointment(created.data.id, otherTenant.tenantId)
+      ).resolves.toEqual({ success: false, outcome: 'not-found' });
+
+      await appointmentRepository.cancelAppointment({
+        id: created.data.id,
+        tenantId: fixtures.tenantId,
+        appointmentCancelledReasonId: fixtures.cancellationReason.id,
+      });
+      await expect(
+        appointmentRepository.deleteAppointment(created.data.id, fixtures.tenantId)
+      ).resolves.toEqual({ success: false, outcome: 'ineligible' });
+    });
+
+    it('should keep an Appointment whose cancelled Visit returned it to Scheduled', async () => {
+      const fixtures = await createFixtures();
+      const created = await appointmentRepository.createAppointment(appointmentData(fixtures));
+      if (!created.success) throw new Error('appointment creation failed');
+      await db.insert(visitTable).values({
+        tenantId: fixtures.tenantId,
+        visitNumber: 'VST-1001',
+        patientId: fixtures.patient.id,
+        doctorId: fixtures.doctorId,
+        visitTypeId: fixtures.visitType.id,
+        appointmentId: created.data.id,
+        status: 'CANCELLED',
+        visitDate: '2099-12-31',
+        queueToken: 1,
+      });
+
+      await expect(
+        appointmentRepository.deleteAppointment(created.data.id, fixtures.tenantId)
+      ).resolves.toEqual({ success: false, outcome: 'has-visit' });
+      await expect(
+        appointmentRepository.getAppointmentById(created.data.id, fixtures.tenantId)
+      ).resolves.toMatchObject({ slots: [{ slotTime: '09:00' }, { slotTime: '09:15' }] });
     });
   });
 

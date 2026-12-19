@@ -254,6 +254,14 @@ Replacing the Therapist assigned to a future Scheduled or Confirmed Procedure Ap
 
 The irreversible scheduling transition of a Scheduled or Confirmed Appointment to Cancelled while retaining its Booking Number and original scheduling details, recording when and why it was cancelled, and releasing its Appointment Slot Reservations. Once a Patient has Checked In, cancellation belongs to the Visit rather than the Appointment; Completed, Cancelled, and No-show Appointments cannot be cancelled.
 
+## Appointment Editing
+
+Correcting the booking details of a Scheduled or Confirmed Appointment without changing its Booking Number, Patient, scheduled period, or AppointmentStatus. A Consultation Appointment may change its AppointmentMode, AppointmentType, AppointmentReason, and remarks; a Procedure Appointment may change its Room, assigned Doctor, and remarks. Distinct from Appointment Rescheduling, which changes the scheduled period, and from Therapist Reassignment.
+
+## Appointment Deletion
+
+Removing a Scheduled or Confirmed Appointment that was booked by mistake. It disappears from lists and the Patient Timeline and releases its Appointment Slot Reservations or Patient Treatment Plan Session Reservation. An Appointment with a Visit, including a cancelled Visit, cannot be deleted. Distinct from Appointment Cancellation, which keeps the Appointment in history with a reason.
+
 ## Booking Path
 
 The scheduling workflow selected while booking, currently Consultation or Procedure. A Consultation requires a Doctor, DoctorRota, DoctorSlots, AppointmentMode, AppointmentType, and AppointmentReason. A Procedure requires a direct date/time window and may assign an active Doctor or use N/A; that Doctor assignment is independent of scheduling. A Booking Path determines which booking requirements apply but is distinct from VisitType and AppointmentType.
@@ -322,7 +330,7 @@ A Patient-specific planned occurrence within a Patient Treatment Plan. It carrie
 
 ## Patient Treatment Plan Session Reservation
 
-The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again.
+The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling, deleting, or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again.
 
 ## VisitType
 
