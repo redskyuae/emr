@@ -58,6 +58,7 @@ export function resolveBrandLogoVariant(value: string | undefined): BrandLogoVar
   return 'dhathri-ayurvedic';
 }
 
+/** Server only: client components get the variant from `BrandProvider`, not the environment. */
 export function getConfiguredBrandLogoVariant(): BrandLogoVariant {
   return resolveBrandLogoVariant(process.env.LOGIN_LOGO_VARIANT);
 }
