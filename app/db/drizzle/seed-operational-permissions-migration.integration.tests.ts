@@ -49,12 +49,14 @@ describe('0056 operational permissions migration', () => {
     await executeMigration();
     await executeMigration();
 
-    // Later migrations (0085 and others) add these to the same modules.
+    // Later migrations (0085, 0094 and others) add these to the same modules.
     const addedByLaterMigrations = new Set([
       'appointment:reassign-therapist',
       'appointment:cancel',
       'appointment:reschedule',
       'appointment:export',
+      'appointment:update',
+      'appointment:delete',
       'doctor-slot:read',
     ]);
     const expectedPermissionNames = permissionSeedData
