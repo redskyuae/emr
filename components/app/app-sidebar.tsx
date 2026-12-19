@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { PiCaretRightLight } from 'react-icons/pi';
 
-import { hasDoctorRole } from '@/app/lib/auth-route-guards';
+import { hasDoctorRole, isTenantOwner } from '@/app/lib/auth-route-guards';
 import { useCurrentUserQuery } from '@/app/queries/identity-access/useCurrentUser';
 import {
   appNavGroups,
@@ -164,6 +164,8 @@ export function AppSidebar({
   const { data: currentUser, isLoading } = useCurrentUserQuery();
   const brand = getAppBrand(useBrandLogoVariant());
 
+  const isOwner = currentUser ? isTenantOwner(currentUser.membership) : false;
+
   const visibleNavGroups = useMemo(
     () =>
       getVisibleNavGroups(
@@ -172,9 +174,17 @@ export function AppSidebar({
         appointmentsOnly,
         showVisits,
         showDemoPages,
-        hasDoctorRole(currentUser?.roles ?? [])
+        hasDoctorRole(currentUser?.roles ?? []),
+        isOwner
       ),
-    [currentUser?.permissions, currentUser?.roles, appointmentsOnly, showVisits, showDemoPages]
+    [
+      currentUser?.permissions,
+      currentUser?.roles,
+      isOwner,
+      appointmentsOnly,
+      showVisits,
+      showDemoPages,
+    ]
   );
 
   return (

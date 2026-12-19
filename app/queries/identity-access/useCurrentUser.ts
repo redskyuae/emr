@@ -7,6 +7,7 @@ import {
 } from '@/app/lib/auth-route-guards';
 import { ApiError, parseApiError } from '@/app/queries/api-error';
 import type { MeResponse } from '@/app/api/v1/me/types';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 export const currentUserQueryKey = ['current-user'] as const;
 
@@ -84,6 +85,24 @@ export function useHasPermission(permissionName: string) {
   });
 
   return { data: query.data ?? false, isLoading: query.isLoading, isError: query.isError };
+}
+
+function toTenantTimeZone(response: MeResponse) {
+  return response.data.tenant.timeZone;
+}
+
+/**
+ * The Tenant Time Zone: the clock every operational date and time is shown in, whatever the
+ * browser's own time zone. The default stands in only while the Current User loads.
+ */
+export function useTenantTimeZone(): string {
+  const query = useQuery({
+    queryKey: currentUserQueryKey,
+    queryFn: fetchCurrentUser,
+    select: toTenantTimeZone,
+  });
+
+  return query.data ?? DEFAULT_TENANT_TIME_ZONE;
 }
 
 type DoctorScope = { isDoctor: false } | { isDoctor: true; doctorId: number | null };

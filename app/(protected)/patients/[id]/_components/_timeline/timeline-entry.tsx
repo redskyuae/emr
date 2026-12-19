@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import type { IconType } from 'react-icons';
 import { CiCalendar, CiFileOn, CiReceipt, CiStethoscope, CiUser, CiWallet } from 'react-icons/ci';
 import { PiArrowsLeftRightLight, PiBedLight, PiPaperclipLight } from 'react-icons/pi';
@@ -39,6 +40,7 @@ function isUnwoundEvent(event: TimelineEvent) {
 }
 
 export function TimelineEntry({ event, patientId }: { event: TimelineEvent; patientId: number }) {
+  const timeZone = useTenantTimeZone();
   const Icon = SOURCE_ICONS[event.sourceType];
   const href = getTimelineEventHref(event, patientId);
   const title = getTimelineEventTitle(event);
@@ -65,7 +67,7 @@ export function TimelineEntry({ event, patientId }: { event: TimelineEvent; pati
         dateTime={event.occurredAt}
         className="text-muted-foreground shrink-0 text-xs tabular-nums"
       >
-        {formatTimelineTime(event.occurredAt)}
+        {formatTimelineTime(event.occurredAt, timeZone)}
       </time>
     </div>
   );

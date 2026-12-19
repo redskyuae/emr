@@ -5,7 +5,7 @@ import { CiEdit, CiRead, CiUser } from 'react-icons/ci';
 import { PiDotsThreeLight, PiPrinterLight } from 'react-icons/pi';
 
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
-import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
+import { useHasPermission, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -31,8 +31,13 @@ import { PREVIOUS_VISITS_PAGE_SIZE, formatVisitDay } from '../_utils/previous-vi
 import { visitDoctorLabel } from '@/lib/visit-doctor-label';
 import { visitEditHref } from '../_utils/visit-edit-href';
 
-function formatTime(value: Date | string) {
-  return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+// In the Tenant Time Zone, so the time matches the Visit date the server set at check-in.
+function formatTime(value: Date | string, timeZone: string) {
+  return new Date(value).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone,
+  });
 }
 
 function patientName(visit: Visit) {
@@ -87,6 +92,8 @@ function VisitActions({ visit, permissions }: { visit: Visit; permissions: EditP
 }
 
 function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: EditPermissions }) {
+  const timeZone = useTenantTimeZone();
+
   return (
     <ul className="divide-y md:hidden" aria-label="Previous Visits">
       {visits.map((visit) => {
@@ -111,7 +118,7 @@ function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: Edi
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground font-mono text-xs">
-                {formatVisitDay(visit.visitDate)} · {formatTime(visit.checkedInAt)}
+                {formatVisitDay(visit.visitDate)} · {formatTime(visit.checkedInAt, timeZone)}
               </span>
               <VisitActions visit={visit} permissions={permissions} />
             </div>
@@ -123,6 +130,8 @@ function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: Edi
 }
 
 function VisitTable({ visits, permissions }: { visits: Visit[]; permissions: EditPermissions }) {
+  const timeZone = useTenantTimeZone();
+
   return (
     <div className="hidden md:block">
       <Table className="min-w-[960px]">
@@ -146,7 +155,7 @@ function VisitTable({ visits, permissions }: { visits: Visit[]; permissions: Edi
                 <TableCell className="pl-4">
                   <p className="font-medium">{formatVisitDay(visit.visitDate)}</p>
                   <p className="text-muted-foreground font-mono text-xs">
-                    Checked in {formatTime(visit.checkedInAt)}
+                    Checked in {formatTime(visit.checkedInAt, timeZone)}
                   </p>
                 </TableCell>
                 <TableCell>

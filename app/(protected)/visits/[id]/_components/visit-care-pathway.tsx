@@ -1,6 +1,7 @@
 'use client';
 
 import type { ClinicalNote } from '@/app/api/lib/modules/clinical-note/schemas/clinical-note-schema';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 import type { InvoiceListItem } from '@/app/api/lib/modules/invoice/schemas/invoice-schema';
 import type { PatientChart } from '@/app/api/lib/modules/patient-chart/schemas/patient-chart-schema';
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
@@ -88,7 +89,7 @@ export function VisitCarePathway({
   const documentsQuery = useVisitDocumentsQuery(visit.id, { enabled: canReadDocuments });
   const { data: currentUser } = useCurrentUserQuery();
   // Same fallback as the other Tenant-time pages, so times never show in the browser's zone.
-  const timeZone = currentUser?.tenant.timeZone ?? 'Asia/Kolkata';
+  const timeZone = currentUser?.tenant.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
   const { data: canAssignPlan } = useHasPermission('patient-treatment-plan:assign');
   const { data: canReadPlan } = useHasPermission('patient-treatment-plan:read');
   const { data: canStartPlanSession } = useHasPermission('patient-treatment-plan:start');

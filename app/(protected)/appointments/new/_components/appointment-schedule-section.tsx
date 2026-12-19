@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { format, startOfDay } from 'date-fns';
+import { format } from 'date-fns';
 import { CiCalendarDate } from 'react-icons/ci';
 import { PiArrowsClockwiseLight, PiCheckLight, PiCircleNotchLight } from 'react-icons/pi';
 import { Controller, useFormState, type Control } from 'react-hook-form';
@@ -16,6 +16,8 @@ import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
+import { tenantTodayStart } from '../../_utils/appointment-date';
 
 import type { DoctorRotaOption } from '@/app/queries/appointments/useDoctorSlots';
 import type { BookAppointmentFormValues } from '../_utils/book-appointment-form-schema';
@@ -32,7 +34,6 @@ export function AppointmentScheduleSection({
   endTime,
   selectedRotaId,
   recommendedDuration,
-  timeZoneLabel = 'GST',
   isLoading,
   error,
   canViewDoctorSlots,
@@ -50,7 +51,6 @@ export function AppointmentScheduleSection({
   endTime: string;
   selectedRotaId: string;
   recommendedDuration: number;
-  timeZoneLabel?: string;
   isLoading: boolean;
   error: string | null;
   /** Without `doctor-slot:read` no Doctor Slots are requested and no time can be picked. */
@@ -64,6 +64,7 @@ export function AppointmentScheduleSection({
   const canChooseTime = Boolean(doctorId && slotDate && selectedRotaId && rota);
   const timeOptions = rota?.slots ?? [];
   const duration = getDurationMinutes(startTime, endTime);
+  const timeZone = useTenantTimeZone();
   const scheduleOptions = rota
     ? getRotaScheduleOptions(rota, startTime)
     : { startTimes: [], endTimes: [], availableDurations: [] };
@@ -119,7 +120,9 @@ export function AppointmentScheduleSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold">Appointment time</h3>
-              <p className="text-muted-foreground text-xs">All times shown in {timeZoneLabel}.</p>
+              <p className="text-muted-foreground text-xs">
+                All times shown in the Tenant time zone, {timeZone}.
+              </p>
             </div>
             {canChooseTime ? (
               <BookingStatusBadge tone="success">
@@ -234,7 +237,7 @@ function DateField({
   onChange: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const today = startOfDay(new Date());
+  const today = tenantTodayStart(useTenantTimeZone());
   return (
     <Controller
       control={control}

@@ -2,7 +2,7 @@
 // hard by unit tests for same-day, transfer-day, month-boundary and TZ-midnight
 // edges. Callers resolve the Tenant's configured Time Zone (ADR 0026) and pass
 // it in; this default only covers callers/tests that don't.
-export const DEFAULT_TENANT_TIME_ZONE = 'Asia/Kolkata';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 export type OccupancyTransfer = {
   fromBedId: number;
