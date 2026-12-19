@@ -77,7 +77,7 @@ function metadataEntries(metadata: Record<string, unknown>) {
 }
 
 /**
- * Everything recorded for one Audit Event, shown in place under its row: who, what and where on
+ * Everything recorded for one Audit Event, shown in place below its row: who, what and where on
  * the left, and every change field plus the event's context on the right. Below `lg` the two
  * halves stack.
  */
