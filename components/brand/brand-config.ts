@@ -22,17 +22,17 @@ export const brandLogos = {
 } as const;
 
 export const ayurCodexBrand = {
-  name: 'AYUR CODEX',
+  name: 'CODEX',
   subtitle: null,
-  markSrc: '/brand/ayur-codex-mark.png',
-  wordmarkAlt: 'AYUR CODEX',
-  wordmarkSrc: '/brand/ayur-codex-transparent.png',
-  wordmarkWidth: 2934,
-  wordmarkHeight: 1103,
+  markSrc: '/brand/codex-mark.png',
+  wordmarkAlt: 'CODEX',
+  wordmarkSrc: '/brand/codex-transparent.png',
+  wordmarkWidth: 1906,
+  wordmarkHeight: 714,
 } as const;
 
 /**
- * The product brand on app chrome (sign-in, loading screens, sidebar): AYUR CODEX in place of
+ * The product brand on app chrome (sign-in, loading screens, sidebar): CODEX in place of
  * Dhathri Ayurvedic. Patient documents, letterheads and exports keep `brandLogos`, the hospital's
  * own brand. `null` is the Medical EMR.
  */

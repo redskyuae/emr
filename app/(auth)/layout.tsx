@@ -38,7 +38,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
           alt={
             isAyurCodex
               ? 'A bright consulting room with a laptop showing appointments, a stethoscope and a clipboard on the desk'
-              : 'A welcoming Ayurvedic care room with a wooden treatment table and botanical surroundings'
+              : 'A welcoming care room with a wooden treatment table and botanical surroundings'
           }
           fill
           priority
@@ -60,14 +60,14 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
 
           <div className="max-w-lg space-y-4 pb-4">
             <p className="text-sm font-semibold tracking-widest text-white uppercase">
-              {brand?.wordmarkAlt ?? 'Ayurvedic hospital care'}
+              {brand?.wordmarkAlt ?? 'Hospital care'}
             </p>
             <h2 className="font-heading text-4xl leading-tight font-semibold text-balance xl:text-5xl">
-              <SquigglyText>Care rooted in Ayurveda.</SquigglyText>
+              <SquigglyText>Smarter Healthcare, Better Care.</SquigglyText>
             </h2>
             <p className="max-w-md text-base leading-relaxed text-white/90">
-              A calm, welcoming setting for Ayurvedic consultations, traditional therapies, and
-              thoughtful ongoing care.
+              A connected healthcare platform for managing patients, appointments, clinical
+              workflows, and hospital operations efficiently.
             </p>
           </div>
         </div>
@@ -95,7 +95,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
         </div>
         {isAyurCodex ? (
           <p className="text-muted-foreground px-6 pb-6 text-center text-xs">
-            © 2026 AYUR CODEX. All rights reserved.
+            © 2026 CODEX. All rights reserved.
           </p>
         ) : null}
       </div>
