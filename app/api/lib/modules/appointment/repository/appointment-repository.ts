@@ -42,6 +42,7 @@ import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
+import { visit as visitTable } from '@/app/db/schema/visit';
 import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
 import {
@@ -57,6 +58,7 @@ import type {
   ValidatedCreateAppointmentData,
   ValidatedCancelAppointmentData,
   ValidatedRescheduleAppointmentData,
+  ValidatedUpdateAppointmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
 import {
@@ -826,6 +828,17 @@ export type CancelAppointmentRepositoryResult =
       outcome: 'not-found' | 'ineligible' | 'invalid-reason' | 'cancelled-status-not-configured';
     };
 
+export type UpdateAppointmentRepositoryResult =
+  | { success: true; data: Appointment }
+  | {
+      success: false;
+      outcome: 'not-found' | 'ineligible' | 'booking-path-mismatch' | 'room-unavailable';
+    };
+
+export type DeleteAppointmentRepositoryResult =
+  | { success: true; data: { id: number } }
+  | { success: false; outcome: 'not-found' | 'ineligible' | 'has-visit' };
+
 async function releasePlanSessionReservationForTerminalStatus(
   appointmentId: number,
   tenantId: string,
@@ -1522,10 +1535,172 @@ async function cancelAppointment(
   });
 }
 
+// Locks the row, so an edit or delete cannot commit alongside a Check-in, cancellation or
+// rescheduling of the same Appointment.
+async function lockAppointment(id: number, tenantId: string, tx: Transaction) {
+  const [current] = await tx
+    .select({
+      roomId: appointmentTable.roomId,
+      endTime: appointmentTable.endTime,
+      slotDate: appointmentTable.slotDate,
+      startTime: appointmentTable.startTime,
+      bookingPath: appointmentTable.bookingPath,
+      statusCategory: appointmentStatusTable.category,
+    })
+    .from(appointmentTable)
+    .innerJoin(
+      appointmentStatusTable,
+      and(
+        eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+        eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+      )
+    )
+    .where(
+      and(
+        eq(appointmentTable.id, id),
+        eq(appointmentTable.tenantId, tenantId),
+        eq(appointmentTable.isDeleted, false)
+      )
+    )
+    .for('update')
+    .limit(1);
+
+  return current;
+}
+
+async function updateAppointment(
+  data: ValidatedUpdateAppointmentData
+): Promise<UpdateAppointmentRepositoryResult> {
+  return db.transaction(async (tx) => {
+    const current = await lockAppointment(data.id, data.tenantId, tx);
+
+    if (!current) return { success: false, outcome: 'not-found' };
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+    if (current.bookingPath !== data.bookingPath) {
+      return { success: false, outcome: 'booking-path-mismatch' };
+    }
+
+    if (
+      data.bookingPath === 'PROCEDURE' &&
+      data.roomId !== current.roomId &&
+      current.startTime !== null &&
+      current.endTime !== null
+    ) {
+      await lockProcedureResources(tx, {
+        tenantId: data.tenantId,
+        slotDate: current.slotDate,
+        roomId: data.roomId,
+      });
+      const unavailable = await getUnavailableProcedureResources(
+        {
+          tenantId: data.tenantId,
+          slotDate: current.slotDate,
+          startTime: current.startTime,
+          endTime: current.endTime,
+        },
+        tx,
+        data.id
+      );
+
+      if (unavailable.roomIds.includes(data.roomId)) {
+        return { success: false, outcome: 'room-unavailable' };
+      }
+    }
+
+    await tx
+      .update(appointmentTable)
+      .set({
+        remarks: data.remarks ?? null,
+        modifiedOn: new Date(),
+        ...(data.bookingPath === 'CONSULTATION'
+          ? {
+              appointmentModeId: data.appointmentModeId,
+              appointmentTypeId: data.appointmentTypeId,
+              appointmentReasonId: data.appointmentReasonId,
+            }
+          : { roomId: data.roomId, doctorId: data.doctorId }),
+      })
+      .where(
+        and(
+          eq(appointmentTable.id, data.id),
+          eq(appointmentTable.tenantId, data.tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      );
+
+    const updated = await getAppointmentById(data.id, data.tenantId, tx);
+    if (!updated) throw new Error('Updated Appointment could not be read');
+
+    return { success: true, data: updated };
+  });
+}
+
+async function deleteAppointment(
+  id: number,
+  tenantId: string
+): Promise<DeleteAppointmentRepositoryResult> {
+  return db.transaction(async (tx) => {
+    const current = await lockAppointment(id, tenantId, tx);
+
+    if (!current) return { success: false, outcome: 'not-found' };
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+
+    // Cancelling a Visit returns its Appointment to Scheduled (ADR 0030), but that Visit still
+    // names this booking in its history.
+    const [visit] = await tx
+      .select({ id: visitTable.id })
+      .from(visitTable)
+      .where(
+        and(
+          eq(visitTable.appointmentId, id),
+          eq(visitTable.tenantId, tenantId),
+          eq(visitTable.isDeleted, false)
+        )
+      )
+      .limit(1);
+
+    if (visit) return { success: false, outcome: 'has-visit' };
+
+    const deletedOn = new Date();
+
+    await patientTreatmentPlanRepository.releaseReservationForAppointment(id, tenantId, tx);
+
+    await tx
+      .update(appointmentSlotReservationTable)
+      .set({ isDeleted: true, deletedOn, modifiedOn: deletedOn })
+      .where(
+        and(
+          eq(appointmentSlotReservationTable.appointmentId, id),
+          eq(appointmentSlotReservationTable.tenantId, tenantId),
+          eq(appointmentSlotReservationTable.isDeleted, false)
+        )
+      );
+
+    await tx
+      .update(appointmentTable)
+      .set({ isDeleted: true, deletedOn, modifiedOn: deletedOn })
+      .where(
+        and(
+          eq(appointmentTable.id, id),
+          eq(appointmentTable.tenantId, tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      );
+
+    return { success: true, data: { id } };
+  });
+}
+
 export const appointmentRepository = {
   cancelAppointment,
   getAppointments,
   createAppointment,
+  updateAppointment,
+  deleteAppointment,
   rescheduleAppointment,
   getAppointmentById,
   getReservedSlotTimes,

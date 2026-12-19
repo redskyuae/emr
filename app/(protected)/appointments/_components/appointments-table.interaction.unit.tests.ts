@@ -3,7 +3,7 @@
 import { createElement, type ComponentProps } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { AppointmentsTable } from './appointments-table';
@@ -56,7 +56,9 @@ async function openActions(overrides: Partial<ComponentProps<typeof Appointments
       pageSize: 5,
       isFetching: false,
       onPageChange: () => {},
+      onEdit: () => {},
       onCancel: () => {},
+      onDelete: () => {},
       canReschedule: true,
       ...overrides,
     })
@@ -95,5 +97,43 @@ describe('Appointment list permission-gated actions', () => {
     await openActions({ onCancel: undefined });
 
     expect(screen.queryByRole('menuitem', { name: 'Cancel Appointment' })).toBeNull();
+  });
+
+  it('should pass the Appointment to Edit and Delete', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    await openActions({ onEdit, onDelete });
+
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    expect(onEdit).toHaveBeenCalledWith(appointment);
+
+    await user.click(screen.getByRole('button', { name: 'Actions for APT-1042' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(onDelete).toHaveBeenCalledWith(appointment);
+  });
+
+  it('should hide Edit and Delete without appointment:update and appointment:delete', async () => {
+    await openActions({ onEdit: undefined, onDelete: undefined });
+
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
+  });
+
+  it('should disable every change once the Patient has checked in', async () => {
+    await openActions({
+      appointments: [
+        {
+          ...appointment,
+          appointmentStatus: { id: 4, code: 'CHK', category: 'checked_in', name: 'Checked In' },
+        },
+      ],
+    });
+
+    for (const name of ['Edit', 'Reschedule', 'Cancel Appointment', 'Delete']) {
+      expect(screen.getByRole('menuitem', { name }).getAttribute('aria-disabled'), name).toBe(
+        'true'
+      );
+    }
   });
 });
