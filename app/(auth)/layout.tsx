@@ -30,8 +30,16 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
       {/* Neutral black scrim + white text, independent of theme, so any photo stays legible. */}
       <div className="relative hidden overflow-hidden bg-neutral-950 text-white lg:flex">
         <Image
-          src="/brand/dhathri-ayurvedic-care.jpg"
-          alt="A welcoming Ayurvedic care room with a wooden treatment table and botanical surroundings"
+          src={
+            isAyurCodex
+              ? '/brand/Ayur-Codex-EMR-background.jpg'
+              : '/brand/dhathri-ayurvedic-care.jpg'
+          }
+          alt={
+            isAyurCodex
+              ? 'A bright consulting room with a laptop showing appointments, a stethoscope and a clipboard on the desk'
+              : 'A welcoming Ayurvedic care room with a wooden treatment table and botanical surroundings'
+          }
           fill
           priority
           sizes="(min-width: 1024px) 50vw, 100vw"
@@ -51,7 +59,7 @@ export default async function AuthLayout({ children }: { children: ReactNode }) 
           />
 
           <div className="max-w-lg space-y-4 pb-4">
-            <p className="text-sm font-semibold tracking-widest text-white/80 uppercase">
+            <p className="text-sm font-semibold tracking-widest text-white uppercase">
               {brand?.wordmarkAlt ?? 'Ayurvedic hospital care'}
             </p>
             <h2 className="font-heading text-4xl leading-tight font-semibold text-balance xl:text-5xl">
