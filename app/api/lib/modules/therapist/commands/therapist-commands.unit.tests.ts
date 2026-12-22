@@ -87,6 +87,25 @@ describe('Therapist commands', () => {
     expect(therapistRepo.createTherapist).not.toHaveBeenCalled();
   });
 
+  it('should create the login and Therapist with the Tenant Therapist System Role', async () => {
+    await expect(createTherapistCommand(createInput, 'tenant-1', 'admin-1')).resolves.toEqual({
+      success: true,
+      data: therapist,
+    });
+    expect(roleRepo.getSystemRoleByCode).toHaveBeenCalledWith('tenant-1', 'THERAPIST');
+    expect(createUser).toHaveBeenCalledWith({
+      body: { name: 'Meera Nair', email: 'meera@example.com', password: 'password123' },
+    });
+    expect(therapistRepo.createTherapist).toHaveBeenCalledWith({
+      ...createInput,
+      userId: 'user-4',
+      tenantId: 'tenant-1',
+      roleId: 9,
+      assignedBy: 'admin-1',
+    });
+    expect(staffRepo.deleteAuthUserIfUnprovisioned).not.toHaveBeenCalled();
+  });
+
   it('should map a duplicate auth email to the Staff email conflict', async () => {
     createUser.mockRejectedValue({ body: { code: 'USER_ALREADY_EXISTS' } });
 
@@ -115,6 +134,32 @@ describe('Therapist commands', () => {
     therapistRepo.createTherapist.mockRejectedValue(error);
 
     await expect(createTherapistCommand(createInput, 'tenant-1', 'admin-1')).rejects.toThrow(error);
+  });
+
+  it('should update the Therapist in the Tenant after validation', async () => {
+    await expect(updateTherapistCommand('4', 'tenant-1', { staffCode: 'THR-2' })).resolves.toEqual({
+      success: true,
+      data: therapist,
+    });
+    expect(validateUpdate).toHaveBeenCalledWith('4', { staffCode: 'THR-2' }, 'tenant-1');
+    expect(therapistRepo.updateTherapist).toHaveBeenCalledWith(4, {
+      staffCode: 'THR-2',
+      tenantId: 'tenant-1',
+    });
+  });
+
+  it('should return update validation failure and not write', async () => {
+    const conflict = {
+      success: false as const,
+      status: StatusCodes.CONFLICT,
+      errors: ["Staff code 'THR-2' already exists."],
+    };
+    validateUpdate.mockResolvedValue(conflict);
+
+    await expect(updateTherapistCommand('4', 'tenant-1', { staffCode: 'THR-2' })).resolves.toEqual(
+      conflict
+    );
+    expect(therapistRepo.updateTherapist).not.toHaveBeenCalled();
   });
 
   it('should map update staff code races to conflict', async () => {

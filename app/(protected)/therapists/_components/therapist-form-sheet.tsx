@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { type Path, useForm } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 
@@ -33,29 +33,18 @@ import {
   EMPTY_THERAPIST_FORM_VALUES,
   therapistToFormValues,
 } from '../_utils/therapist-form-values';
+import { getServerErrorField } from '../_utils/therapist-server-errors';
 
 type Props = { open: boolean; therapist: Therapist | null; onClose: () => void };
-
-// Only fields that render a FieldError; any other server message falls back to the form error.
-const FIELD_ERROR_MATCHERS: Array<{ field: Path<TherapistFormValues>; patterns: string[] }> = [
-  { field: 'name', patterns: ['Name '] },
-  { field: 'email', patterns: ['Email ', 'Staff member with this email'] },
-  { field: 'password', patterns: ['Password '] },
-  { field: 'staffCode', patterns: ['Staff code'] },
-  { field: 'registrationNumber', patterns: ['Therapist registration number'] },
-  { field: 'dateOfBirth', patterns: ['Date of birth '] },
-];
 
 function mapServerErrors(form: ReturnType<typeof useForm<TherapistFormValues>>, errors: string[]) {
   const unmapped: string[] = [];
 
   for (const error of errors) {
-    const match = FIELD_ERROR_MATCHERS.find(({ patterns }) =>
-      patterns.some((pattern) => error.includes(pattern))
-    );
+    const field = getServerErrorField(error);
 
-    if (match) {
-      form.setError(match.field, { type: 'server', message: error });
+    if (field) {
+      form.setError(field, { type: 'server', message: error });
     } else {
       unmapped.push(error);
     }
