@@ -1,9 +1,11 @@
 'use client';
 
-import { useMutation, type UseMutationOptions } from '@tanstack/react-query';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 
 import { parseApiError } from '@/app/queries/api-error';
 import type { UploadVisitDocumentResponse } from '@/app/api/v1/visits/documents/types';
+
+const uploadVisitDocumentKey = ['visits', 'documents', 'upload'] as const;
 
 // Uploads one file to Blob and returns its metadata. Persisting the document
 // against a Visit is a separate step (check-in payload or useAddVisitDocument),
@@ -25,11 +27,11 @@ async function uploadVisitDocument(file: File): Promise<UploadVisitDocumentRespo
   return response.json() as Promise<UploadVisitDocumentResponse>;
 }
 
-type UseUploadVisitDocumentOptions = Omit<
-  UseMutationOptions<UploadVisitDocumentResponse, Error, File>,
-  'mutationFn'
->;
+export function useUploadVisitDocument() {
+  return useMutation({ mutationKey: uploadVisitDocumentKey, mutationFn: uploadVisitDocument });
+}
 
-export function useUploadVisitDocument(options?: UseUploadVisitDocumentOptions) {
-  return useMutation({ ...options, mutationFn: uploadVisitDocument });
+/** Whether a Visit document is still uploading, so a Visit is not created without it. */
+export function useIsUploadingVisitDocument() {
+  return useIsMutating({ mutationKey: uploadVisitDocumentKey }) > 0;
 }

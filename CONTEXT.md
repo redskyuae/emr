@@ -202,6 +202,10 @@ The identity document issued by the United Arab Emirates to every citizen and re
 
 A Patient image captured from Emirates ID read integration during Patient Registration. It is read-derived identity evidence, not a general staff-uploaded profile picture, and is cleared when a Patient is registered without an Emirates ID.
 
+## Patient Document
+
+A PDF or image file kept with a Patient, such as an identity scan, an insurance card or an earlier report. It may be uploaded during Patient Registration or added to an existing Patient later, and it is not tied to any Visit. Distinct from an Identity Document, which records the type, number and dates of a passport or similar document rather than a file, and from a Visit Document, which belongs to one Visit.
+
 ## Patient Identification Category
 
 A category recorded during Patient Registration when the Patient does not have a real Emirates ID, describing why registration proceeds with a fallback Emirates ID value. It is distinct from Identity Document type; avoid "Emirates ID Type" for this concept.
@@ -678,7 +682,7 @@ The kind of record a Timeline Event was derived from: Appointment, Visit, Admiss
 
 ## Audit Log
 
-The Tenant's append-only record of who did what to which record, and to which Patient: opening a Patient, a Visit or a Consolidated Patient Report, every Visit lifecycle step and amendment, changes to Clinical Notes, Vital Signs, Visit Diagnoses, Visit Documents, Patients, Invoices, Payments, Roles and Staff, and exports of the Audit Log itself. It is made of Audit Events, stays inside the EMR, and is read and exported only by users holding `audit-log:read` and `audit-log:export`. Distinct from Analytics Events, which leave the system and never carry Patient data, and from Timeline Events, which are derived from a Patient's records and carry no actor.
+The Tenant's append-only record of who did what to which record, and to which Patient: opening a Patient, a Visit or a Consolidated Patient Report, every Visit lifecycle step and amendment, changes to Clinical Notes, Vital Signs, Visit Diagnoses, Visit Documents, Patients, Patient Documents, Invoices, Payments, Roles and Staff, and exports of the Audit Log itself. It is made of Audit Events, stays inside the EMR, and is read and exported only by users holding `audit-log:read` and `audit-log:export`. Distinct from Analytics Events, which leave the system and never carry Patient data, and from Timeline Events, which are derived from a Patient's records and carry no actor.
 
 ## Audit Event
 

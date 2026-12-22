@@ -58,6 +58,7 @@ export const AUDIT_ENTITY_TYPES = [
   'clinical-note',
   'visit-document',
   'visit-diagnosis',
+  'patient-document',
   'consolidated-report',
 ] as const;
 
@@ -77,6 +78,7 @@ export const AUDIT_ENTITY_LABELS: Record<AuditEntityType, string> = {
   'clinical-note': 'Clinical Note',
   'visit-document': 'Visit Document',
   'visit-diagnosis': 'Visit Diagnoses',
+  'patient-document': 'Patient Document',
   'consolidated-report': 'Consolidated Patient Report',
 };
 
@@ -192,6 +194,20 @@ export const AUDIT_ACTIONS = {
     'Status change',
     'update',
     'Reactivated Patient'
+  ),
+  'patient-document.add': define(
+    'Patients',
+    'patient-document',
+    'Create',
+    'create',
+    'Added Patient Document'
+  ),
+  'patient-document.delete': define(
+    'Patients',
+    'patient-document',
+    'Delete',
+    'delete',
+    'Deleted Patient Document'
   ),
   'consolidated-report.view': define(
     'Patients',

@@ -4,9 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { parseApiError } from '@/app/queries/api-error';
 import { patientsBaseKey } from '@/app/queries/patients/usePatients';
-import type { SavePatientRequest, SavePatientResponse } from '@/app/api/v1/patients/types';
+import type { RegisterPatientRequest, SavePatientResponse } from '@/app/api/v1/patients/types';
 
-async function registerPatient(request: SavePatientRequest): Promise<SavePatientResponse> {
+async function registerPatient(request: RegisterPatientRequest): Promise<SavePatientResponse> {
   const response = await fetch('/api/v1/patients', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

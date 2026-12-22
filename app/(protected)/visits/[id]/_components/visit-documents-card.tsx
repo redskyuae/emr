@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { CiFileOn, CiImport, CiTrash } from 'react-icons/ci';
 import { PiFilesDuotone } from 'react-icons/pi';
 import { toast } from 'sonner';
 
@@ -12,10 +11,8 @@ import { useAddVisitDocument } from '@/app/queries/visits/useAddVisitDocument';
 import { useVisitDocumentsQuery } from '@/app/queries/visits/useVisitDocuments';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
-import { Button } from '@/components/ui/button';
+import { DocumentList, DocumentListSkeleton } from '@/components/clinical/document-list';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
-import { formatFileSize } from '../../_utils/format-file-size';
 import { VisitDocumentUploadButton } from '../../_components/visit-document-upload';
 import { DeleteVisitDocumentDialog } from './_modals/delete-visit-document-dialog';
 
@@ -56,18 +53,7 @@ export function VisitDocumentsCard({ visitId, active }: { visitId: number; activ
         ) : (
           <SkeletonCrossfade
             isLoading={documentsQuery.isLoading}
-            skeleton={
-              <ul className="space-y-2" aria-label="Loading Visit documents">
-                {Array.from({ length: 3 }, (_, index) => (
-                  <li key={index} className="flex items-center gap-2 rounded-md border p-2">
-                    <Skeleton className="size-4 shrink-0" />
-                    <Skeleton className="h-4 max-w-56 flex-1" />
-                    <Skeleton className="ml-auto h-3 w-12" />
-                    {showDelete ? <Skeleton className="size-7 shrink-0" /> : null}
-                  </li>
-                ))}
-              </ul>
-            }
+            skeleton={<DocumentListSkeleton label="Loading Visit documents" />}
           >
             {documents.length === 0 ? (
               <EmptyState
@@ -83,37 +69,10 @@ export function VisitDocumentsCard({ visitId, active }: { visitId: number; activ
                 }
               />
             ) : (
-              <ul className="space-y-2 text-sm">
-                {documents.map((document) => (
-                  <li key={document.id} className="flex items-center gap-2 rounded-md border p-2">
-                    <CiFileOn className="text-muted-foreground size-4 shrink-0" />
-                    <a
-                      href={document.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-w-0 flex-1 items-center gap-1 truncate font-medium hover:underline"
-                    >
-                      <span className="truncate">{document.fileName}</span>
-                      <CiImport className="size-3.5 shrink-0" />
-                    </a>
-                    <span className="text-muted-foreground shrink-0 text-xs">
-                      {formatFileSize(document.fileSize)}
-                    </span>
-                    {showDelete ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="text-muted-foreground hover:text-destructive size-7 shrink-0"
-                        aria-label={`Remove ${document.fileName}`}
-                        onClick={() => setPendingDelete(document)}
-                      >
-                        <CiTrash className="size-4" />
-                      </Button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+              <DocumentList
+                documents={documents}
+                onRemove={showDelete ? setPendingDelete : undefined}
+              />
             )}
           </SkeletonCrossfade>
         )}

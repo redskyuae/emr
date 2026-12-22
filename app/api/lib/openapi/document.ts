@@ -1991,6 +1991,26 @@ const visitDocumentExample = {
   createdOn: '2026-07-16T04:31:00.000Z',
 };
 
+const uploadedPatientDocumentExample = {
+  fileName: 'insurance-card.pdf',
+  fileUrl:
+    'https://abc123.public.blob.vercel-storage.com/tenants/org_apollo/patient-documents/insurance-card-x1y2.pdf',
+  contentType: 'application/pdf',
+  fileSize: 48200,
+};
+
+const patientDocumentExample = {
+  id: 31,
+  patientId: 1042,
+  ...uploadedPatientDocumentExample,
+  createdOn: '2026-12-22T04:31:00.000Z',
+};
+
+const patientDocumentUploadedElsewhereExample = {
+  message: 'Validation failed',
+  errors: ['Document insurance-card.pdf was not uploaded for this Tenant.'],
+};
+
 const specialtyExample = {
   id: 7,
   tenantId: 'org_apollo',
@@ -7306,6 +7326,55 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/visits/active': {
+      get: {
+        tags: ['Visit'],
+        summary: "Get a Patient's Active Visit",
+        description:
+          'Returns the Active Visit (Checked In or In Consultation) of a Patient in the active Tenant, or null when they have none. A Patient may hold only one Active Visit, so Create Visit calls this as soon as the Patient is selected and warns before any details are entered. Check-in enforces the same rule with a 409. Requires the `visit:read` permission.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          {
+            name: 'patientId',
+            in: 'query',
+            required: true,
+            description: 'Patient to look up in the active Tenant.',
+            schema: { type: 'integer', minimum: 1, example: 1042 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'The Active Visit, or null when the Patient has none.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data'],
+                  properties: { data: { oneOf: [schemaRef('Visit'), { type: 'null' }] } },
+                },
+                examples: {
+                  activeVisit: {
+                    summary: 'The Patient has an Active Visit',
+                    value: { data: visitExample },
+                  },
+                  none: { summary: 'The Patient has no Active Visit', value: { data: null } },
+                },
+              },
+            },
+          },
+          '400': {
+            description: 'Invalid Patient ID.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Patient ID must be a positive integer.',
+              errors: ['Patient ID must be a positive integer.'],
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('visit:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
     '/api/v1/visits/patient-type': {
       get: {
         tags: ['Visit'],
@@ -10674,9 +10743,12 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Register Patient',
         description:
-          'Registers a new Patient (Patient Registration) in the active Tenant. The tenantId is resolved from the active authenticated Session. The server allocates the Medical Record Number (MRN); clients never send it. stateId, countryId, nationalityId, languageId, and religionId must reference existing records; stateId requires countryId and the State must belong to that Country. Send a real emiratesId beginning with 784, or send patientIdentificationCategory with its mapped fallback emiratesId. emiratesId is stored digit-normalised; real 784 Emirates IDs are unique per Tenant among active Patients, while category fallback IDs are reusable. photoUrl may be sent only when it was returned by an Emirates ID read for a real 784 Emirates ID. Medical Tourist registration uses a category fallback Emirates ID and requires a uid; passportNumber is optional. identityDocuments replaces the whole collection; required fields vary by documentType.',
+          'Registers a new Patient (Patient Registration) in the active Tenant. The tenantId is resolved from the active authenticated Session. The server allocates the Medical Record Number (MRN); clients never send it. stateId, countryId, nationalityId, languageId, and religionId must reference existing records; stateId requires countryId and the State must belong to that Country. Send a real emiratesId beginning with 784, or send patientIdentificationCategory with its mapped fallback emiratesId. emiratesId is stored digit-normalised; real 784 Emirates IDs are unique per Tenant among active Patients, while category fallback IDs are reusable. photoUrl may be sent only when it was returned by an Emirates ID read for a real 784 Emirates ID. Medical Tourist registration uses a category fallback Emirates ID and requires a uid; passportNumber is optional. identityDocuments replaces the whole collection; required fields vary by documentType. documents attaches up to 20 Patient Documents already uploaded via POST /api/v1/patients/documents; a URL that was not uploaded for the active Tenant is refused.',
         security: [{ cookieAuth: [] }],
-        requestBody: requestBody('CreatePatientRequest', patientRequestExample),
+        requestBody: requestBody('CreatePatientRequest', {
+          ...patientRequestExample,
+          documents: [uploadedPatientDocumentExample],
+        }),
         responses: {
           '201': {
             description: 'Patient registered.',
@@ -10688,6 +10760,127 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': responseRef('Forbidden'),
           '409': patientConflict,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/documents': {
+      post: {
+        tags: ['Patient'],
+        summary: 'Upload a Patient Document to Blob',
+        description:
+          'Uploads a single file to Blob storage and returns its URL and metadata. This does not persist anything against a Patient: send the returned metadata in the registration payload (documents[]) or to POST /api/v1/patients/{id}/documents. Accepts a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF) up to 4.5MB. Requires `patient:create` or `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                required: ['file'],
+                properties: {
+                  file: { type: 'string', format: 'binary', description: 'The file to upload.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'File uploaded to Blob.',
+            content: jsonContent(dataEnvelopeSchema('PatientDocumentMetadata'), {
+              data: uploadedPatientDocumentExample,
+            }),
+          },
+          '400': {
+            description: 'The file is missing, empty, too large, or an unsupported type.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'File must be a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF)',
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/{id}/documents': {
+      get: {
+        tags: ['Patient'],
+        summary: 'List Patient Documents',
+        description:
+          'Lists the Patient Documents kept with a Patient in the active Tenant. Requires `patient:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Patient')],
+        responses: {
+          '200': {
+            description: 'Documents kept with the Patient.',
+            content: jsonContent(dataEnvelopeArraySchema('PatientDocument'), {
+              data: [patientDocumentExample],
+            }),
+          },
+          ...authenticatedErrorResponses,
+          '403': permissionForbiddenResponse('patient:read'),
+        },
+      },
+      post: {
+        tags: ['Patient'],
+        summary: 'Attach a Patient Document',
+        description:
+          'Persists a document already uploaded via POST /api/v1/patients/documents against a Patient. A URL that was not uploaded for the active Tenant is refused. Requires `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Patient')],
+        requestBody: requestBody('PatientDocumentMetadata', uploadedPatientDocumentExample),
+        responses: {
+          '201': {
+            description: 'Document attached to the Patient.',
+            content: jsonContent(dataEnvelopeSchema('PatientDocument'), {
+              data: patientDocumentExample,
+            }),
+          },
+          '400': {
+            description: 'Invalid metadata, or a file that was not uploaded for this Tenant.',
+            content: jsonContent(
+              schemaRef('ValidationError'),
+              patientDocumentUploadedElsewhereExample
+            ),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '404': responseRef('NotFound'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/{id}/documents/{documentId}': {
+      delete: {
+        tags: ['Patient'],
+        summary: 'Delete a Patient Document',
+        description:
+          'Removes a document from a Patient and deletes the underlying Blob file. Requires `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          numberIdPathParameter('Patient'),
+          {
+            name: 'documentId',
+            in: 'path',
+            required: true,
+            description: 'Identifier of the document to delete.',
+            schema: { type: 'integer', minimum: 1 },
+          },
+        ],
+        responses: {
+          '204': { description: 'Document deleted.' },
+          '400': responseRef('ValidationFailed'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '404': {
+            description: 'The Patient or document was not found.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Document not found',
+              errors: ['Document not found'],
+            }),
+          },
           '500': responseRef('InternalServerError'),
         },
       },
@@ -16866,7 +17059,7 @@ export const openApiDocument = {
           label: { type: ['string', 'null'] },
         },
       },
-      CreatePatientRequest: {
+      UpdatePatientRequest: {
         type: 'object',
         required: ['firstName', 'lastName', 'gender', 'dateOfBirth', 'phone'],
         properties: {
@@ -16973,7 +17166,67 @@ export const openApiDocument = {
           emergencyContactPhone: patientPhoneRequestSchema(false),
         },
       },
-      UpdatePatientRequest: schemaRef('CreatePatientRequest'),
+      CreatePatientRequest: {
+        allOf: [
+          schemaRef('UpdatePatientRequest'),
+          {
+            type: 'object',
+            properties: {
+              documents: {
+                type: 'array',
+                maxItems: 20,
+                description:
+                  'Optional Patient Documents already uploaded via POST /api/v1/patients/documents, saved with the Patient. Registration only: an existing Patient takes them through POST /api/v1/patients/{id}/documents.',
+                items: schemaRef('PatientDocumentMetadata'),
+              },
+            },
+          },
+        ],
+      },
+      PatientDocumentMetadata: {
+        type: 'object',
+        required: ['fileName', 'fileUrl', 'contentType', 'fileSize'],
+        description:
+          'Metadata for a file already uploaded to Blob. Returned by the upload endpoint and sent back to persist the document against a Patient.',
+        properties: {
+          fileName: { type: 'string', maxLength: 255, example: 'insurance-card.pdf' },
+          fileUrl: {
+            type: 'string',
+            format: 'uri',
+            maxLength: 2048,
+            description: 'Public Blob URL returned by the upload endpoint for this Tenant.',
+            example: uploadedPatientDocumentExample.fileUrl,
+          },
+          contentType: { type: 'string', maxLength: 150, example: 'application/pdf' },
+          fileSize: {
+            type: 'integer',
+            minimum: 1,
+            description: 'File size in bytes. At most 4.5MB.',
+            example: 48200,
+          },
+        },
+      },
+      PatientDocument: {
+        type: 'object',
+        required: [
+          'id',
+          'patientId',
+          'fileName',
+          'fileUrl',
+          'contentType',
+          'fileSize',
+          'createdOn',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          patientId: { type: 'integer', minimum: 1 },
+          fileName: { type: 'string', example: 'insurance-card.pdf' },
+          fileUrl: { type: 'string', format: 'uri' },
+          contentType: { type: 'string', example: 'application/pdf' },
+          fileSize: { type: 'integer', minimum: 1, example: 48200 },
+          createdOn: { type: 'string', format: 'date-time' },
+        },
+      },
       Patient: {
         type: 'object',
         required: [
