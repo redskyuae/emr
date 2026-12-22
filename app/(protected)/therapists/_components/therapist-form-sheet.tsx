@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { type Path, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 
 import type { Therapist } from '@/app/api/lib/modules/therapist/schemas/therapist-schema';
-import { getApiErrors } from '@/app/queries/api-error';
+import { getApiErrorMessage, getApiErrors } from '@/app/queries/api-error';
 import { useCreateTherapist } from '@/app/queries/therapists/useCreateTherapist';
 import { useUpdateTherapist } from '@/app/queries/therapists/useUpdateTherapist';
 import { useTherapistSkillsQuery } from '@/app/queries/therapist-skills/useTherapistSkills';
@@ -35,6 +35,34 @@ import {
 } from '../_utils/therapist-form-values';
 
 type Props = { open: boolean; therapist: Therapist | null; onClose: () => void };
+
+// Only fields that render a FieldError; any other server message falls back to the form error.
+const FIELD_ERROR_MATCHERS: Array<{ field: Path<TherapistFormValues>; patterns: string[] }> = [
+  { field: 'name', patterns: ['Name '] },
+  { field: 'email', patterns: ['Email ', 'Staff member with this email'] },
+  { field: 'password', patterns: ['Password '] },
+  { field: 'staffCode', patterns: ['Staff code'] },
+  { field: 'registrationNumber', patterns: ['Therapist registration number'] },
+  { field: 'dateOfBirth', patterns: ['Date of birth '] },
+];
+
+function mapServerErrors(form: ReturnType<typeof useForm<TherapistFormValues>>, errors: string[]) {
+  const unmapped: string[] = [];
+
+  for (const error of errors) {
+    const match = FIELD_ERROR_MATCHERS.find(({ patterns }) =>
+      patterns.some((pattern) => error.includes(pattern))
+    );
+
+    if (match) {
+      form.setError(match.field, { type: 'server', message: error });
+    } else {
+      unmapped.push(error);
+    }
+  }
+
+  return unmapped;
+}
 
 export function TherapistFormSheet({ open, therapist, onClose }: Props) {
   const isCreating = therapist === null;
@@ -66,7 +94,9 @@ export function TherapistFormSheet({ open, therapist, onClose }: Props) {
       }
       onClose();
     } catch (error) {
-      for (const message of getApiErrors(error)) form.setError('root.server', { message });
+      const unmapped = mapServerErrors(form, getApiErrors(error));
+      if (unmapped.length > 0) form.setError('root.server', { message: unmapped.join(' ') });
+      toast.error(getApiErrorMessage(error));
     }
   });
   const isSaving = createMutation.isPending || updateMutation.isPending;
@@ -92,6 +122,7 @@ export function TherapistFormSheet({ open, therapist, onClose }: Props) {
                 id="therapist-email"
                 type="email"
                 disabled={!isCreating}
+                aria-invalid={!!form.formState.errors.email}
                 {...form.register('email')}
               />
               <FieldError errors={[form.formState.errors.email]} />
@@ -110,7 +141,12 @@ export function TherapistFormSheet({ open, therapist, onClose }: Props) {
               </Field>
               <Field>
                 <FieldLabel htmlFor="therapist-staff-code">Staff code</FieldLabel>
-                <Input id="therapist-staff-code" {...form.register('staffCode')} />
+                <Input
+                  id="therapist-staff-code"
+                  aria-invalid={!!form.formState.errors.staffCode}
+                  {...form.register('staffCode')}
+                />
+                <FieldError errors={[form.formState.errors.staffCode]} />
               </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -120,7 +156,12 @@ export function TherapistFormSheet({ open, therapist, onClose }: Props) {
               </Field>
               <Field>
                 <FieldLabel htmlFor="therapist-registration">Registration number</FieldLabel>
-                <Input id="therapist-registration" {...form.register('registrationNumber')} />
+                <Input
+                  id="therapist-registration"
+                  aria-invalid={!!form.formState.errors.registrationNumber}
+                  {...form.register('registrationNumber')}
+                />
+                <FieldError errors={[form.formState.errors.registrationNumber]} />
               </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">

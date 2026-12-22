@@ -2295,11 +2295,25 @@ const therapistCreateNotFound = {
 
 const therapistConflict = {
   description:
-    'Therapist registration number already exists, a Therapist Skill is not in the active Tenant, or the login already belongs to a Tenant.',
+    'Email (create only), staff code or Therapist registration number already exists, a Therapist Skill is not in the active Tenant, or the login already belongs to a Tenant.',
   content: {
     'application/json': {
       schema: schemaRef('ConflictError'),
       examples: {
+        duplicateEmail: {
+          summary: 'Email already belongs to Staff',
+          value: {
+            message: 'A Staff member with this email already exists.',
+            errors: ['A Staff member with this email already exists.'],
+          },
+        },
+        duplicateStaffCode: {
+          summary: 'Staff code already exists in the active Tenant',
+          value: {
+            message: "Staff code 'THR-2031' already exists.",
+            errors: ["Staff code 'THR-2031' already exists."],
+          },
+        },
         invalidSkill: {
           summary: 'A Therapist Skill is not in the active Tenant',
           value: {

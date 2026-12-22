@@ -22,10 +22,7 @@ export async function updateTherapistCommand(
       ? { success: true, data: updated }
       : { success: false, errors: ['Therapist not found'], status: StatusCodes.NOT_FOUND };
   } catch (error) {
-    const errors = getTherapistUniqueConstraintErrors(
-      error,
-      validation.data.payload.registrationNumber ?? undefined
-    );
+    const errors = getTherapistUniqueConstraintErrors(error, validation.data.payload);
     if (errors.length > 0) return { success: false, errors, status: StatusCodes.CONFLICT };
     throw error;
   }
