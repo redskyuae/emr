@@ -35,6 +35,8 @@ const schedule = {
   slotInMinute: '00:15',
   slotFromDate: '2026-07-15',
   slotDurationMinutes: 15,
+  cycleWeeks: 1,
+  cycleDays: [],
   rotaDetails: [],
 };
 

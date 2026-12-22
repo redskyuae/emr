@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ilike, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { doctorRota as doctorRotaTable } from '@/app/db/schema/doctor-rota';
@@ -101,6 +101,24 @@ async function getDoctorRotaById(id: number, tenantId: string): Promise<DoctorRo
   return doctorRota;
 }
 
+async function getActiveDoctorRotasByIds(ids: number[], tenantId: string): Promise<DoctorRota[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+
+  return db
+    .select(doctorRotaColumns)
+    .from(doctorRotaTable)
+    .where(
+      and(
+        inArray(doctorRotaTable.id, ids),
+        eq(doctorRotaTable.tenantId, tenantId),
+        eq(doctorRotaTable.isActive, true),
+        eq(doctorRotaTable.isDeleted, false)
+      )
+    );
+}
+
 async function getDoctorRotas({ tenantId, page = 1, limit = 10, query }: DoctorRotaListParams) {
   const offset = (page - 1) * limit;
   const trimmedQuery = query?.trim();
@@ -185,4 +203,5 @@ export const doctorRotaRepository = {
   updateDoctorRota,
   deleteDoctorRota,
   getDoctorRotaById,
+  getActiveDoctorRotasByIds,
 };

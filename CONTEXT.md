@@ -136,11 +136,15 @@ A Tenant-scoped reusable scheduling template that defines a named time window du
 
 ## DoctorSchedule
 
-A Tenant-scoped assignment of one or more DoctorRotas to a Doctor over a date range. A DoctorSchedule defines when a Doctor is available for Appointment booking and the duration used to divide that availability into DoctorSlots. Use DoctorSchedule as the canonical term for this concept; Clinician Schedule is not a separate domain concept.
+A Tenant-scoped assignment of one or more DoctorRotas to a Doctor over a date range, repeating weekly or every two weeks. For each day of that cycle it names the DoctorRotas worked; a day with none is a Week Off. A DoctorSchedule defines when a Doctor is available for Appointment booking and the duration used to divide that availability into DoctorSlots. The UI calls it the **Regular Schedule**. Use DoctorSchedule as the canonical term for this concept; Clinician Schedule is not a separate domain concept.
+
+## DoctorCustomSchedule
+
+A Tenant-scoped exception that replaces a Doctor's DoctorSchedule on one or more consecutive dates, with an optional reason. It is one of three types: different hours (other DoctorRotas), Week Off (the Doctor's day off moved to that date) or Leave (the Doctor is away). It never changes the DoctorSchedule: when the DoctorCustomSchedule is removed, those dates follow the DoctorSchedule again. A Doctor has at most one DoctorCustomSchedule on a date. The UI calls it a **Custom Schedule**.
 
 ## DoctorSlot
 
-A bookable time interval for a Doctor on a specific date whose start time has not passed. DoctorSlots are derived from DoctorSchedules and DoctorRotas; they are not the same as Appointments because no Patient has been booked until an Appointment is created.
+A bookable time interval for a Doctor on a specific date whose start time has not passed. DoctorSlots are derived from the DoctorRotas that apply on that date: those of the DoctorCustomSchedule if there is one, otherwise those of the DoctorSchedule for that day of its cycle. They are not the same as Appointments because no Patient has been booked until an Appointment is created.
 
 ## TherapistSchedule
 

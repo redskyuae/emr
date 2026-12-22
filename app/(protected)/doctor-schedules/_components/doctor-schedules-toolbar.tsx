@@ -1,140 +1,78 @@
-'use client';
-
-import { CiBoxList, CiGrid41, CiViewTable } from 'react-icons/ci';
-import { PiArrowCounterClockwiseLight, PiPlusLight } from 'react-icons/pi';
+import { PiPlusLight, PiRepeatLight } from 'react-icons/pi';
 
 import type { Doctor } from '@/app/api/lib/modules/doctor/schemas/doctor-schema';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-
-const ALL = 'all';
-
-export type ViewLayout = 'table' | 'card' | 'list';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 type DoctorSchedulesToolbarProps = {
   doctors: Doctor[];
-  viewLayout: ViewLayout;
-  onViewLayoutChange: (layout: ViewLayout) => void;
-  doctorsLoading: boolean;
-  doctorValue: string;
-  fromDateValue: string;
-  toDateValue: string;
-  onAddSchedule: () => void;
-  onClearFilters: () => void;
-  onDoctorChange: (value: string) => void;
-  onFromDateChange: (value: string) => void;
-  onToDateChange: (value: string) => void;
-  canCreate: boolean;
+  showFilter: boolean;
+  canPreview: boolean;
+  doctorId: number | null;
+  onDoctorChange: (doctorId: number | null) => void;
+  /** Absent when the user may not change that kind of schedule. */
+  onOpenCustom?: () => void;
+  onOpenRegular?: () => void;
 };
 
 export function DoctorSchedulesToolbar({
   doctors,
-  viewLayout,
-  onViewLayoutChange,
-  doctorValue,
-  toDateValue,
-  doctorsLoading,
-  fromDateValue,
-  onAddSchedule,
-  onClearFilters,
+  doctorId,
+  canPreview,
+  showFilter,
+  onOpenCustom,
+  onOpenRegular,
   onDoctorChange,
-  onToDateChange,
-  onFromDateChange,
-  canCreate,
 }: DoctorSchedulesToolbarProps) {
-  const hasFilters = Boolean(doctorValue || fromDateValue || toDateValue);
-
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-3 xl:flex-row xl:items-center">
-        <ToggleGroup
-          type="single"
-          value={viewLayout}
-          onValueChange={(value) => {
-            if (value) onViewLayoutChange(value as ViewLayout);
-          }}
-          variant="outline"
-          size="lg"
-          spacing={0}
+    <div className="flex flex-wrap items-center gap-3">
+      <TabsList className="w-full sm:w-fit">
+        <TabsTrigger value="roster" className="px-3 sm:px-4">
+          Roster
+        </TabsTrigger>
+        <TabsTrigger value="month" className="px-3 sm:px-4">
+          Month list
+        </TabsTrigger>
+        {canPreview ? (
+          <TabsTrigger value="preview" className="px-3 sm:px-4">
+            Booking preview
+          </TabsTrigger>
+        ) : null}
+      </TabsList>
+      {showFilter ? (
+        <NativeSelect
+          aria-label="Filter by Doctor"
+          className="w-full sm:w-52"
+          value={doctorId === null ? '' : String(doctorId)}
+          onChange={(event) =>
+            onDoctorChange(event.target.value ? Number(event.target.value) : null)
+          }
         >
-          <ToggleGroupItem value="table" aria-label="Table view">
-            <CiViewTable className="size-4" />
-            Table
-          </ToggleGroupItem>
-          <ToggleGroupItem value="card" aria-label="Card view">
-            <CiGrid41 className="size-4" />
-            Card
-          </ToggleGroupItem>
-          <ToggleGroupItem value="list" aria-label="List view">
-            <CiBoxList className="size-4" />
-            List
-          </ToggleGroupItem>
-        </ToggleGroup>
-
-        <div className="grid flex-1 gap-3 md:grid-cols-3">
-          <Select
-            value={doctorValue || ALL}
-            disabled={doctorsLoading}
-            onValueChange={(value) => onDoctorChange(value === ALL ? '' : value)}
-          >
-            <SelectTrigger className="w-full" aria-label="Filter by Doctor">
-              <SelectValue placeholder="All Doctors" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All Doctors</SelectItem>
-              {doctors.map((doctor) => (
-                <SelectItem key={doctor.id} value={String(doctor.id)}>
-                  {doctor.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Input
-            type="date"
-            value={fromDateValue}
-            aria-label="Filter schedules from date"
-            onChange={(event) => onFromDateChange(event.target.value)}
-            className="h-10"
-          />
-
-          <Input
-            type="date"
-            value={toDateValue}
-            aria-label="Filter schedules to date"
-            onChange={(event) => onToDateChange(event.target.value)}
-            className="h-10"
-          />
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row xl:ml-auto">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!hasFilters}
-            onClick={onClearFilters}
-            className="bg-background"
-          >
-            <PiArrowCounterClockwiseLight className="size-4" />
-            Reset
-          </Button>
-          {canCreate ? (
-            <Button type="button" onClick={onAddSchedule}>
-              <PiPlusLight className="size-4" />
-              New Doctor Schedule
+          <NativeSelectOption value="">All Doctors</NativeSelectOption>
+          {doctors.map((doctor) => (
+            <NativeSelectOption key={doctor.id} value={String(doctor.id)}>
+              {doctor.name}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : null}
+      {onOpenRegular || onOpenCustom ? (
+        <div className="flex w-full gap-2 sm:ml-auto sm:w-auto [&>*]:max-sm:flex-1 [&>*]:max-sm:px-2">
+          {onOpenRegular ? (
+            <Button variant="outline" size="lg" onClick={onOpenRegular}>
+              <PiRepeatLight />
+              Regular Schedule
+            </Button>
+          ) : null}
+          {onOpenCustom ? (
+            <Button size="lg" onClick={onOpenCustom}>
+              <PiPlusLight />
+              Custom Schedule
             </Button>
           ) : null}
         </div>
-      </CardContent>
-    </Card>
+      ) : null}
+    </div>
   );
 }

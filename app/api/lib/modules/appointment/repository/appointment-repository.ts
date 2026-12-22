@@ -9,6 +9,8 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
+  isNull,
   lt,
   lte,
   ne,
@@ -16,6 +18,7 @@ import {
   sql,
 } from 'drizzle-orm';
 
+import { cycleDayOf, DEFAULT_SLOT_DURATION_MINUTES } from '@/lib/doctor-roster';
 import { getPhoneMatchKeys } from '@/lib/phone-numbers';
 import { db } from '@/app/db';
 import {
@@ -31,6 +34,10 @@ import { appointmentType as appointmentTypeTable } from '@/app/db/schema/appoint
 import { user as userTable } from '@/app/db/schema/auth';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { therapist as therapistTable } from '@/app/db/schema/therapist';
+import {
+  doctorCustomSchedule as doctorCustomScheduleTable,
+  doctorCustomScheduleRota as doctorCustomScheduleRotaTable,
+} from '@/app/db/schema/doctor-custom-schedule';
 import { doctorRota as doctorRotaTable } from '@/app/db/schema/doctor-rota';
 import {
   doctorSchedule as doctorScheduleTable,
@@ -43,6 +50,7 @@ import {
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
 import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
+import type { DoctorScheduleAppointment } from '../../doctor-schedule/schemas/doctor-schedule-schema';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
 import {
   patientTreatmentPlanRepository,
@@ -510,6 +518,80 @@ async function getAppointmentByBookingNumber(
   return getAppointmentById(row.id, tenantId, executor);
 }
 
+async function getCustomSlotBookingContext(
+  {
+    tenantId,
+    doctorId,
+    slotDate,
+    doctorRotaId,
+    customScheduleId,
+  }: {
+    tenantId: string;
+    doctorId: number;
+    slotDate: string;
+    doctorRotaId: number;
+    customScheduleId: number;
+  },
+  executor: SelectExecutor,
+  lock: boolean
+): Promise<AppointmentSlotBookingContext | undefined> {
+  // Custom hours keep the slot duration the Doctor regularly works that day.
+  const [regular] = await executor
+    .select({ durationMinutes: doctorScheduleTable.slotDurationMinutes })
+    .from(doctorScheduleTable)
+    .where(
+      and(
+        eq(doctorScheduleTable.tenantId, tenantId),
+        eq(doctorScheduleTable.doctorId, doctorId),
+        eq(doctorScheduleTable.isDeleted, false),
+        lte(doctorScheduleTable.slotFromDate, slotDate),
+        gte(doctorScheduleTable.slotToDate, slotDate)
+      )
+    )
+    .limit(1);
+  const query = executor
+    .select({
+      rotaName: doctorRotaTable.name,
+      doctorName: userTable.name,
+      toTime: doctorRotaTable.toTime,
+      fromTime: doctorRotaTable.fromTime,
+    })
+    .from(doctorCustomScheduleRotaTable)
+    .innerJoin(
+      doctorRotaTable,
+      and(
+        eq(doctorRotaTable.id, doctorCustomScheduleRotaTable.doctorRotaId),
+        eq(doctorRotaTable.tenantId, tenantId),
+        eq(doctorRotaTable.isActive, true),
+        eq(doctorRotaTable.isDeleted, false)
+      )
+    )
+    .innerJoin(
+      doctorTable,
+      and(
+        eq(doctorTable.id, doctorId),
+        eq(doctorTable.tenantId, tenantId),
+        eq(doctorTable.isActive, true),
+        eq(doctorTable.isDeleted, false)
+      )
+    )
+    .innerJoin(userTable, eq(userTable.id, doctorTable.userId))
+    .where(
+      and(
+        eq(doctorCustomScheduleRotaTable.tenantId, tenantId),
+        eq(doctorCustomScheduleRotaTable.doctorRotaId, doctorRotaId),
+        eq(doctorCustomScheduleRotaTable.doctorCustomScheduleId, customScheduleId),
+        eq(doctorCustomScheduleRotaTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+  const [context] = lock && 'for' in query ? await query.for('update') : await query;
+
+  return context
+    ? { ...context, durationMinutes: regular?.durationMinutes ?? DEFAULT_SLOT_DURATION_MINUTES }
+    : undefined;
+}
+
 async function getSlotBookingContext(
   tenantId: string,
   doctorId: number,
@@ -518,6 +600,31 @@ async function getSlotBookingContext(
   executor: SelectExecutor = db,
   lock = false
 ): Promise<AppointmentSlotBookingContext | undefined> {
+  const [customSchedule] = await executor
+    .select({ id: doctorCustomScheduleTable.id, type: doctorCustomScheduleTable.type })
+    .from(doctorCustomScheduleTable)
+    .where(
+      and(
+        eq(doctorCustomScheduleTable.tenantId, tenantId),
+        eq(doctorCustomScheduleTable.doctorId, doctorId),
+        eq(doctorCustomScheduleTable.isDeleted, false),
+        lte(doctorCustomScheduleTable.fromDate, slotDate),
+        gte(doctorCustomScheduleTable.toDate, slotDate)
+      )
+    )
+    .limit(1);
+
+  // A Custom Schedule replaces the Regular Schedule for its dates.
+  if (customSchedule) {
+    return customSchedule.type === 'HOURS'
+      ? getCustomSlotBookingContext(
+          { tenantId, doctorId, doctorRotaId, slotDate, customScheduleId: customSchedule.id },
+          executor,
+          lock
+        )
+      : undefined;
+  }
+
   const query = executor
     .select({
       rotaName: doctorRotaTable.name,
@@ -532,7 +639,16 @@ async function getSlotBookingContext(
       and(
         eq(doctorScheduleRotaTable.doctorScheduleId, doctorScheduleTable.id),
         eq(doctorScheduleRotaTable.tenantId, tenantId),
-        eq(doctorScheduleRotaTable.isDeleted, false)
+        eq(doctorScheduleRotaTable.isDeleted, false),
+        or(
+          isNull(doctorScheduleRotaTable.cycleDay),
+          ...[1, 2].map((cycleWeeks) =>
+            and(
+              eq(doctorScheduleTable.cycleWeeks, cycleWeeks),
+              eq(doctorScheduleRotaTable.cycleDay, cycleDayOf(slotDate, cycleWeeks))
+            )
+          )
+        )
       )
     )
     .innerJoin(
@@ -644,6 +760,79 @@ async function getReservedSlotTimes(
           : undefined
       )
     );
+}
+
+/**
+ * Consultation Appointments still to be seen (Scheduled or Confirmed) between two dates, earliest
+ * first. Procedure Appointments are left out: their Doctor is assigned without using a schedule.
+ */
+async function getOpenConsultations({
+  tenantId,
+  doctorId,
+  toDate,
+  fromDate,
+}: {
+  tenantId: string;
+  doctorId?: number;
+  toDate?: string;
+  fromDate: string;
+}): Promise<DoctorScheduleAppointment[]> {
+  const rows = await db
+    .select({
+      id: appointmentTable.id,
+      endTime: appointmentTable.endTime,
+      doctorId: appointmentTable.doctorId,
+      slotDate: appointmentTable.slotDate,
+      lastName: patientTable.lastName,
+      firstName: patientTable.firstName,
+      startTime: appointmentTable.startTime,
+      bookingNumber: appointmentTable.bookingNumber,
+    })
+    .from(appointmentTable)
+    .innerJoin(
+      appointmentStatusTable,
+      and(
+        eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+        eq(appointmentStatusTable.tenantId, tenantId)
+      )
+    )
+    .innerJoin(
+      patientTable,
+      and(eq(patientTable.id, appointmentTable.patientId), eq(patientTable.tenantId, tenantId))
+    )
+    .where(
+      and(
+        eq(appointmentTable.tenantId, tenantId),
+        eq(appointmentTable.isDeleted, false),
+        eq(appointmentTable.bookingPath, 'CONSULTATION'),
+        inArray(appointmentStatusTable.category, ['SCHEDULED', 'CONFIRMED']),
+        gte(appointmentTable.slotDate, fromDate),
+        toDate === undefined ? undefined : lte(appointmentTable.slotDate, toDate),
+        doctorId === undefined ? undefined : eq(appointmentTable.doctorId, doctorId),
+        isNotNull(appointmentTable.startTime),
+        isNotNull(appointmentTable.endTime)
+      )
+    )
+    .orderBy(
+      asc(appointmentTable.slotDate),
+      asc(appointmentTable.startTime),
+      asc(appointmentTable.id)
+    );
+
+  return rows.flatMap(
+    ({ endTime, doctorId: bookedDoctorId, startTime, firstName, lastName, ...row }) =>
+      bookedDoctorId === null || startTime === null || endTime === null
+        ? []
+        : [
+            {
+              ...row,
+              endTime,
+              doctorId: bookedDoctorId,
+              startTime,
+              patientName: `${firstName} ${lastName}`.trim(),
+            },
+          ]
+  );
 }
 
 async function getUnavailableProcedureResources(
@@ -1530,6 +1719,7 @@ export const appointmentRepository = {
   getAppointmentById,
   getReservedSlotTimes,
   getUnavailableProcedureResources,
+  getOpenConsultations,
   getSlotBookingContext,
   findPotentialPatientMatches,
   releasePlanSessionReservationForTerminalStatus,

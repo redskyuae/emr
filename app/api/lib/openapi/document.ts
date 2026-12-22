@@ -924,6 +924,8 @@ const doctorScheduleExample = {
   slotToDate: '2026-10-20',
   slotInMinute: '00:15',
   slotDurationMinutes: 15,
+  cycleWeeks: 1,
+  cycleDays: [{ rotaId: 1, cycleDay: null }],
   rotaDetails: [
     {
       rotaId: 1,
@@ -936,6 +938,97 @@ const doctorScheduleExample = {
   createdOn: '2026-07-14T08:30:00.000Z',
   modifiedOn: '2026-07-14T08:30:00.000Z',
 };
+
+const regularDoctorScheduleRequestExample = {
+  doctorId: 42,
+  cycleWeeks: 1,
+  slotFromDate: '2026-10-19',
+  slotToDate: '2027-03-31',
+  slotDurationMinutes: 15,
+  days: [
+    { cycleDay: 0, rotaIds: [1] },
+    { cycleDay: 2, rotaIds: [1] },
+  ],
+};
+
+const regularDoctorScheduleExample = {
+  ...doctorScheduleExample,
+  id: 12,
+  slotFromDate: '2026-10-19',
+  slotToDate: '2027-03-31',
+  cycleDays: [
+    { rotaId: 1, cycleDay: 0 },
+    { rotaId: 1, cycleDay: 2 },
+  ],
+};
+
+const doctorCustomScheduleRequestExample = {
+  doctorId: 42,
+  type: 'HOURS',
+  fromDate: '2026-12-31',
+  toDate: '2026-12-31',
+  rotaIds: [1],
+  reason: "New Year's Eve",
+};
+
+const doctorCustomScheduleExample = {
+  id: 5,
+  type: 'HOURS',
+  reason: "New Year's Eve",
+  tenantId: 'org_apollo',
+  doctorId: 42,
+  fromDate: '2026-12-31',
+  toDate: '2026-12-31',
+  rotaDetails: doctorScheduleExample.rotaDetails,
+  createdOn: '2026-12-10T08:30:00.000Z',
+  modifiedOn: '2026-12-10T08:30:00.000Z',
+};
+
+const doctorCustomScheduleNotFound = {
+  description: 'The Doctor Custom Schedule does not exist in the active Tenant.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'Doctor custom schedule not found',
+    errors: ['Doctor custom schedule not found'],
+  }),
+};
+
+const doctorCustomScheduleOver = {
+  description: 'The Doctor Custom Schedule ended before today in the Tenant time zone.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'A Custom Schedule that is over cannot be changed.',
+    errors: ['A Custom Schedule that is over cannot be changed.'],
+  }),
+};
+
+const doctorScheduleValidationFailed = (error: string) => ({
+  description: 'The request is not valid JSON or fails validation.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'Validation failed',
+    errors: [error],
+  }),
+});
+
+const doctorScheduleRangeParameters = [
+  {
+    name: 'doctorId',
+    in: 'query',
+    required: false,
+    schema: { type: 'integer', minimum: 1 },
+    description: 'Doctor identifier.',
+  },
+  {
+    name: 'fromDate',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date' },
+  },
+  {
+    name: 'toDate',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date' },
+  },
+];
 
 const therapistScheduleRequestExample = {
   therapistId: 27,
@@ -5735,12 +5828,198 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/doctor-schedules/regular': {
+      put: {
+        tags: ['Doctor Schedule'],
+        summary: 'Save Regular Schedule',
+        description:
+          "Makes a one or two week pattern the Doctor's Regular Schedule between two dates. The Doctor's other DoctorSchedules keep the days outside that period: they are shortened, split or removed. Cycle day 0 is a Monday; a day left out is a Week Off. In a two week pattern, days 0 to 6 are the weeks that start an even number of weeks after Monday 1 January 2024. DoctorRotas worked on the same day cannot overlap. The first date must be today or later in the Tenant time zone. Appointments already booked are not changed. tenantId is resolved from the active Session. Requires `doctor-schedule:create` and `doctor-schedule:update`.",
+        security: [{ cookieAuth: [] }],
+        requestBody: requestBody(
+          'SaveRegularDoctorScheduleRequest',
+          regularDoctorScheduleRequestExample
+        ),
+        responses: {
+          '200': {
+            description: 'Regular Schedule saved.',
+            content: jsonContent(dataEnvelopeSchema('DoctorSchedule'), {
+              data: regularDoctorScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor rotas on the same day cannot overlap.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-schedules/appointments': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'List Appointments booked with scheduled Doctors',
+        description:
+          'Returns the Scheduled and Confirmed Consultation Appointments from today onwards, earliest first. With outsideHours=true only those booked at a time the Doctor is no longer on are returned: the ones to reschedule after a schedule change. Procedure Appointments are left out because they do not use a DoctorSchedule. Requires `appointment:read` and `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          ...doctorScheduleRangeParameters,
+          {
+            name: 'outsideHours',
+            in: 'query',
+            required: false,
+            schema: { type: 'boolean' },
+            description: "Only Appointments outside the Doctor's current hours.",
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Booked Consultation Appointments.',
+            content: jsonContent(dataEnvelopeArraySchema('DoctorScheduleAppointment'), {
+              data: [
+                {
+                  id: 318,
+                  doctorId: 42,
+                  slotDate: '2026-12-25',
+                  startTime: '08:30',
+                  endTime: '09:00',
+                  patientName: 'Fatima Noor',
+                  bookingNumber: 'APT-000318',
+                },
+              ],
+            }),
+          },
+          '400': doctorScheduleValidationFailed('To date must be on or after from date'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-custom-schedules': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'List Doctor Custom Schedules',
+        description:
+          'Returns paginated DoctorCustomSchedules of the active Tenant that touch the given dates, earliest first. Requires `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [parameterRef('Page'), parameterRef('Limit'), ...doctorScheduleRangeParameters],
+        responses: {
+          '200': {
+            description: 'Paginated DoctorCustomSchedule list.',
+            content: jsonContent(paginatedSchema('DoctorCustomSchedule'), {
+              data: [doctorCustomScheduleExample],
+              meta: { total: 1, totalPages: 1, pageSize: 10, pageNumber: 1 },
+            }),
+          },
+          '400': doctorScheduleValidationFailed('To date must be on or after from date'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      post: {
+        tags: ['Doctor Schedule'],
+        summary: 'Create Doctor Custom Schedule',
+        description:
+          "Replaces a Doctor's Regular Schedule on some dates with different hours, a Week Off or Leave. It also takes those dates from any other Custom Schedule of the Doctor. Dates must be today or later in the Tenant time zone and cover at most 366 days. rotaIds is required for HOURS and not allowed otherwise. Appointments already booked are not changed. tenantId is resolved from the active Session. Requires `doctor-schedule:create`.",
+        security: [{ cookieAuth: [] }],
+        requestBody: requestBody(
+          'SaveDoctorCustomScheduleRequest',
+          doctorCustomScheduleRequestExample
+        ),
+        responses: {
+          '201': {
+            description: 'DoctorCustomSchedule created.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: doctorCustomScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('From date cannot be in the past.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:create'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-custom-schedules/{id}': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'Get Doctor Custom Schedule',
+        description:
+          'Returns one DoctorCustomSchedule of the active Tenant. Requires `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        responses: {
+          '200': {
+            description: 'DoctorCustomSchedule found.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: doctorCustomScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor custom schedule abc is Invalid.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:read'),
+          '404': doctorCustomScheduleNotFound,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      put: {
+        tags: ['Doctor Schedule'],
+        summary: 'Update Doctor Custom Schedule',
+        description:
+          'Replaces a DoctorCustomSchedule. The new dates must be today or later; days before today keep the schedule they had. Requires `doctor-schedule:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        requestBody: requestBody('SaveDoctorCustomScheduleRequest', {
+          doctorId: 42,
+          type: 'LEAVE',
+          fromDate: '2026-12-31',
+          toDate: '2027-01-02',
+        }),
+        responses: {
+          '200': {
+            description: 'DoctorCustomSchedule updated.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: {
+                ...doctorCustomScheduleExample,
+                type: 'LEAVE',
+                reason: null,
+                toDate: '2027-01-02',
+                rotaDetails: [],
+              },
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor rota is required'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '404': doctorCustomScheduleNotFound,
+          '409': doctorCustomScheduleOver,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      delete: {
+        tags: ['Doctor Schedule'],
+        summary: 'Delete Doctor Custom Schedule',
+        description:
+          'Returns the dates from today onwards to the Regular Schedule. Days before today keep the Custom Schedule on record. Requires `doctor-schedule:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        responses: {
+          '204': { description: 'DoctorCustomSchedule deleted.' },
+          '400': doctorScheduleValidationFailed('Doctor custom schedule abc is Invalid.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '404': doctorCustomScheduleNotFound,
+          '409': doctorCustomScheduleOver,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
     '/api/v1/doctor-slots': {
       get: {
         tags: ['Doctor Schedule'],
         summary: 'List Doctor Slots',
         description:
-          'Generates available DoctorSlots for a Doctor on one date from active DoctorSchedules and assigned DoctorRotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable. Requires `doctor-slot:read`.',
+          'Generates available DoctorSlots for a Doctor on one date from their DoctorSchedules and assigned DoctorRotas. A DoctorCustomSchedule on that date replaces the DoctorSchedule: Week Off and Leave return no rotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable. Requires `doctor-slot:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -13949,6 +14228,8 @@ export const openApiDocument = {
           'slotToDate',
           'slotInMinute',
           'slotDurationMinutes',
+          'cycleWeeks',
+          'cycleDays',
           'rotaDetails',
           'createdOn',
           'modifiedOn',
@@ -13966,10 +14247,145 @@ export const openApiDocument = {
           slotToDate: { type: 'string', format: 'date' },
           slotInMinute: { type: 'string' },
           slotDurationMinutes: { type: 'integer', minimum: 1 },
+          cycleWeeks: {
+            type: 'integer',
+            enum: [1, 2],
+            description: 'Weeks before the pattern repeats.',
+          },
+          cycleDays: {
+            type: 'array',
+            description:
+              'Which rota is worked on which day of the cycle. 0 is the first Monday; null means every day.',
+            items: {
+              type: 'object',
+              required: ['rotaId', 'cycleDay'],
+              properties: {
+                rotaId: { type: 'integer', minimum: 1 },
+                cycleDay: { type: ['integer', 'null'], minimum: 0, maximum: 13 },
+              },
+            },
+          },
           rotaDetails: {
             type: 'array',
             items: schemaRef('DoctorScheduleRotaDetail'),
           },
+          createdOn: { type: 'string', format: 'date-time' },
+          modifiedOn: { type: 'string', format: 'date-time' },
+        },
+      },
+      SaveRegularDoctorScheduleRequest: {
+        type: 'object',
+        required: [
+          'doctorId',
+          'cycleWeeks',
+          'slotFromDate',
+          'slotToDate',
+          'slotDurationMinutes',
+          'days',
+        ],
+        properties: {
+          doctorId: { type: 'integer', minimum: 1 },
+          cycleWeeks: { type: 'integer', enum: [1, 2] },
+          slotFromDate: {
+            type: 'string',
+            format: 'date',
+            description: 'ISO date that must be today or later in the active Tenant time zone.',
+          },
+          slotToDate: { type: 'string', format: 'date' },
+          slotDurationMinutes: { type: 'integer', minimum: 1, maximum: 1440 },
+          days: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              required: ['cycleDay', 'rotaIds'],
+              properties: {
+                cycleDay: {
+                  type: 'integer',
+                  minimum: 0,
+                  maximum: 13,
+                  description: '0 to 6 for one week, 0 to 13 for two. 0 is a Monday.',
+                },
+                rotaIds: {
+                  type: 'array',
+                  minItems: 1,
+                  uniqueItems: true,
+                  items: { type: 'integer', minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+      },
+      DoctorScheduleAppointment: {
+        type: 'object',
+        required: [
+          'id',
+          'doctorId',
+          'slotDate',
+          'startTime',
+          'endTime',
+          'patientName',
+          'bookingNumber',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          doctorId: { type: 'integer', minimum: 1 },
+          slotDate: { type: 'string', format: 'date' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          patientName: { type: 'string' },
+          bookingNumber: { type: 'string' },
+        },
+      },
+      SaveDoctorCustomScheduleRequest: {
+        type: 'object',
+        required: ['doctorId', 'type', 'fromDate', 'toDate'],
+        properties: {
+          doctorId: { type: 'integer', minimum: 1 },
+          type: { type: 'string', enum: ['HOURS', 'WEEK_OFF', 'LEAVE'] },
+          fromDate: {
+            type: 'string',
+            format: 'date',
+            description: 'ISO date that must be today or later in the active Tenant time zone.',
+          },
+          toDate: { type: 'string', format: 'date' },
+          rotaIds: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'integer', minimum: 1 },
+            description: 'Required for HOURS and not allowed otherwise.',
+          },
+          reason: { type: 'string', maxLength: 100 },
+        },
+      },
+      DoctorCustomSchedule: {
+        type: 'object',
+        required: [
+          'id',
+          'type',
+          'reason',
+          'tenantId',
+          'doctorId',
+          'fromDate',
+          'toDate',
+          'rotaDetails',
+          'createdOn',
+          'modifiedOn',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          type: { type: 'string', enum: ['HOURS', 'WEEK_OFF', 'LEAVE'] },
+          reason: { type: ['string', 'null'] },
+          tenantId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Tenant identifier resolved from the active authenticated Session.',
+          },
+          doctorId: { type: 'integer', minimum: 1 },
+          fromDate: { type: 'string', format: 'date' },
+          toDate: { type: 'string', format: 'date' },
+          rotaDetails: { type: 'array', items: schemaRef('DoctorScheduleRotaDetail') },
           createdOn: { type: 'string', format: 'date-time' },
           modifiedOn: { type: 'string', format: 'date-time' },
         },

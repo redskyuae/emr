@@ -111,10 +111,10 @@ export const serverAccessEvents = {
   schedule_changed: {
     source: 'server',
     properties: {
-      action: prop.enum(['created', 'updated']),
+      action: prop.enum(RECORD_ACTIONS),
       span_days: prop.count(),
       rota_count: prop.count(),
-      schedule_kind: prop.enum(['doctor', 'therapist']),
+      schedule_kind: prop.enum(['doctor', 'doctor_custom', 'therapist']),
     },
   },
   master_record_changed: {
