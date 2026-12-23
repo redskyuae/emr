@@ -69,6 +69,19 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
   const linkedTreatments = readyRows.reduce((total, row) => total + row.treatmentCount, 0);
   const importing = importMutation.isPending && !checking;
 
+  async function checkRows(fileRows: ChargeItemFileRow[]): Promise<ChargeItemImportRow[]> {
+    const { data } = await importMutation.mutateAsync({
+      dryRun: true,
+      rows: fileRows.map((row) => row.values),
+    });
+
+    // A cell the spreadsheet could not work out explains the row better than what the API makes of it.
+    return data.rows.map((row) => {
+      const { cellErrors } = fileRows[row.index];
+      return cellErrors.length > 0 ? { ...row, errors: cellErrors, treatmentCount: 0 } : row;
+    });
+  }
+
   async function checkFile(file: File | undefined) {
     if (!file) return;
     setChecking(true);
@@ -83,15 +96,12 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
       );
 
       if (!parsed.success) {
-        setErrors(parsed.errors);
+        setErrors([parsed.error]);
         return;
       }
 
-      const response = await importMutation.mutateAsync({
-        dryRun: true,
-        rows: parsed.rows.map((row) => row.values),
-      });
-      setChecked({ name: file.name, fileRows: parsed.rows, results: response.data.rows });
+      const results = await checkRows(parsed.rows);
+      setChecked({ name: file.name, fileRows: parsed.rows, results });
     } catch (error) {
       setErrors(getApiErrors(error));
     } finally {
@@ -130,12 +140,9 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
   // preview shows each new problem on its own row. Without any, the refusal itself is shown.
   async function recheckRows(file: CheckedFile, refusal: string[]) {
     try {
-      const { data } = await importMutation.mutateAsync({
-        dryRun: true,
-        rows: file.fileRows.map((row) => row.values),
-      });
-      const problems = data.rows.filter((row) => row.errors.length > 0).length;
-      setChecked({ ...file, results: data.rows });
+      const results = await checkRows(file.fileRows);
+      const problems = results.filter((row) => row.errors.length > 0).length;
+      setChecked({ ...file, results });
 
       return problems > problemRows.length
         ? ['Some rows are no longer ready. Their problems are listed first below.']

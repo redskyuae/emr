@@ -66,6 +66,7 @@ describe('toImportRows', () => {
       rows: [
         {
           rowNumber: 5,
+          cellErrors: [],
           values: { code: 'ABH', name: 'Abhyanga', category: 'PROCEDURE', unitPrice: 1250.5 },
         },
       ],
@@ -91,30 +92,30 @@ describe('toImportRows', () => {
   it('should explain a file without the needed headings or without rows', () => {
     expect(toImportRows([['Name', 'Price']])).toEqual({
       success: false,
-      errors: ['The file needs a heading row with Name, Code, Category and Price columns.'],
+      error: 'The file needs a heading row with Name, Code, Category and Price columns.',
     });
     expect(toImportRows([header])).toEqual({
       success: false,
-      errors: ['The file has no Charge Items under its heading row.'],
+      error: 'The file has no Charge Items under its heading row.',
     });
   });
 
-  it('should name every cell that shows a spreadsheet error, except in columns it ignores', () => {
-    const headings = [...header, 'Active', 'Margin'];
+  it('should keep spreadsheet errors on their own rows, except in columns it ignores', () => {
+    const result = toImportRows([
+      [...header, 'Active', 'Margin'],
+      ['Oil', 'OIL', 'Other', '#DIV/0!', '#N/A', ''],
+      ['Steam', 'STM', 'Other', '20', '', '#REF!'],
+    ]);
 
-    expect(
-      toImportRows([
-        headings,
-        ['Oil', 'OIL', 'Other', '#DIV/0!', '', '#REF!'],
-        ['Steam', 'STM', 'Other', '20', '#N/A', ''],
-      ])
-    ).toEqual({
-      success: false,
-      errors: [
-        'Row 2: Price shows #DIV/0!. Correct it in the file and try again.',
-        'Row 3: Active shows #N/A. Correct it in the file and try again.',
+    expect(result).toMatchObject({
+      success: true,
+      rows: [
+        {
+          rowNumber: 2,
+          cellErrors: ['Price shows #DIV/0! in the file.', 'Active shows #N/A in the file.'],
+        },
+        { rowNumber: 3, cellErrors: [] },
       ],
     });
-    expect(toImportRows([headings, ['Oil', 'OIL', 'Other', '20', '', '#REF!']]).success).toBe(true);
   });
 });

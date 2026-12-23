@@ -2,7 +2,7 @@
 
 import { createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImportChargeItemsRequest } from '@/app/api/v1/charge-items/import/types';
@@ -33,7 +33,7 @@ const checkedRows = (request: ImportChargeItemsRequest, errorsOf: (code: unknown
     },
   });
 
-function openWithFile(codes: string[], reply: Reply) {
+function openWithFile(codes: string[], reply: Reply, moreLines: string[] = []) {
   const requests: ImportChargeItemsRequest[] = [];
   vi.stubGlobal(
     'fetch',
@@ -50,7 +50,8 @@ function openWithFile(codes: string[], reply: Reply) {
       createElement(ImportChargeItemsDialog, { open: true, onClose: vi.fn() })
     )
   );
-  const csv = ['Name,Code,Category,Price', ...codes.map((code) => `Item ${code},${code},Other,10`)];
+  const lines = codes.map((code) => `Item ${code},${code},Other,10`);
+  const csv = ['Name,Code,Category,Price', ...lines, ...moreLines];
   fireEvent.change(screen.getByLabelText('Price list file'), {
     target: { files: [new File([csv.join('\n')], 'prices.csv')] },
   });
@@ -100,6 +101,23 @@ describe('ImportChargeItemsDialog', () => {
     // The second row sent is the file's row 4.
     expect(await screen.findByText('Row 4: Problem with C')).toBeTruthy();
     expect(screen.queryByText(/Row 2:/)).toBeNull();
+  });
+
+  it('should import the good rows beside one with a spreadsheet error', async () => {
+    const requests = openWithFile(
+      ['A', 'B'],
+      (request) =>
+        request.dryRun
+          ? checkedRows(request, () => [])
+          : Response.json({ data: { rows: [], dryRun: false, created: 1, linkedTreatments: 0 } }),
+      ['Item C,C,Other,#DIV/0!']
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 Charge Items' }));
+
+    expect(screen.getByText('Price shows #DIV/0! in the file.')).toBeTruthy();
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].rows.map((row) => row.code)).toEqual(['A', 'B']);
   });
 
   it('should let staff reach every problem beyond the first 200 rows', async () => {

@@ -4,10 +4,15 @@ import type { ImportChargeItemsRequest } from '@/app/api/v1/charge-items/import/
 type ImportRowValues = ImportChargeItemsRequest['rows'][number];
 
 /** One data row, with the row number the user sees in their spreadsheet. */
-export type ChargeItemFileRow = { rowNumber: number; values: ImportRowValues };
+export type ChargeItemFileRow = {
+  rowNumber: number;
+  values: ImportRowValues;
+  /** Cells the spreadsheet itself could not work out. The row must not be imported. */
+  cellErrors: string[];
+};
 
 type ParsedImportFile =
-  { success: true; rows: ChargeItemFileRow[] } | { success: false; errors: string[] };
+  { success: true; rows: ChargeItemFileRow[] } | { success: false; error: string };
 
 const COLUMN_NAMES: Record<string, keyof ImportRowValues> = {
   name: 'name',
@@ -148,38 +153,33 @@ export function toImportRows(table: string[][]): ParsedImportFile {
   if (headerIndex === -1) {
     return {
       success: false,
-      errors: ['The file needs a heading row with Name, Code, Category and Price columns.'],
+      error: 'The file needs a heading row with Name, Code, Category and Price columns.',
     };
   }
 
   const fields = table[headerIndex].map((cell) => COLUMN_NAMES[normalizeHeader(cell)]);
-  const errors: string[] = [];
   const rows = table.slice(headerIndex + 1).flatMap((cells, index): ChargeItemFileRow[] => {
     const values: ImportRowValues = {};
-    // Rows are numbered from 1 in a spreadsheet.
-    const rowNumber = headerIndex + index + 2;
+    const cellErrors: string[] = [];
 
     cells.forEach((cell, column) => {
       const field = fields[column];
       const text = cell.trim();
       if (field && SPREADSHEET_ERROR.test(text)) {
-        errors.push(
-          `Row ${rowNumber}: ${table[headerIndex][column].trim()} shows ${text}. Correct it in the file and try again.`
-        );
-      } else if (field && text !== '' && values[field] === undefined) {
+        cellErrors.push(`${table[headerIndex][column].trim()} shows ${text} in the file.`);
+      }
+      if (field && text !== '' && values[field] === undefined) {
         values[field] = toFieldValue(field, text);
       }
     });
 
-    // Blank rows are skipped.
-    return Object.keys(values).length > 0 ? [{ rowNumber, values }] : [];
+    // Rows are numbered from 1 in a spreadsheet, and blank rows are skipped.
+    return Object.keys(values).length > 0
+      ? [{ rowNumber: headerIndex + index + 2, values, cellErrors }]
+      : [];
   });
-
-  if (errors.length > 0) {
-    return { success: false, errors };
-  }
 
   return rows.length > 0
     ? { success: true, rows }
-    : { success: false, errors: ['The file has no Charge Items under its heading row.'] };
+    : { success: false, error: 'The file has no Charge Items under its heading row.' };
 }
