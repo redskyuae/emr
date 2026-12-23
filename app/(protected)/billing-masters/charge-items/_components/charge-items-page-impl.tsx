@@ -9,6 +9,7 @@ import {
   PiCaretRightLight,
   PiPlusLight,
   PiReceiptDuotone,
+  PiUploadSimpleLight,
   PiMagnifyingGlassDuotone,
 } from 'react-icons/pi';
 
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/select';
 import { CHARGE_ITEM_CATEGORY_OPTIONS } from '../_utils/charge-item-category';
 import { DeleteChargeItemDialog } from './_modals/delete-charge-item-dialog';
+import { ImportChargeItemsDialog } from './_modals/import-charge-items-dialog';
 import { ChargeItemFormSheet } from './_sheets/charge-item-form-sheet';
 import { ChargeItemTable, ChargeItemTableSkeleton } from './charge-item-table';
 
@@ -65,8 +67,9 @@ export function ChargeItemsPageImpl() {
   const isFiltered = Boolean(debouncedSearch) || categoryFilter !== ALL_CATEGORIES;
 
   // The sheet opens straight from the URL: ?charge-item=new creates,
-  // ?charge-item=<id> edits once the row resolves from already-loaded query data.
+  // ?charge-item=import uploads a file, ?charge-item=<id> edits once the row resolves from already-loaded query data.
   const isCreating = chargeItemParam === 'new' && canCreate;
+  const isImporting = chargeItemParam === 'import' && Boolean(canCreate);
   const editingId =
     chargeItemParam !== null && chargeItemParam !== 'new' && /^\d+$/.test(chargeItemParam)
       ? Number(chargeItemParam)
@@ -76,7 +79,9 @@ export function ChargeItemsPageImpl() {
   const sheetOpen = isCreating || (canUpdate && editingId !== null && editingChargeItem !== null);
 
   const chargeItemAccessDenied =
-    (chargeItemParam === 'new' && !canCreateLoading && !canCreate) ||
+    ((chargeItemParam === 'new' || chargeItemParam === 'import') &&
+      !canCreateLoading &&
+      !canCreate) ||
     (editingId !== null && !canUpdateLoading && !canUpdate);
 
   useEffect(() => {
@@ -133,6 +138,14 @@ export function ChargeItemsPageImpl() {
 
             {canCreate ? (
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end lg:ml-auto">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void setChargeItemParam('import')}
+                >
+                  <PiUploadSimpleLight className="size-4" />
+                  Import file
+                </Button>
                 <Button type="button" onClick={() => void setChargeItemParam('new')}>
                   <PiPlusLight className="size-4" />
                   Add Charge Item
@@ -228,6 +241,8 @@ export function ChargeItemsPageImpl() {
         isCreating={isCreating}
         onClose={closeSheet}
       />
+
+      <ImportChargeItemsDialog open={isImporting} onClose={closeSheet} />
 
       <DeleteChargeItemDialog
         chargeItem={canDelete ? chargeItemPendingDelete : null}

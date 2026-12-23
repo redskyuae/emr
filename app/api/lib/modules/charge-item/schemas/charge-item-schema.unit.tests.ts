@@ -81,6 +81,12 @@ describe('ChargeItem schema', () => {
     ).toContain('Charge item unit price is required');
   });
 
+  it('should say when a unit price is not a number', () => {
+    expect(
+      errorsOf(createChargeItemSchema.safeParse({ ...validPayload, unitPrice: 'free' }))
+    ).toEqual(['Charge item unit price must be a number']);
+  });
+
   it('should uppercase code and trim name on successful parse', () => {
     expect(
       createChargeItemSchema.parse({
@@ -199,31 +205,24 @@ describe('ChargeItem schema', () => {
     ).toContain('Charge item description must be at most 500 characters');
   });
 
-  it('accepts a coded Visit service with separate prices and effective date', () => {
+  it('should accept a coded Visit service with its price and effective date', () => {
     expect(
       createChargeItemSchema.parse({
         ...validPayload,
         name: 'Established Patient – Level 3',
         code: '99213',
         unitPrice: 150,
-        cashPrice: 150,
-        insuranceContractPrice: 120,
         effectiveDate: '2026-01-01',
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
       })
     ).toMatchObject({
       code: '99213',
-      cashPrice: 150,
-      insuranceContractPrice: 120,
       effectiveDate: '2026-01-01',
       visitChargeKind: 'ESTABLISHED_CONSULTATION',
     });
   });
 
-  it('rejects invalid prices, dates, and free follow-up on the wrong service', () => {
-    expect(
-      errorsOf(createChargeItemSchema.safeParse({ ...validPayload, cashPrice: -1 }))
-    ).toContain('Cash price must be zero or more');
+  it('should reject invalid dates and free follow-up on the wrong service', () => {
     expect(
       createChargeItemSchema.safeParse({ ...validPayload, effectiveDate: '2026-02-30' }).success
     ).toBe(false);
@@ -268,7 +267,7 @@ describe('ChargeItem schema', () => {
     expect(
       errorsOf(
         createChargeItemSchema.safeParse({
-          name: 'In.Person',
+          name: 'In*Person',
           code: 'INP',
           category: 'CONSULTATION',
           unitPrice: 500,
@@ -286,5 +285,40 @@ describe('ChargeItem schema', () => {
         })
       )
     ).toContain('Charge item code must contain only letters, numbers, hyphens, and underscores.');
+  });
+
+  it.each(['Abhyanga + Swedana', 'Dr. Follow up', 'Pizhichil [60 min]'])(
+    'should accept the name %s, as a Treatment name does',
+    (name) => {
+      expect(createChargeItemSchema.parse({ ...validPayload, name }).name).toBe(name);
+    }
+  );
+
+  it('should drop the retired cash and insurance prices', () => {
+    const parsed = createChargeItemSchema.parse({
+      ...validPayload,
+      cashPrice: 90,
+      insuranceContractPrice: 80,
+    });
+
+    expect(parsed).not.toHaveProperty('cashPrice');
+    expect(parsed).not.toHaveProperty('insuranceContractPrice');
+  });
+
+  it('should link distinct Treatments to a Procedure only', () => {
+    expect(
+      createChargeItemSchema.parse({
+        ...validPayload,
+        category: 'PROCEDURE',
+        treatmentIds: [4, 4, 5],
+      }).treatmentIds
+    ).toEqual([4, 5]);
+    expect(
+      errorsOf(createChargeItemSchema.safeParse({ ...validPayload, treatmentIds: [4] }))
+    ).toContain('Only Procedure Charge Items can price Treatments');
+  });
+
+  it('should leave treatmentIds undefined on update when omitted', () => {
+    expect(updateChargeItemSchema.parse(validPayload).treatmentIds).toBeUndefined();
   });
 });

@@ -22,11 +22,17 @@ const followUpCharge = {
 function Form({
   chargeItems = [followUpCharge],
   hasRecentDoctorVisit = false,
+  treatmentChargeItem = null,
+  searchResults = [],
+  onSearch = () => {},
 }: {
   chargeItems?: ChargeItem[];
   hasRecentDoctorVisit?: boolean;
+  treatmentChargeItem?: ChargeItem | null;
+  searchResults?: ChargeItem[];
+  onSearch?: (query: string) => void;
 }) {
-  const [visitTypeCode, setVisitTypeCode] = useState<'FUP' | 'OPD'>('FUP');
+  const [visitTypeCode, setVisitTypeCode] = useState<'FUP' | 'OPD' | 'PROC'>('FUP');
   const form = useForm<CreateVisitFormValues>({
     defaultValues: {
       mode: 'walk-in',
@@ -42,7 +48,6 @@ function Form({
       paymentClassification: 'SELF_PAY',
       insurer: '',
       policyReference: '',
-      chargeKind: '',
       chargeItemId: '',
       chargeAmount: '',
       amountReceived: '0',
@@ -61,6 +66,8 @@ function Form({
       errors: form.formState.errors,
       setValue: form.setValue,
       chargeItems,
+      treatmentChargeItem,
+      chargeItemSearch: { error: false, searching: false, results: searchResults, onSearch },
       canBill: true,
       canCollectPayment: true,
       visitTypeCode,
@@ -77,9 +84,16 @@ function Form({
       'button',
       { type: 'button', onClick: () => setVisitTypeCode('OPD') },
       'Change to OPD'
+    ),
+    createElement(
+      'button',
+      { type: 'button', onClick: () => setVisitTypeCode('PROC') },
+      'Change to PROC'
     )
   );
 }
+
+const chargeItemInput = () => screen.getByLabelText(/^Charge Item/) as HTMLInputElement;
 
 afterEach(cleanup);
 
@@ -105,11 +119,10 @@ describe('Visit Billing', () => {
     render(createElement(Form));
     await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
     await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('4'));
-    expect(screen.queryByRole('option', { name: 'Set up in Billing Masters' })).toBeNull();
-    const chargeItemSelect = screen.getByLabelText(/Charge Item/) as HTMLSelectElement;
-    expect(chargeItemSelect.options).toHaveLength(2);
-    expect(chargeItemSelect.querySelectorAll('optgroup')).toHaveLength(1);
-    expect(screen.getByRole('option', { name: /FUP · Follow-up Consultation/ })).toBeTruthy();
+    expect(chargeItemInput().value).toBe('FUP · Follow-up Consultation');
+    await user.click(chargeItemInput());
+    expect(await screen.findAllByRole('option')).toHaveLength(1);
+    await user.keyboard('{Escape}');
     expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('200');
 
     await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
@@ -124,7 +137,7 @@ describe('Visit Billing', () => {
     await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe(''));
   });
 
-  it('requires staff to choose a coded consultation level and uses its Cash Price', async () => {
+  it('should require staff to choose a coded consultation level and use its price', async () => {
     const user = userEvent.setup();
     const levels = [
       {
@@ -133,7 +146,7 @@ describe('Visit Billing', () => {
         code: '99212',
         name: 'Established Patient Level Two',
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
-        cashPrice: 90,
+        unitPrice: 90,
       },
       {
         ...followUpCharge,
@@ -141,15 +154,15 @@ describe('Visit Billing', () => {
         code: '99213',
         name: 'Established Patient Level Three',
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
-        cashPrice: 120,
-        insuranceContractPrice: 80,
+        unitPrice: 120,
       },
     ] as ChargeItem[];
     render(createElement(Form, { chargeItems: levels }));
     await user.click(screen.getByRole('button', { name: 'Change to OPD' }));
     await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
     expect(screen.getByTestId('charge-item-id').textContent).toBe('');
-    await user.selectOptions(screen.getByLabelText(/Charge Item/), '13');
+    await user.click(chargeItemInput());
+    await user.click(await screen.findByRole('option', { name: /Level Three/ }));
     expect(screen.getByTestId('charge-item-id').textContent).toBe('13');
     expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('120');
     await user.selectOptions(screen.getByLabelText(/Payment classification/), 'REIMBURSEMENT');
@@ -166,7 +179,9 @@ describe('Visit Billing', () => {
     );
     await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
     await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('4'));
-    expect(screen.getByRole('option', { name: /Follow-up Consultation · 0\.00/ })).toBeTruthy();
+    await user.click(chargeItemInput());
+    expect((await screen.findByRole('option')).textContent).toContain('0.00');
+    await user.keyboard('{Escape}');
     expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('0');
     expect(screen.getByText(/Eligible follow-up within 7 days/)).toBeTruthy();
   });
@@ -183,14 +198,81 @@ describe('Visit Billing', () => {
             name: 'Established Patient Level Three',
             visitChargeKind: 'ESTABLISHED_CONSULTATION',
             freeFollowUpEligible: true,
-            cashPrice: 120,
+            unitPrice: 120,
           } as ChargeItem,
         ],
         hasRecentDoctorVisit: true,
       })
     );
     await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
-    await user.selectOptions(screen.getByLabelText(/Charge Item/), '13');
+    await user.click(chargeItemInput());
+    await user.click(await screen.findByRole('option', { name: /Level Three/ }));
     expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('0');
+  });
+
+  const session = {
+    ...followUpCharge,
+    id: 20,
+    code: 'TREAT_SESSION',
+    name: 'Treatment Session',
+    category: 'PROCEDURE',
+    visitChargeKind: 'TREATMENT_SESSION',
+    unitPrice: 250,
+  } as ChargeItem;
+  const abhyanga = {
+    ...followUpCharge,
+    id: 21,
+    code: 'ABH',
+    name: 'Abhyanga + Swedana',
+    category: 'PROCEDURE',
+    unitPrice: 320,
+  } as ChargeItem;
+
+  it('should suggest the price of the booked Treatment over the general session charge', async () => {
+    const user = userEvent.setup();
+    render(createElement(Form, { chargeItems: [session], treatmentChargeItem: abhyanga }));
+    await user.click(screen.getByRole('button', { name: 'Change to PROC' }));
+    await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+
+    await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('21'));
+    expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('320');
+    expect(screen.getByText(/Priced for the Treatment booked/)).toBeTruthy();
+  });
+
+  it('should fall back to the general session charge until the Treatment price is effective', async () => {
+    const user = userEvent.setup();
+    render(
+      createElement(Form, {
+        chargeItems: [session],
+        treatmentChargeItem: { ...abhyanga, effectiveDate: '2027-01-01' },
+      })
+    );
+    await user.click(screen.getByRole('button', { name: 'Change to PROC' }));
+    await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+
+    await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('20'));
+  });
+
+  it('should search all Charge Items and keep the picked one', async () => {
+    const user = userEvent.setup();
+    const searches: string[] = [];
+    render(
+      createElement(Form, {
+        searchResults: [abhyanga],
+        onSearch: (query: string) => searches.push(query),
+      })
+    );
+    await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+    await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('4'));
+
+    await user.clear(chargeItemInput());
+    expect(screen.getByTestId('charge-item-id').textContent).toBe('4');
+    await user.type(chargeItemInput(), 'abh');
+    expect(searches).toContain('abh');
+    await user.click(await screen.findByRole('option', { name: /Abhyanga/ }));
+
+    expect(screen.getByTestId('charge-item-id').textContent).toBe('21');
+    expect(chargeItemInput().value).toBe('ABH · Abhyanga + Swedana');
+    expect((screen.getByLabelText(/Visit charge/) as HTMLInputElement).value).toBe('320');
   });
 });

@@ -13,13 +13,13 @@ export type UpdateChargeItemRequest = {
   codeType?: ChargeItemCodeType;
   category: ChargeItemCategory;
   unitPrice: number;
-  cashPrice?: number | null;
-  insuranceContractPrice?: number | null;
   freeFollowUpEligible?: boolean;
   effectiveDate?: string | null;
   visitChargeKind?: VisitChargeKind | null;
   description?: string | null;
   isActive?: boolean;
+  // Omit to keep the stored Treatment links; an empty list clears them.
+  treatmentIds?: number[];
 };
 
 export type DeleteChargeItemResponse = void;

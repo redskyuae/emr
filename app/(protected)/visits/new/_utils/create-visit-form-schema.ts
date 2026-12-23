@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
 import type { PaymentMethod } from '@/app/api/lib/modules/invoice/schemas/invoice-schema';
-import { VISIT_CHARGE_OPTIONS } from './visit-charge-options';
-
-const VISIT_CHARGE_KINDS = VISIT_CHARGE_OPTIONS.map((option) => option.value);
 
 const PAYMENT_METHODS = [
   'CASH',
@@ -54,7 +51,6 @@ export const createVisitFormSchema = z
     paymentClassification: z.enum(['SELF_PAY', 'REIMBURSEMENT']),
     insurer: z.string().trim(),
     policyReference: z.string().trim(),
-    chargeKind: z.union([z.literal(''), z.enum(VISIT_CHARGE_KINDS)]),
     chargeItemId: z.string(),
     chargeAmount: z.string(),
     amountReceived: z.string(),
@@ -94,19 +90,11 @@ export const createVisitFormSchema = z
       }
     }
 
-    if (!values.chargeKind) {
-      context.addIssue({
-        code: 'custom',
-        path: ['chargeKind'],
-        message: 'Choose a Visit Charge Item.',
-      });
-    }
-
     if (!/^\d+$/.test(values.chargeItemId) || Number(values.chargeItemId) <= 0) {
       context.addIssue({
         code: 'custom',
-        path: ['chargeKind'],
-        message: 'Set up the selected Charge Item in Billing Masters.',
+        path: ['chargeItemId'],
+        message: 'Choose a Charge Item.',
       });
     }
 

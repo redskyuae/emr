@@ -10,6 +10,8 @@ export type GetChargeItemsParams = {
   tenantId: unknown;
   category?: unknown;
   isActive?: boolean;
+  forVisit?: boolean;
+  treatmentId?: unknown;
 };
 
 export async function getChargeItemsQuery({
@@ -19,8 +21,10 @@ export async function getChargeItemsQuery({
   query,
   category,
   isActive,
+  forVisit,
+  treatmentId,
 }: GetChargeItemsParams): Promise<ListQueryResult<ChargeItem>> {
-  const validationResult = validateGetChargeItems(tenantId, category);
+  const validationResult = validateGetChargeItems(tenantId, category, treatmentId);
 
   if (!validationResult.success) {
     return { success: false, errors: validationResult.errors };
@@ -29,10 +33,12 @@ export async function getChargeItemsQuery({
   const { data, total } = await chargeItemRepository.getChargeItems({
     tenantId: validationResult.data.tenantId,
     category: validationResult.data.category,
+    treatmentId: validationResult.data.treatmentId,
     page,
     limit,
     query,
     isActive,
+    forVisit,
   });
 
   return { success: true, data, total };

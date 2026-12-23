@@ -6,8 +6,8 @@ export { VISIT_CHARGE_OPTIONS };
 
 export type VisitChargeKind = (typeof VISIT_CHARGE_OPTIONS)[number]['value'];
 
-export function visitChargePrice(item: ChargeItem) {
-  return item.cashPrice ?? item.unitPrice;
+export function isEffectiveOn(item: ChargeItem, visitDate?: string | null) {
+  return !visitDate || !item.effectiveDate || item.effectiveDate <= visitDate;
 }
 
 export function isFreeFollowUpCharge(
@@ -27,10 +27,7 @@ export function listVisitChargeItems(
 ) {
   const category = kind === 'TREATMENT_SESSION' ? 'PROCEDURE' : 'CONSULTATION';
   const available = items.filter(
-    (item) =>
-      item.isActive &&
-      item.category === category &&
-      (!visitDate || !item.effectiveDate || item.effectiveDate <= visitDate)
+    (item) => item.isActive && item.category === category && isEffectiveOn(item, visitDate)
   );
   const explicit = available.filter((item) => item.visitChargeKind === kind);
   const legacy = available.filter(

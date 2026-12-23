@@ -8,8 +8,7 @@ const base = {
   codeType: 'LOCAL' as const,
   category: 'CONSULTATION' as const,
   unitPrice: '500',
-  cashPrice: '',
-  insuranceContractPrice: '',
+  treatments: [],
   effectiveDate: '',
   freeFollowUpEligible: false,
   visitChargeKind: '' as const,
@@ -77,5 +76,14 @@ describe('chargeItemFormSchema code type', () => {
 
     expect(errors).toContain('Code is required.');
     expect(errors).not.toContain(CPT_MESSAGE);
+  });
+});
+
+describe('chargeItemFormSchema name', () => {
+  it('should accept the + and . that Treatment names use', () => {
+    const name = 'Abhyanga + Swedana 1.5 hr';
+
+    expect(chargeItemFormSchema.parse({ ...base, name }).name).toBe(name);
+    expect(chargeItemFormSchema.safeParse({ ...base, name: 'Oil * massage' }).success).toBe(false);
   });
 });

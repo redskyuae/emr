@@ -7,9 +7,11 @@ import {
 } from '@/app/(protected)/appointments/_utils/appointment-date';
 import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useDebouncedValue } from '@tanstack/react-pacer';
+import { useFormContext, useWatch } from 'react-hook-form';
 import { CiTrash } from 'react-icons/ci';
 import { PiListPlusDuotone, PiPlusLight } from 'react-icons/pi';
 
+import type { ChargeItem } from '@/app/api/lib/modules/charge-item/schemas/charge-item-schema';
 import { useChargeItemsQuery } from '@/app/queries/billing/charge-items/useChargeItems';
 import { EmptyState } from '@/components/app/empty-state';
 import { Button } from '@/components/ui/button';
@@ -18,7 +20,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
 import { formatMoney } from '../_utils/invoice-display';
+import type { CreateInvoiceFormValues } from '../_utils/create-invoice-form-schema';
 import type { ComposerLine } from '../_utils/invoice-composer';
+import { ComposerTreatmentSuggestion } from './composer-treatment-suggestion';
 
 export function ComposerChargesCard({
   lines,
@@ -27,6 +31,7 @@ export function ComposerChargesCard({
   lines: ComposerLine[];
   onChange: (lines: ComposerLine[]) => void;
 }) {
+  const { control } = useFormContext<CreateInvoiceFormValues>();
   const timeZone = useTenantTimeZone();
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
@@ -43,9 +48,11 @@ export function ComposerChargesCard({
     (item) => !item.effectiveDate || item.effectiveDate <= today
   );
 
-  function addLine() {
-    const item = chargeItems.find((chargeItem) => String(chargeItem.id) === selectedId);
-    if (!item) return;
+  const encounterKind = useWatch({ control, name: 'encounterKind' });
+  const patientId = useWatch({ control, name: 'patientId' });
+  const visitId = useWatch({ control, name: 'visitId' });
+
+  function addLine(item: ChargeItem) {
     onChange([
       ...lines,
       {
@@ -53,9 +60,15 @@ export function ComposerChargesCard({
         chargeItemId: item.id,
         description: item.name,
         quantity: 1,
-        unitPrice: item.cashPrice ?? item.unitPrice,
+        unitPrice: item.unitPrice,
       },
     ]);
+  }
+
+  function addSelected() {
+    const item = chargeItems.find((chargeItem) => String(chargeItem.id) === selectedId);
+    if (!item) return;
+    addLine(item);
     setSelectedId('');
   }
 
@@ -72,6 +85,15 @@ export function ComposerChargesCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {encounterKind === 'visit' && patientId && visitId ? (
+          <ComposerTreatmentSuggestion
+            patientId={Number(patientId)}
+            visitId={Number(visitId)}
+            today={today}
+            addedChargeItemIds={lines.map((line) => line.chargeItemId)}
+            onAdd={addLine}
+          />
+        ) : null}
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
           <div className="space-y-1">
             <Label htmlFor="charge-search">Find Charge Item</Label>
@@ -93,12 +115,12 @@ export function ComposerChargesCard({
               <option value="">Select a Charge Item</option>
               {chargeItems.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name} · {item.code} · {formatMoney(item.cashPrice ?? item.unitPrice)}
+                  {item.name} · {item.code} · {formatMoney(item.unitPrice)}
                 </option>
               ))}
             </NativeSelect>
           </div>
-          <Button type="button" variant="outline" disabled={!selectedId} onClick={addLine}>
+          <Button type="button" variant="outline" disabled={!selectedId} onClick={addSelected}>
             <PiPlusLight className="size-4" /> Add
           </Button>
         </div>

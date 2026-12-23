@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { CiCircleAlert, CiFloppyDisk } from 'react-icons/ci';
@@ -38,6 +38,7 @@ import {
   getChargeItemCodeTypeDetails,
 } from '../../_utils/charge-item-code-type';
 import { VISIT_CHARGE_OPTIONS } from '@/lib/visit-charge-options';
+import { ChargeItemTreatmentsField } from '../charge-item-treatments-field';
 import {
   chargeItemFormSchema,
   type ChargeItemFormValues,
@@ -49,11 +50,10 @@ const EMPTY_FORM: ChargeItemFormValues = {
   codeType: 'LOCAL',
   category: 'CONSULTATION',
   unitPrice: '',
-  cashPrice: '',
-  insuranceContractPrice: '',
   effectiveDate: '',
   freeFollowUpEligible: false,
   visitChargeKind: '',
+  treatments: [],
   description: '',
   isActive: true,
 };
@@ -88,6 +88,8 @@ export function ChargeItemFormSheet({
     formState: { errors },
   } = form;
   const codeType = useWatch({ control, name: 'codeType' });
+  const category = useWatch({ control, name: 'category' });
+  const sheetRef = useRef<HTMLDivElement>(null);
   const codeTypeDetails = getChargeItemCodeTypeDetails(codeType);
 
   useEffect(() => {
@@ -103,14 +105,10 @@ export function ChargeItemFormSheet({
             codeType: chargeItem.codeType,
             category: chargeItem.category,
             unitPrice: String(chargeItem.unitPrice),
-            cashPrice: chargeItem.cashPrice === null ? '' : String(chargeItem.cashPrice),
-            insuranceContractPrice:
-              chargeItem.insuranceContractPrice === null
-                ? ''
-                : String(chargeItem.insuranceContractPrice),
             effectiveDate: chargeItem.effectiveDate ?? '',
             freeFollowUpEligible: chargeItem.freeFollowUpEligible,
             visitChargeKind: chargeItem.visitChargeKind ?? '',
+            treatments: chargeItem.treatments,
             description: chargeItem.description ?? '',
             isActive: chargeItem.isActive,
           }
@@ -125,12 +123,11 @@ export function ChargeItemFormSheet({
       codeType: values.codeType,
       category: values.category,
       unitPrice: Number(values.unitPrice),
-      cashPrice: values.cashPrice === '' ? null : Number(values.cashPrice),
-      insuranceContractPrice:
-        values.insuranceContractPrice === '' ? null : Number(values.insuranceContractPrice),
       effectiveDate: values.effectiveDate || null,
       freeFollowUpEligible: values.freeFollowUpEligible,
       visitChargeKind: values.visitChargeKind || null,
+      treatmentIds:
+        values.category === 'PROCEDURE' ? values.treatments.map((treatment) => treatment.id) : [],
       description: values.description || undefined,
       isActive: values.isActive,
     };
@@ -166,6 +163,7 @@ export function ChargeItemFormSheet({
   return (
     <Sheet open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
       <SheetContent
+        ref={sheetRef}
         side="right"
         className="shadow-fluent-64 w-full gap-0 p-0 data-[side=right]:w-full sm:max-w-lg"
         style={{ width: 'min(512px, 100vw)', maxWidth: '100vw' }}
@@ -176,7 +174,7 @@ export function ChargeItemFormSheet({
           </SheetTitle>
           <SheetDescription>
             {isCreating
-              ? 'Add a billable service or item with its prices to the catalogue.'
+              ? 'Add a billable service or item with its price to the catalogue.'
               : 'Update the Charge Item. Price changes never alter existing Invoices.'}
           </SheetDescription>
         </SheetHeader>
@@ -333,7 +331,7 @@ export function ChargeItemFormSheet({
 
               <Field data-invalid={Boolean(errors.unitPrice)}>
                 <FieldLabel htmlFor="charge-item-unit-price">
-                  Standard price{' '}
+                  Price{' '}
                   <span aria-hidden className="text-destructive">
                     *
                   </span>
@@ -351,42 +349,20 @@ export function ChargeItemFormSheet({
                 {errors.unitPrice ? <FieldError>{errors.unitPrice.message}</FieldError> : null}
               </Field>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field data-invalid={Boolean(errors.cashPrice)}>
-                  <FieldLabel htmlFor="charge-item-cash-price">Cash price</FieldLabel>
-                  <Input
-                    id="charge-item-cash-price"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    inputMode="decimal"
-                    placeholder="Uses standard price"
-                    {...register('cashPrice')}
-                  />
-                  {errors.cashPrice ? <FieldError>{errors.cashPrice.message}</FieldError> : null}
-                </Field>
-                <Field data-invalid={Boolean(errors.insuranceContractPrice)}>
-                  <FieldLabel htmlFor="charge-item-insurance-price">
-                    Insurance contract price
-                  </FieldLabel>
-                  <Input
-                    id="charge-item-insurance-price"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    inputMode="decimal"
-                    placeholder="Not configured"
-                    {...register('insuranceContractPrice')}
-                  />
-                  {errors.insuranceContractPrice ? (
-                    <FieldError>{errors.insuranceContractPrice.message}</FieldError>
-                  ) : null}
-                </Field>
-              </div>
-              <p className="text-muted-foreground text-xs">
-                Insurance contract price is held for direct insurer billing. Patient-paid
-                reimbursement uses the cash price.
-              </p>
+              {category === 'PROCEDURE' ? (
+                <Controller
+                  control={control}
+                  name="treatments"
+                  render={({ field }) => (
+                    <ChargeItemTreatmentsField
+                      value={field.value}
+                      onChange={field.onChange}
+                      portalContainer={sheetRef}
+                    />
+                  )}
+                />
+              ) : null}
+
               <Field data-invalid={Boolean(errors.effectiveDate)}>
                 <FieldLabel htmlFor="charge-item-effective-date">Effective date</FieldLabel>
                 <Input id="charge-item-effective-date" type="date" {...register('effectiveDate')} />

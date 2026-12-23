@@ -95,7 +95,7 @@ export async function validateAddInvoiceLine(
   }
 
   const quantity = payloadResult.data.quantity;
-  const unitPrice = payloadResult.data.unitPrice ?? chargeItem.cashPrice ?? chargeItem.unitPrice;
+  const unitPrice = payloadResult.data.unitPrice ?? chargeItem.unitPrice;
   const amount = roundMoney(quantity * unitPrice);
 
   if (amount > MAX_MONEY_AMOUNT) {

@@ -1,6 +1,6 @@
 import type { Control, FieldErrors, UseFormSetValue } from 'react-hook-form';
 import { Controller, useWatch } from 'react-hook-form';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { IconType } from 'react-icons';
 import { CiClock1, CiMoneyBill, CiNoWaitingSign, CiReceipt } from 'react-icons/ci';
 import { PiArrowsCounterClockwiseLight } from 'react-icons/pi';
@@ -33,11 +33,11 @@ import type { CreateVisitFormValues } from '../_utils/create-visit-form-schema';
 import { SectionHeading } from './section-heading';
 import {
   listVisitChargeItems,
+  isEffectiveOn,
   isFreeFollowUpCharge,
   suggestedVisitChargeKind,
-  visitChargePrice,
-  VISIT_CHARGE_OPTIONS,
 } from '../_utils/visit-charge-options';
+import { VisitChargeItemCombobox, type ChargeItemSearch } from './visit-charge-item-combobox';
 
 const BILLING_CHOICES = [
   {
@@ -69,7 +69,11 @@ type Props = {
   control: Control<CreateVisitFormValues>;
   errors: FieldErrors<CreateVisitFormValues>;
   setValue: UseFormSetValue<CreateVisitFormValues>;
+  /** The Charge Items offered without a search. */
   chargeItems: ChargeItem[];
+  /** The Charge Item that prices the Appointment's Treatment, when one is linked. */
+  treatmentChargeItem: ChargeItem | null;
+  chargeItemSearch: ChargeItemSearch;
   canBill: boolean;
   canCollectPayment: boolean;
   visitTypeCode: string | null;
@@ -86,6 +90,8 @@ export function VisitBillingFields({
   errors,
   setValue,
   chargeItems,
+  treatmentChargeItem,
+  chargeItemSearch,
   canBill,
   canCollectPayment,
   visitTypeCode,
@@ -99,10 +105,11 @@ export function VisitBillingFields({
   const createInvoice = useWatch({ control, name: 'createInvoice' });
   const paymentClassification = useWatch({ control, name: 'paymentClassification' });
   const paymentTiming = useWatch({ control, name: 'paymentTiming' });
-  const chargeKind = useWatch({ control, name: 'chargeKind' });
   const chargeItemId = useWatch({ control, name: 'chargeItemId' });
   const chargeAmount = useWatch({ control, name: 'chargeAmount' });
   const amountReceived = useWatch({ control, name: 'amountReceived' });
+  // A searched item is not among the offered ones, so it is kept here once picked.
+  const [pickedItem, setPickedItem] = useState<ChargeItem | null>(null);
   const lastSuggestedContext = useRef<string | null>(null);
   const calculatedBalance =
     Number(chargeAmount || 0) - (paymentTiming === 'NOW' ? Number(amountReceived || 0) : 0);
@@ -110,32 +117,39 @@ export function VisitBillingFields({
     chargeAmount && Number.isFinite(calculatedBalance) ? Math.max(0, calculatedBalance) : null;
 
   useEffect(() => {
-    if (!createInvoice) return;
-    const context = `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}`;
-    if (lastSuggestedContext.current === context && chargeKind) return;
+    if (!createInvoice || loading || error) return;
+    const context = `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}:${treatmentChargeItem?.id ?? ''}`;
+    if (lastSuggestedContext.current === context && chargeItemId) return;
     lastSuggestedContext.current = context;
 
     const suggestion = suggestedVisitChargeKind(visitTypeCode, patientType);
     const candidates = suggestion ? listVisitChargeItems(chargeItems, suggestion, visitDate) : [];
     // A CPT level must be selected by staff from the documented service; Visit type alone cannot establish it.
-    const match =
+    const onlyCandidate =
       candidates.length === 1 && !/^\d{5}$/.test(candidates[0].code) ? candidates[0] : null;
-    setValue('chargeKind', match && suggestion ? suggestion : '', { shouldValidate: true });
+    // The price of the Appointment's own Treatment beats the general Treatment Session charge.
+    const match =
+      suggestion === 'TREATMENT_SESSION' &&
+      treatmentChargeItem &&
+      isEffectiveOn(treatmentChargeItem, visitDate)
+        ? treatmentChargeItem
+        : onlyCandidate;
     setValue('chargeItemId', match ? String(match.id) : '', { shouldValidate: true });
     const amount = match
       ? String(
-          isFreeFollowUpCharge(match, visitTypeCode, hasRecentDoctorVisit)
-            ? 0
-            : visitChargePrice(match)
+          isFreeFollowUpCharge(match, visitTypeCode, hasRecentDoctorVisit) ? 0 : match.unitPrice
         )
       : '';
     setValue('chargeAmount', amount, { shouldValidate: true });
     // Collecting now defaults to the full suggested charge.
     if (paymentTiming === 'NOW') setValue('amountReceived', amount, { shouldValidate: true });
   }, [
+    error,
+    loading,
     chargeItems,
-    chargeKind,
+    chargeItemId,
     createInvoice,
+    treatmentChargeItem,
     patientType,
     paymentTiming,
     setValue,
@@ -144,9 +158,15 @@ export function VisitBillingFields({
     hasRecentDoctorVisit,
   ]);
 
-  const selectedItem = chargeItems.find((item) => item.id === Number(chargeItemId));
+  const selectedItem =
+    [treatmentChargeItem, pickedItem, ...chargeItems].find(
+      (item) => item?.id === Number(chargeItemId)
+    ) ?? null;
   const freeFollowUp =
     selectedItem && isFreeFollowUpCharge(selectedItem, visitTypeCode, hasRecentDoctorVisit);
+
+  const priceOf = (item: ChargeItem) =>
+    isFreeFollowUpCharge(item, visitTypeCode, hasRecentDoctorVisit) ? 0 : item.unitPrice;
 
   const choice = billingChoiceOf({ createInvoice, paymentTiming });
 
@@ -223,15 +243,15 @@ export function VisitBillingFields({
                 </AlertDescription>
               </Alert>
             ) : null}
-            {!loading && !error && chargeItems.length === 0 ? (
+            {!loading && !error && chargeItems.length === 0 && !treatmentChargeItem ? (
               <p className="text-muted-foreground text-sm">
-                No active Charge Items are available. Configure the workflow prices in Billing
-                Masters or create the Visit without an Invoice.
+                No Visit services are set up. Search for another Charge Item, or create the Visit
+                without an Invoice.
               </p>
             ) : null}
             <p className="text-muted-foreground text-sm">
-              Select the documented Visit service and code. Cash Price is used when configured;
-              otherwise Standard Price applies. You can adjust this Visit&apos;s charge below.
+              Select the documented Visit service, or search all Charge Items by name or code. You
+              can adjust this Visit&apos;s charge below.
             </p>
             <Controller
               control={control}
@@ -299,68 +319,36 @@ export function VisitBillingFields({
                   control={control}
                   name="chargeItemId"
                   render={({ field }) => (
-                    <Field data-invalid={Boolean(errors.chargeKind)}>
+                    <Field data-invalid={Boolean(errors.chargeItemId)}>
                       <FieldLabel htmlFor="visit-charge-item">
                         Charge Item{' '}
                         <span aria-hidden="true" className="text-destructive">
                           *
                         </span>
                       </FieldLabel>
-                      <NativeSelect
-                        {...field}
+                      <VisitChargeItemCombobox
                         id="visit-charge-item"
-                        aria-required
-                        className="w-full"
+                        value={selectedItem}
+                        priceOf={priceOf}
+                        visitDate={visitDate}
+                        chargeItems={chargeItems}
+                        search={chargeItemSearch}
+                        treatmentChargeItem={treatmentChargeItem}
                         disabled={loading || error}
-                        onChange={(event) => {
-                          field.onChange(event);
-                          const item = chargeItems.find(
-                            (candidate) => candidate.id === Number(event.target.value)
-                          );
-                          const kind = VISIT_CHARGE_OPTIONS.find(
-                            (option) =>
-                              item &&
-                              listVisitChargeItems(chargeItems, option.value, visitDate).some(
-                                (candidate) => candidate.id === item.id
-                              )
-                          )?.value;
-                          setValue('chargeKind', kind ?? '', { shouldValidate: true });
-                          setValue(
-                            'chargeAmount',
-                            item
-                              ? String(
-                                  isFreeFollowUpCharge(item, visitTypeCode, hasRecentDoctorVisit)
-                                    ? 0
-                                    : visitChargePrice(item)
-                                )
-                              : '',
-                            {
-                              shouldValidate: true,
-                            }
-                          );
+                        invalid={Boolean(errors.chargeItemId)}
+                        onBlur={field.onBlur}
+                        onSelect={(item) => {
+                          setPickedItem(item);
+                          field.onChange(String(item.id));
+                          setValue('chargeAmount', String(priceOf(item)), { shouldValidate: true });
                         }}
-                      >
-                        <NativeSelectOption value="">Select a Charge Item</NativeSelectOption>
-                        {VISIT_CHARGE_OPTIONS.map((option) => {
-                          const items = listVisitChargeItems(chargeItems, option.value, visitDate);
-                          if (items.length === 0) return null;
-                          return (
-                            <optgroup key={option.value} label={option.label}>
-                              {items.map((item) => (
-                                <NativeSelectOption key={item.id} value={String(item.id)}>
-                                  {item.code} · {item.name} ·{' '}
-                                  {formatMoney(
-                                    isFreeFollowUpCharge(item, visitTypeCode, hasRecentDoctorVisit)
-                                      ? 0
-                                      : visitChargePrice(item)
-                                  )}
-                                </NativeSelectOption>
-                              ))}
-                            </optgroup>
-                          );
-                        })}
-                      </NativeSelect>
-                      <FieldError>{errors.chargeKind?.message}</FieldError>
+                      />
+                      <FieldError>{errors.chargeItemId?.message}</FieldError>
+                      {selectedItem && selectedItem.id === treatmentChargeItem?.id ? (
+                        <p className="text-muted-foreground text-xs">
+                          Priced for the Treatment booked in this Appointment.
+                        </p>
+                      ) : null}
                       {freeFollowUp ? (
                         <p className="text-muted-foreground text-xs">
                           Eligible follow-up within 7 days of a completed Doctor Visit: suggested
