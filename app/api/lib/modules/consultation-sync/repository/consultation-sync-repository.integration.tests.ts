@@ -19,6 +19,7 @@ import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitDiagnosis as visitDiagnosisTable } from '@/app/db/schema/visit-diagnosis';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
+import { visitDiagnosisRepository } from '../../visit-diagnosis/repository/visit-diagnosis-repository';
 import type { SyncedConsultationValues } from '../schemas/consultation-sync-schema';
 import { consultationSyncRepository } from './consultation-sync-repository';
 
@@ -30,6 +31,7 @@ const SOURCE_ID = 14988;
 
 type Fixtures = {
   visitId: number;
+  doctorId: number;
   patientId: number;
   doctorUserId: string;
   consultationTypeId: number;
@@ -134,6 +136,7 @@ async function createFixtures(tenantId: string): Promise<Fixtures> {
     .returning({ id: ayurvedaDiagnosisCodeTable.id });
 
   return {
+    doctorId,
     patientId,
     doctorUserId: userId,
     visitId: await createVisit(tenantId, { patientId, doctorId, sourceId: 15074, queueToken: 1 }),
@@ -557,6 +560,102 @@ describe('consultationSyncRepository writes', () => {
     ).toEqual({ result: 'diagnoses-changed', noteId: null });
     expect(await liveNotes(fixtures.visitId)).toHaveLength(2);
     expect(await liveDiagnoses(fixtures.visitId)).toHaveLength(1);
+  });
+
+  it('should write nothing when the Visit was corrected after the consultation was validated', async () => {
+    const validated = values(fixtures, { diagnoses: [] });
+    const write = () =>
+      consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), validated);
+    const correctVisit = (correction: Partial<typeof visitTable.$inferInsert>) =>
+      db.update(visitTable).set(correction).where(eq(visitTable.id, fixtures.visitId));
+    const refused = { result: 'visit-changed', noteId: null };
+
+    await correctVisit({ patientId: await createPatient(tenantA, 'TCMTEST-02', 9002) });
+    expect(await write()).toEqual(refused);
+
+    await correctVisit({ patientId: fixtures.patientId, doctorId: null });
+    expect(await write()).toEqual(refused);
+
+    await correctVisit({ doctorId: fixtures.doctorId, isDeleted: true });
+    expect(await write()).toEqual(refused);
+    expect(await liveNotes(fixtures.visitId)).toEqual([]);
+
+    await correctVisit({ isDeleted: false });
+    expect((await write()).result).toBe('created');
+  });
+
+  it('should wait for a Visit correction under way, and then see it', async () => {
+    const otherPatientId = await createPatient(tenantA, 'TCMTEST-02', 9002);
+    let write: ReturnType<typeof consultationSyncRepository.writeSyncedConsultation> | undefined;
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(visitTable)
+        .set({ patientId: otherPatientId })
+        .where(eq(visitTable.id, fixtures.visitId));
+      write = consultationSyncRepository.writeSyncedConsultation(
+        tenantA,
+        stamp(1),
+        values(fixtures, { diagnoses: [] })
+      );
+      // Long enough for the write to reach the Visit before the correction commits.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    });
+
+    expect(await write).toEqual({ result: 'visit-changed', noteId: null });
+    expect(await liveNotes(fixtures.visitId)).toEqual([]);
+  });
+
+  it('should still correct and remove its diagnoses after the Visit editor saved the list', async () => {
+    await consultationSyncRepository.writeSyncedConsultation(tenantA, stamp(1), values(fixtures));
+    const ownDiagnosis = {
+      notes: 'Acute',
+      codeSystem: 'ICD10CM' as const,
+      diagnosisType: 'PRINCIPAL' as const,
+      diagnosisCodeId: fixtures.diagnosisCodeId,
+      ayurvedaDiagnosisCodeId: null,
+    };
+    const added = {
+      notes: null,
+      codeSystem: 'AYURVEDA' as const,
+      diagnosisType: 'PRINCIPAL' as const,
+      diagnosisCodeId: null,
+      ayurvedaDiagnosisCodeId: fixtures.ayurvedaCodeId,
+    };
+    await visitDiagnosisRepository.replaceVisitDiagnoses(tenantA, fixtures.visitId, [
+      ownDiagnosis,
+      added,
+    ]);
+
+    const corrected = await consultationSyncRepository.writeSyncedConsultation(
+      tenantA,
+      stamp(2, HASH_2),
+      values(fixtures, { diagnoses: [{ ...ownDiagnosis, notes: 'Chronic', sortOrder: 1 }] })
+    );
+    const afterUpdate = await liveDiagnoses(fixtures.visitId);
+
+    expect(corrected.result).toBe('updated');
+    expect(afterUpdate).toHaveLength(2);
+    expect(afterUpdate).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ notes: 'Chronic', sourceConsultationId: SOURCE_ID }),
+        expect.objectContaining({ codeSystem: 'AYURVEDA', sourceConsultationId: null }),
+      ])
+    );
+
+    await visitDiagnosisRepository.replaceVisitDiagnoses(tenantA, fixtures.visitId, [
+      { ...ownDiagnosis, notes: 'Chronic' },
+      added,
+    ]);
+    await consultationSyncRepository.deleteSyncedConsultation(
+      tenantA,
+      corrected.noteId!,
+      stamp(3, HASH_2)
+    );
+
+    expect(await liveDiagnoses(fixtures.visitId)).toEqual([
+      expect.objectContaining({ codeSystem: 'AYURVEDA', sourceConsultationId: null }),
+    ]);
   });
 
   it('should refuse a second Consultation note for the same source id, deleted or not', async () => {

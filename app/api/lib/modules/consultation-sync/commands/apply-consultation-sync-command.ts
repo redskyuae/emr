@@ -10,9 +10,19 @@ import type {
 } from '../schemas/consultation-sync-schema';
 import { validateConsultationSync } from '../validator/consultation-sync-validator';
 
-// Another consultation of the same Visit wrote Visit Diagnoses after this one was validated;
-// validating again sees them.
-class DiagnosesChangedError extends Error {}
+// What changed on the Visit after the consultation was validated; validating again sees it.
+const VISIT_CHANGES = {
+  'visit-changed': (sourceId: number) =>
+    `Source Consultation ${sourceId} met a change to its Visit meanwhile. Please retry.`,
+  'diagnoses-changed': (sourceId: number) =>
+    `Source Consultation ${sourceId} met Visit Diagnoses added to its Visit meanwhile. Please retry.`,
+};
+
+class VisitChangedError extends Error {
+  constructor(readonly change: keyof typeof VISIT_CHANGES) {
+    super(change);
+  }
+}
 
 function planStamp(plan: ConsultationSyncPlan) {
   return plan.action === 'park' ? plan.parked.stamp : plan.stamp;
@@ -39,8 +49,8 @@ async function applyPlan(plan: ConsultationSyncPlan): Promise<ConsultationSyncOu
         plan.stamp,
         plan.values
       );
-      if (result === 'diagnoses-changed') {
-        throw new DiagnosesChangedError();
+      if (result === 'visit-changed' || result === 'diagnoses-changed') {
+        throw new VisitChangedError(result);
       }
 
       // Stale means a newer message landed between validation and this write.
@@ -120,12 +130,10 @@ export async function applyConsultationSyncCommand(
   try {
     return { success: true, data: await apply(plan, payload, context) };
   } catch (error) {
-    if (error instanceof DiagnosesChangedError) {
+    if (error instanceof VisitChangedError) {
       return {
         success: false,
-        errors: [
-          `Source Consultation ${planStamp(plan).sourceId} met Visit Diagnoses added to its Visit meanwhile. Please retry.`,
-        ],
+        errors: [VISIT_CHANGES[error.change](planStamp(plan).sourceId)],
         status: StatusCodes.CONFLICT,
       };
     }

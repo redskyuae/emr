@@ -264,11 +264,67 @@ async function deleteOwnedRows(tx: Transaction, tenantId: string, sourceId: numb
     );
 }
 
+/**
+ * Locks the Visit the consultation's rows are under now and, for a write, the Visit it goes
+ * under. Visit Sync and the Visit editor lock the same row, so a Visit corrected or a diagnosis
+ * list saved at the same time either waits for this transaction or is seen by it. Locked in id
+ * order, so two consultations moving between the same Visits cannot deadlock.
+ */
+async function lockConsultationVisits(
+  tx: Transaction,
+  tenantId: string,
+  sourceId: number,
+  targetVisitId?: number
+) {
+  const [note] = await tx
+    .select({ visitId: clinicalNoteTable.visitId })
+    .from(clinicalNoteTable)
+    .where(and(eq(clinicalNoteTable.tenantId, tenantId), eq(clinicalNoteTable.sourceId, sourceId)))
+    .limit(1);
+  const visitIds = [note?.visitId, targetVisitId].filter((id) => id !== undefined && id !== null);
+
+  if (visitIds.length === 0) {
+    return;
+  }
+
+  await tx
+    .select({ id: visitTable.id })
+    .from(visitTable)
+    .where(and(eq(visitTable.tenantId, tenantId), inArray(visitTable.id, visitIds)))
+    .orderBy(asc(visitTable.id))
+    .for('update');
+}
+
+// Whether the Visit is still live, with the Patient and Doctor's user the consultation was
+// validated against. Visit Sync may have corrected it since, and the notes and vitals would then
+// go to the wrong Patient or author. Read once the Visit is locked, so it cannot change again.
+async function visitIsUnchanged(
+  tx: Transaction,
+  tenantId: string,
+  values: SyncedConsultationValues
+) {
+  const [visit] = await tx
+    .select({ patientId: visitTable.patientId, doctorUserId: doctorTable.userId })
+    .from(visitTable)
+    .leftJoin(
+      doctorTable,
+      and(eq(doctorTable.id, visitTable.doctorId), eq(doctorTable.tenantId, tenantId))
+    )
+    .where(
+      and(
+        eq(visitTable.id, values.visitId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return visit?.patientId === values.patientId && visit.doctorUserId === values.authorUserId;
+}
+
 // Whether the Visit Diagnoses a consultation is about to write still fit beside the Visit's
 // others: no code twice, and no more than the Visit editor saves. They were counted when the
-// consultation was validated, so they are counted again here under a lock on the Visit row: the
-// lock the Visit editor takes to save a Visit's diagnoses, so a save there, or another
-// consultation of the Visit, waits for this write or this one sees what it wrote.
+// consultation was validated, so they are counted again here, once the Visit is locked.
 async function diagnosesStillFit(
   tx: Transaction,
   tenantId: string,
@@ -278,12 +334,6 @@ async function diagnosesStillFit(
   if (values.diagnoses.length === 0) {
     return true;
   }
-
-  await tx
-    .select({ id: visitTable.id })
-    .from(visitTable)
-    .where(and(eq(visitTable.id, values.visitId), eq(visitTable.tenantId, tenantId)))
-    .for('update');
 
   const others = await findOtherVisitDiagnoses(tenantId, values.visitId, sourceId, tx);
   const key = (diagnosis: OtherVisitDiagnosis) =>
@@ -300,15 +350,16 @@ async function diagnosesStillFit(
  * Writes a Source Consultation under its Visit in one transaction: its Consultation note,
  * created or updated by source id, then its Progress Notes, Vital Signs and Visit Diagnoses
  * replaced as a set. `stale` means a newer message already reached the note, or a removal at
- * least as new was recorded; `diagnoses-changed` means another consultation wrote Visit
- * Diagnoses there since this one was validated. Neither writes anything.
+ * least as new was recorded; `visit-changed` means the Visit was deleted or given another Patient
+ * or Doctor since this one was validated, and `diagnoses-changed` that Visit Diagnoses were
+ * added there. None of them writes anything.
  */
 async function writeSyncedConsultation(
   tenantId: string,
   stamp: SourceStamp,
   values: SyncedConsultationValues
 ): Promise<{
-  result: 'created' | 'updated' | 'stale' | 'diagnoses-changed';
+  result: 'created' | 'updated' | 'stale' | 'visit-changed' | 'diagnoses-changed';
   noteId: number | null;
 }> {
   return db.transaction(async (tx) => {
@@ -316,6 +367,12 @@ async function writeSyncedConsultation(
 
     if (await isBlockedByRecordedRemoval(tx, tenantId, stamp)) {
       return { result: 'stale', noteId: null };
+    }
+
+    await lockConsultationVisits(tx, tenantId, stamp.sourceId, values.visitId);
+
+    if (!(await visitIsUnchanged(tx, tenantId, values))) {
+      return { result: 'visit-changed', noteId: null };
     }
 
     if (!(await diagnosesStillFit(tx, tenantId, stamp.sourceId, values))) {
@@ -396,6 +453,8 @@ async function writeSyncedConsultation(
 // Soft-deletes the Consultation note and everything it wrote, unless a newer message already
 // reached the note.
 async function removeNote(tx: Transaction, tenantId: string, noteId: number, stamp: SourceStamp) {
+  await lockConsultationVisits(tx, tenantId, stamp.sourceId);
+
   const now = new Date();
   const [removed] = await tx
     .update(clinicalNoteTable)

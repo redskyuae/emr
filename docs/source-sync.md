@@ -389,18 +389,23 @@ correction waits for its Visit even when the version it corrects is applied mean
   consultation, is not recorded again, and the Visit keeps to the Visit editor's limit of 20
   diagnoses; the rest are listed in the Assessment under "Diagnoses over the Visit limit". A
   narrative sent for a code the Visit already has is listed there too, under "Notes on diagnoses
-  already on the Visit", and the Visit's own row is left as it is. The limit and repeated codes
-  are checked again under the Visit row lock the Visit editor takes to save diagnoses; when they
-  no longer fit, the consultation fails as retryable and is validated again.
+  already on the Visit", and the Visit's own row is left as it is.
 
-The Progress Notes, Vital Signs and Visit Diagnoses carry `source_consultation_id` and are
-replaced as a set on every applied upsert: the old set is soft-deleted and the new one inserted.
-Rows entered in the EMR have no `source_consultation_id` and are never touched. A removed or
-merged consultation soft-deletes its note and its whole set. Ordering, repeats and removals follow
-[How a record is applied](#how-a-record-is-applied), keyed on the Consultation note
+Before it writes, the sync locks the Visit row, as Visit Sync and the Visit editor do, and checks
+again that the Visit is live with the same Patient and Doctor, and that the diagnoses still fit
+(the limit, and no code twice). When something changed since the consultation was validated,
+nothing is written and it fails as retryable, to be validated again.
+
+The Progress Notes, Vital Signs and Visit Diagnoses carry `source_consultation_id` and are replaced
+as a set on every applied upsert: the old set is soft-deleted and the new one inserted. Rows entered
+in the EMR have no `source_consultation_id` and are never touched. Saving the Visit's diagnosis list
+in the EMR keeps the id on each diagnosis saved as it was; one whose type or notes were edited there
+belongs to the EMR from then on, and the sync no longer corrects or removes it. A removed or merged
+consultation soft-deletes its note and its whole set. Ordering, repeats and removals follow [How a
+record is applied](#how-a-record-is-applied), keyed on the Consultation note
 (`clinical_note_tenant_source_idx` includes deleted rows). Writes and removals of one consultation
-take a transaction lock on its source id, so a removal and an older upsert arriving together
-cannot leave the consultation live.
+take a transaction lock on its source id, so a removal and an older upsert arriving together cannot
+leave the consultation live.
 
 **Author and signing (ADR 0056).** Every row is authored and recorded as the user of the Visit's
 Doctor, so a Visit with no Doctor refuses the consultation. When `endVisit.hasSignature` is true
