@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner';
 
 import { tenantLocalDateTime } from '@/app/api/lib/modules/appointment/schemas/appointment-slot';
+import { MAX_CHECK_IN_DOCUMENTS } from '@/app/api/lib/modules/visit/schemas/visit-schema';
 import { visitTypeRequiresDoctor } from '@/app/api/lib/modules/visit/visit-doctor-requirement';
 import type { VisitType } from '@/app/api/lib/modules/visit-type/schemas/visit-type-schema';
 import { getApiErrors } from '@/app/queries/api-error';
@@ -34,11 +35,15 @@ import { useCurrentPatientTreatmentPlansQuery } from '@/app/queries/patient-trea
 import { usePatientQuery } from '@/app/queries/patients/usePatients';
 import { useAdmitSourcesQuery } from '@/app/queries/visit-masters/admit-sources/useAdmitSources';
 import { useVisitTypesQuery } from '@/app/queries/visit-masters/visit-types/useVisitTypes';
+import { useActiveVisitQuery } from '@/app/queries/visits/useActiveVisit';
 import { useCheckInVisit } from '@/app/queries/visits/useCheckInVisit';
 import { useRecentDoctorVisitQuery } from '@/app/queries/visits/useRecentDoctorVisit';
+import { useIsUploadingVisitDocument } from '@/app/queries/visits/useUploadVisitDocument';
 import { useVisitPatientTypeQuery } from '@/app/queries/visits/useVisitPatientType';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
+import type { DocumentFile } from '@/components/clinical/document-preview-dialog';
+import { PendingDocumentsCard } from '@/components/clinical/pending-documents-card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import type { CheckInBillingStep } from '@/lib/analytics/events/funnel-events';
@@ -54,6 +59,8 @@ import {
   getWalkInVisitTypeId,
 } from '../_utils/appointment-visit-defaults';
 import { patientDisplayName } from '../_utils/patient-summary';
+import { VisitDocumentUploadButton } from '../../_components/visit-document-upload';
+import { ActiveVisitAlert } from './active-visit-alert';
 import { CheckInActionBar } from './check-in-action-bar';
 import { CheckInHeader } from './check-in-header';
 import { PatientConfirmation } from './patient-confirmation';
@@ -85,6 +92,7 @@ const DEFAULT_VALUES: CreateVisitFormValues = {
   paymentReference: '',
 };
 const EMPTY_VISIT_TYPES: VisitType[] = [];
+const NO_DOCUMENTS: DocumentFile[] = [];
 
 export function CreateVisitPageImpl({
   initialAppointmentId = null,
@@ -103,6 +111,8 @@ export function CreateVisitPageImpl({
     visitDate: string;
   } | null>(null);
   const [createdInvoiceId, setCreatedInvoiceId] = useState<number | null>(null);
+  // Kept per Patient, so a file uploaded for one is never saved on another's Visit.
+  const [documentsByPatient, setDocumentsByPatient] = useState<Record<number, DocumentFile[]>>({});
   const form = useForm<CreateVisitFormValues>({
     resolver: zodResolver(createVisitFormSchema),
     mode: 'onTouched',
@@ -145,6 +155,7 @@ export function CreateVisitPageImpl({
   );
   const currentUserQuery = useCurrentUserQuery();
   const { data: canCreate } = useHasPermission('visit:create');
+  const { data: canUploadDocuments } = useHasPermission('visit-document:upload');
   const { data: canCreateInvoice } = useHasPermission('invoice:create');
   const { data: canReadInvoice } = useHasPermission('invoice:read');
   const { data: canUpdateInvoice } = useHasPermission('invoice:update');
@@ -153,6 +164,7 @@ export function CreateVisitPageImpl({
   const { data: canReadChargeItems } = useHasPermission('charge-item:read');
   const { data: canReadTreatmentPlans } = useHasPermission('patient-treatment-plan:read');
   const checkInMutation = useCheckInVisit();
+  const uploadingDocument = useIsUploadingVisitDocument();
   const createInvoiceMutation = useCreateInvoice();
   const addInvoiceLineMutation = useAddInvoiceLine();
   const finalizeInvoiceMutation = useFinalizeInvoice();
@@ -208,6 +220,10 @@ export function CreateVisitPageImpl({
         : null;
   const patientQuery = usePatientQuery(selectedPatientId);
   const patient = patientQuery.data ?? null;
+  const activeVisitQuery = useActiveVisitQuery(selectedPatientId);
+  const activeVisit = activeVisitQuery.data ?? null;
+  const documents =
+    (selectedPatientId !== null && documentsByPatient[selectedPatientId]) || NO_DOCUMENTS;
   const patientTypeQuery = useVisitPatientTypeQuery(selectedPatientId);
   const treatmentPlansQuery = useCurrentPatientTreatmentPlansQuery(
     selectedPatientId,
@@ -255,6 +271,7 @@ export function CreateVisitPageImpl({
     createInvoice: includeInvoice,
     provisionalPatientId:
       patient && patient.registrationStatus !== 'registered' ? patient.id : null,
+    activeVisitPatientId: activeVisit && !confirmed ? activeVisit.patient.id : null,
   });
 
   // Moving between the Patient step and the Visit step swaps the page content,
@@ -263,10 +280,18 @@ export function CreateVisitPageImpl({
     stepRef.current?.scrollIntoView?.({ block: 'start' });
   }, [confirmed]);
 
+  function updateDocuments(id: number, update: (current: DocumentFile[]) => DocumentFile[]) {
+    setDocumentsByPatient((current) => ({ ...current, [id]: update(current[id] ?? []) }));
+  }
+
   async function confirmPatient() {
     setCheckingHistory(true);
 
     try {
+      // Checked again here because a colleague may have checked the Patient in since they were
+      // selected. A failed check does not hold staff up: creating the Visit enforces the rule.
+      if ((await activeVisitQuery.refetch()).data) return;
+
       const history = referenceDate ? await recentDoctorVisitQuery.refetch() : null;
       const hasRecentDoctorVisit = Boolean(history?.data);
       setHistoryError(!referenceDate || Boolean(history?.isError));
@@ -349,6 +374,7 @@ export function CreateVisitPageImpl({
             }),
         chiefComplaint: values.chiefComplaint || undefined,
         remarks: values.remarks || undefined,
+        documents: documents.length > 0 ? documents : undefined,
       });
     } catch (error) {
       analytics.recordRejected(error);
@@ -411,6 +437,8 @@ export function CreateVisitPageImpl({
   });
 
   const submitting = checkInMutation.isPending || billingPending;
+  // Check-in sends the documents as they were when it was pressed, before its own checks finish.
+  const documentsLocked = form.formState.isSubmitting || Boolean(createdVisit);
   const assignedDoctorName =
     appointment?.doctor?.name ?? doctors.find((doctor) => String(doctor.id) === doctorId)?.name;
   const primaryLabel = submitting
@@ -429,8 +457,13 @@ export function CreateVisitPageImpl({
             ? 'Create Visit & Invoice'
             : 'Create Visit';
   const primaryDisabled = !confirmed
-    ? !patient || patient.registrationStatus !== 'registered' || checkingHistory || loading
-    : !canCreate || loading || submitting || Boolean(createdVisit);
+    ? !patient ||
+      patient.registrationStatus !== 'registered' ||
+      activeVisitQuery.isLoading ||
+      Boolean(activeVisit) ||
+      checkingHistory ||
+      loading
+    : !canCreate || loading || submitting || uploadingDocument || Boolean(createdVisit);
 
   return (
     <SkeletonCrossfade isLoading={loading} skeleton={<CreateVisitLoader />}>
@@ -525,6 +558,27 @@ export function CreateVisitPageImpl({
                   patientTypeError={patientTypeQuery.isError}
                   onRetryPatientType={() => void patientTypeQuery.refetch()}
                 />
+                {canUploadDocuments && selectedPatientId !== null ? (
+                  <PendingDocumentsCard
+                    documents={documents}
+                    disabled={documentsLocked}
+                    description="Referrals, scans and earlier reports. Saved with the Visit."
+                    onRemove={(removed) =>
+                      updateDocuments(selectedPatientId, (current) =>
+                        current.filter((item) => item.fileUrl !== removed.fileUrl)
+                      )
+                    }
+                    uploadButton={
+                      <VisitDocumentUploadButton
+                        disabled={documentsLocked}
+                        maxFiles={MAX_CHECK_IN_DOCUMENTS - documents.length}
+                        onUploaded={(document) =>
+                          updateDocuments(selectedPatientId, (current) => [...current, document])
+                        }
+                      />
+                    }
+                  />
+                ) : null}
                 <VisitBillingFields
                   control={form.control}
                   errors={form.formState.errors}
@@ -571,6 +625,7 @@ export function CreateVisitPageImpl({
                 admitSources={admitSources}
                 loading={loading}
               >
+                {activeVisit ? <ActiveVisitAlert visit={activeVisit} /> : null}
                 <PatientConfirmation
                   key={patient?.id ?? 'none'}
                   patient={patient}

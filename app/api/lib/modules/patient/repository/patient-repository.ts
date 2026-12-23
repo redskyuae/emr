@@ -17,6 +17,7 @@ import type {
   PatientIdentityDocumentInput,
 } from '../schemas/patient-schema';
 import { isRealEmiratesId, normaliseEmiratesId } from '../schemas/patient-schema';
+import { patientDocumentRepository } from '../../patient-document/repository/patient-document-repository';
 import { patientIdentityDocumentRepository } from './patient-identity-document-repository';
 import { allocatePatientMrn } from './patient-mrn';
 
@@ -269,6 +270,12 @@ async function createPatient(data: CreatePatientData): Promise<Patient> {
       createdPatient.id,
       data.identityDocuments ?? [],
       tx
+    );
+    await patientDocumentRepository.insertMany(
+      tx,
+      data.tenantId,
+      createdPatient.id,
+      data.documents ?? []
     );
 
     return createdPatient.id;

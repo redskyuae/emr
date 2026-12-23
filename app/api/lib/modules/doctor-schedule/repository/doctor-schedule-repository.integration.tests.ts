@@ -318,4 +318,111 @@ describe('DoctorSchedule repository', () => {
       })
     ).rejects.toThrow('Doctor schedule overlaps with an existing schedule.');
   });
+
+  it('should follow the pattern of a Regular Schedule when offering slots', async () => {
+    const fixtures = await createTenantFixtures('tenant-a');
+    // Wednesday 15 July 2026 is cycle day 2.
+    const saved = await doctorScheduleRepository.saveRegularDoctorSchedule({
+      tenantId: 'tenant-a',
+      doctorId: fixtures.doctorId,
+      cycleWeeks: 1,
+      slotToDate: '2026-07-31',
+      slotFromDate: '2026-07-13',
+      slotDurationMinutes: 30,
+      days: [
+        { cycleDay: 0, rotaIds: [fixtures.morningRotaId] },
+        { cycleDay: 2, rotaIds: [fixtures.morningRotaId, fixtures.eveningRotaId] },
+      ],
+    });
+    expect(saved.cycleWeeks).toBe(1);
+    expect(saved.rotaDetails).toHaveLength(2);
+    expect(saved.cycleDays).toHaveLength(3);
+
+    const rotaNames = async (slotDate: string) => {
+      const [{ rotas }] = await doctorScheduleRepository.getDoctorSlots(
+        'tenant-a',
+        fixtures.doctorId,
+        slotDate
+      );
+      return rotas.map((rota) => rota.rotaName);
+    };
+    await expect(rotaNames('2026-07-13')).resolves.toEqual(['Morning Rota']);
+    await expect(rotaNames('2026-07-14')).resolves.toEqual([]);
+    await expect(rotaNames('2026-07-15')).resolves.toEqual(['Morning Rota', 'Evening Rota']);
+  });
+
+  it('should split the Regular Schedule it replaces and keep its pattern', async () => {
+    const fixtures = await createTenantFixtures('tenant-a');
+    const base = {
+      tenantId: 'tenant-a',
+      doctorId: fixtures.doctorId,
+      slotDurationMinutes: 15,
+    };
+    await doctorScheduleRepository.saveRegularDoctorSchedule({
+      ...base,
+      cycleWeeks: 2,
+      slotToDate: '2026-07-31',
+      slotFromDate: '2026-07-01',
+      days: [{ cycleDay: 9, rotaIds: [fixtures.morningRotaId] }],
+    });
+    await doctorScheduleRepository.saveRegularDoctorSchedule({
+      ...base,
+      cycleWeeks: 1,
+      slotToDate: '2026-07-20',
+      slotFromDate: '2026-07-10',
+      days: [{ cycleDay: 1, rotaIds: [fixtures.eveningRotaId] }],
+    });
+
+    const { data } = await doctorScheduleRepository.getDoctorSchedules({ tenantId: 'tenant-a' });
+    const summary = data
+      .map(({ slotFromDate, slotToDate, cycleWeeks, cycleDays }) => ({
+        slotFromDate,
+        slotToDate,
+        cycleWeeks,
+        cycleDays: cycleDays.map(({ cycleDay }) => cycleDay),
+      }))
+      .sort((left, right) => left.slotFromDate.localeCompare(right.slotFromDate));
+    expect(summary).toEqual([
+      { slotFromDate: '2026-07-01', slotToDate: '2026-07-09', cycleWeeks: 2, cycleDays: [9] },
+      { slotFromDate: '2026-07-10', slotToDate: '2026-07-20', cycleWeeks: 1, cycleDays: [1] },
+      { slotFromDate: '2026-07-21', slotToDate: '2026-07-31', cycleWeeks: 2, cycleDays: [9] },
+    ]);
+  });
+
+  it('should replace a covered schedule but leave other Doctors and Tenants alone', async () => {
+    const tenantA = await createTenantFixtures('tenant-a');
+    const tenantB = await createTenantFixtures('tenant-b');
+    const legacy = await doctorScheduleRepository.createDoctorSchedule({
+      tenantId: 'tenant-a',
+      doctorId: tenantA.doctorId,
+      rotaIds: [tenantA.morningRotaId],
+      slotToDate: '2026-07-20',
+      slotFromDate: '2026-07-15',
+      slotDurationMinutes: 15,
+    });
+    expect(legacy.cycleDays).toEqual([{ rotaId: tenantA.morningRotaId, cycleDay: null }]);
+    await doctorScheduleRepository.createDoctorSchedule({
+      tenantId: 'tenant-b',
+      doctorId: tenantB.doctorId,
+      rotaIds: [tenantB.morningRotaId],
+      slotToDate: '2026-07-20',
+      slotFromDate: '2026-07-15',
+      slotDurationMinutes: 15,
+    });
+
+    const saved = await doctorScheduleRepository.saveRegularDoctorSchedule({
+      tenantId: 'tenant-a',
+      doctorId: tenantA.doctorId,
+      cycleWeeks: 1,
+      slotToDate: '2026-07-20',
+      slotFromDate: '2026-07-15',
+      slotDurationMinutes: 15,
+      days: [{ cycleDay: 2, rotaIds: [tenantA.eveningRotaId] }],
+    });
+
+    const listA = await doctorScheduleRepository.getDoctorSchedules({ tenantId: 'tenant-a' });
+    expect(listA.data.map((schedule) => schedule.id)).toEqual([saved.id]);
+    const listB = await doctorScheduleRepository.getDoctorSchedules({ tenantId: 'tenant-b' });
+    expect(listB.total).toBe(1);
+  });
 });

@@ -1,5 +1,5 @@
-// Properties of `schedule_changed` for a DoctorSchedule or TherapistSchedule. The Doctor or
-// Therapist, the rotas themselves and the dates are never sent: only how many rotas and days.
+// Properties of `schedule_changed` for a DoctorSchedule, DoctorCustomSchedule or
+// TherapistSchedule. The Doctor or Therapist, the reason, the rotas themselves and the dates are never sent: only how many rotas and days.
 
 import type { AnalyticsEventProperties } from '@/lib/analytics/catalogue';
 
@@ -36,4 +36,15 @@ export function scheduleChangedProperties(
     rota_count: schedule.rotaDetails.length,
     schedule_kind: scheduleKind,
   };
+}
+
+export function customScheduleChangedProperties(
+  action: ScheduleChange['action'],
+  { fromDate, toDate, rotaDetails }: { toDate: string; fromDate: string; rotaDetails: unknown[] }
+): ScheduleChange {
+  return scheduleChangedProperties('doctor_custom', action, {
+    rotaDetails,
+    slotToDate: toDate,
+    slotFromDate: fromDate,
+  });
 }

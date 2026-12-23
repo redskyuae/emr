@@ -1,6 +1,8 @@
 import { and, asc, count, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
+import { addDays, resolveDoctorDay } from '@/lib/doctor-roster';
+import { doctorCustomScheduleRepository } from '../../doctor-custom-schedule/repository/doctor-custom-schedule-repository';
 import { appointmentRepository } from '../../appointment/repository/appointment-repository';
 import { doctorSchedule as doctorScheduleTable } from '@/app/db/schema/doctor-schedule';
 import { doctorScheduleRota as doctorScheduleRotaTable } from '@/app/db/schema/doctor-schedule';
@@ -9,11 +11,13 @@ import type {
   DoctorSchedule,
   DoctorSlotDate,
   DoctorScheduleListParams,
+  SaveRegularDoctorScheduleData,
   CreateDoctorScheduleData,
   UpdateDoctorScheduleData,
 } from '../schemas/doctor-schedule-schema';
 import { DoctorScheduleOverlapError } from '../errors/doctor-schedule-overlap-error';
 import { formatSlotDuration, minutesFromTime } from '../schemas/doctor-schedule-schema';
+import { lockDoctorScheduleScope, type ScheduleTransaction } from './lock-doctor-schedule-scope';
 
 type DoctorScheduleRow = {
   id: number;
@@ -23,6 +27,8 @@ type DoctorScheduleRow = {
   createdOn: Date;
   modifiedOn: Date;
   slotToDate: string;
+  cycleWeeks: number;
+  cycleDay: number | null;
   slotFromDate: string;
   doctorRotaId: number | null;
   doctorRotaName: string | null;
@@ -39,12 +45,14 @@ const scheduleColumns = {
   createdOn: doctorScheduleTable.createdOn,
   modifiedOn: doctorScheduleTable.modifiedOn,
   slotToDate: doctorScheduleTable.slotToDate,
+  cycleWeeks: doctorScheduleTable.cycleWeeks,
   slotFromDate: doctorScheduleTable.slotFromDate,
   slotDurationMinutes: doctorScheduleTable.slotDurationMinutes,
 };
 
 const scheduleWithRotaColumns = {
   ...scheduleColumns,
+  cycleDay: doctorScheduleRotaTable.cycleDay,
   doctorRotaId: doctorRotaTable.id,
   doctorRotaName: doctorRotaTable.name,
   doctorRotaToTime: doctorRotaTable.toTime,
@@ -58,6 +66,25 @@ function toSchedule(rows: DoctorScheduleRow[]): DoctorSchedule | undefined {
     return undefined;
   }
 
+  const rotaDetails = new Map<number, DoctorSchedule['rotaDetails'][number]>();
+  const cycleDays: DoctorSchedule['cycleDays'] = [];
+
+  for (const row of rows) {
+    if (row.doctorRotaId === null) {
+      continue;
+    }
+
+    // A rota worked on several days of the cycle has a link per day but is listed once.
+    cycleDays.push({ rotaId: row.doctorRotaId, cycleDay: row.cycleDay });
+    rotaDetails.set(row.doctorRotaId, {
+      rotaId: row.doctorRotaId,
+      rotaName: row.doctorRotaName ?? '',
+      toTime: row.doctorRotaToTime ?? '',
+      fromTime: row.doctorRotaFromTime ?? '',
+      rotaTime: `${row.doctorRotaFromTime ?? ''} - ${row.doctorRotaToTime ?? ''}`,
+    });
+  }
+
   return {
     id: first.id,
     tenantId: first.tenantId,
@@ -67,17 +94,11 @@ function toSchedule(rows: DoctorScheduleRow[]): DoctorSchedule | undefined {
     modifiedOn: first.modifiedOn,
     slotToDate: first.slotToDate,
     slotFromDate: first.slotFromDate,
+    cycleWeeks: first.cycleWeeks,
+    cycleDays,
     slotInMinute: formatSlotDuration(first.slotDurationMinutes),
     slotDurationMinutes: first.slotDurationMinutes,
-    rotaDetails: rows
-      .filter((row) => row.doctorRotaId !== null)
-      .map((row) => ({
-        rotaId: row.doctorRotaId ?? 0,
-        rotaName: row.doctorRotaName ?? '',
-        toTime: row.doctorRotaToTime ?? '',
-        fromTime: row.doctorRotaFromTime ?? '',
-        rotaTime: `${row.doctorRotaFromTime ?? ''} - ${row.doctorRotaToTime ?? ''}`,
-      })),
+    rotaDetails: [...rotaDetails.values()],
   };
 }
 
@@ -126,16 +147,8 @@ function generateSlotTimes(
   return slots;
 }
 
-async function lockDoctorScheduleScope(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
-  tenantId: string,
-  doctorId: number
-) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${tenantId}), ${doctorId})`);
-}
-
 async function hasOverlappingScheduleInTransaction(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  tx: ScheduleTransaction,
   tenantId: string,
   doctorId: number,
   fromDate: string,
@@ -190,7 +203,11 @@ async function getDoctorScheduleById(
         eq(doctorScheduleTable.isDeleted, false)
       )
     )
-    .orderBy(asc(doctorRotaTable.name), asc(doctorRotaTable.id));
+    .orderBy(
+      asc(doctorRotaTable.name),
+      asc(doctorRotaTable.id),
+      asc(doctorScheduleRotaTable.cycleDay)
+    );
 
   return toSchedule(rows);
 }
@@ -358,6 +375,137 @@ async function updateDoctorSchedule(
   return updated ? getDoctorScheduleById(id, data.tenantId) : undefined;
 }
 
+async function endRegularSchedulesBetween(
+  tx: ScheduleTransaction,
+  { tenantId, doctorId, slotFromDate, slotToDate }: SaveRegularDoctorScheduleData
+) {
+  const now = new Date();
+  const overlapping = await tx
+    .select({
+      id: doctorScheduleTable.id,
+      isActive: doctorScheduleTable.isActive,
+      cycleWeeks: doctorScheduleTable.cycleWeeks,
+      slotToDate: doctorScheduleTable.slotToDate,
+      slotFromDate: doctorScheduleTable.slotFromDate,
+      slotDurationMinutes: doctorScheduleTable.slotDurationMinutes,
+    })
+    .from(doctorScheduleTable)
+    .where(
+      and(
+        eq(doctorScheduleTable.tenantId, tenantId),
+        eq(doctorScheduleTable.doctorId, doctorId),
+        eq(doctorScheduleTable.isDeleted, false),
+        lte(doctorScheduleTable.slotFromDate, slotToDate),
+        gte(doctorScheduleTable.slotToDate, slotFromDate)
+      )
+    )
+    .for('update');
+
+  for (const schedule of overlapping) {
+    const scheduleScope = and(
+      eq(doctorScheduleTable.id, schedule.id),
+      eq(doctorScheduleTable.tenantId, tenantId)
+    );
+    const linkScope = and(
+      eq(doctorScheduleRotaTable.doctorScheduleId, schedule.id),
+      eq(doctorScheduleRotaTable.tenantId, tenantId),
+      eq(doctorScheduleRotaTable.isDeleted, false)
+    );
+    const startsBefore = schedule.slotFromDate < slotFromDate;
+    const endsAfter = schedule.slotToDate > slotToDate;
+
+    if (startsBefore && endsAfter) {
+      const [later] = await tx
+        .insert(doctorScheduleTable)
+        .values({
+          tenantId,
+          doctorId,
+          isActive: schedule.isActive,
+          cycleWeeks: schedule.cycleWeeks,
+          slotToDate: schedule.slotToDate,
+          slotFromDate: addDays(slotToDate, 1),
+          slotDurationMinutes: schedule.slotDurationMinutes,
+        })
+        .returning({ id: doctorScheduleTable.id });
+      const links = await tx
+        .select({
+          cycleDay: doctorScheduleRotaTable.cycleDay,
+          doctorRotaId: doctorScheduleRotaTable.doctorRotaId,
+        })
+        .from(doctorScheduleRotaTable)
+        .where(linkScope);
+
+      if (links.length > 0) {
+        await tx
+          .insert(doctorScheduleRotaTable)
+          .values(links.map((link) => ({ ...link, tenantId, doctorScheduleId: later.id })));
+      }
+    }
+
+    if (startsBefore) {
+      await tx
+        .update(doctorScheduleTable)
+        .set({ slotToDate: addDays(slotFromDate, -1), modifiedOn: now })
+        .where(scheduleScope);
+    } else if (endsAfter) {
+      await tx
+        .update(doctorScheduleTable)
+        .set({ slotFromDate: addDays(slotToDate, 1), modifiedOn: now })
+        .where(scheduleScope);
+    } else {
+      const removed = { isDeleted: true, deletedOn: now, modifiedOn: now };
+      await tx.update(doctorScheduleTable).set(removed).where(scheduleScope);
+      await tx.update(doctorScheduleRotaTable).set(removed).where(linkScope);
+    }
+  }
+}
+
+/**
+ * Makes this the Doctor's Regular Schedule from its first to its last date. Whatever they had
+ * before keeps the dates outside that period: it is shortened, split in two, or removed.
+ */
+async function saveRegularDoctorSchedule(
+  data: SaveRegularDoctorScheduleData
+): Promise<DoctorSchedule> {
+  const scheduleId = await db.transaction(async (tx) => {
+    await lockDoctorScheduleScope(tx, data.tenantId, data.doctorId);
+    await endRegularSchedulesBetween(tx, data);
+
+    const [created] = await tx
+      .insert(doctorScheduleTable)
+      .values({
+        tenantId: data.tenantId,
+        doctorId: data.doctorId,
+        cycleWeeks: data.cycleWeeks,
+        slotToDate: data.slotToDate,
+        slotFromDate: data.slotFromDate,
+        slotDurationMinutes: data.slotDurationMinutes,
+      })
+      .returning({ id: doctorScheduleTable.id });
+
+    await tx.insert(doctorScheduleRotaTable).values(
+      data.days.flatMap(({ cycleDay, rotaIds }) =>
+        rotaIds.map((doctorRotaId) => ({
+          cycleDay,
+          doctorRotaId,
+          tenantId: data.tenantId,
+          doctorScheduleId: created.id,
+        }))
+      )
+    );
+
+    return created.id;
+  });
+
+  const saved = await getDoctorScheduleById(scheduleId, data.tenantId);
+
+  if (!saved) {
+    throw new Error('Saved Regular Schedule could not be read');
+  }
+
+  return saved;
+}
+
 async function deleteDoctorSchedule(
   id: number,
   tenantId: string
@@ -389,7 +537,11 @@ async function deleteDoctorSchedule(
           eq(doctorScheduleTable.isDeleted, false)
         )
       )
-      .orderBy(asc(doctorRotaTable.name), asc(doctorRotaTable.id));
+      .orderBy(
+        asc(doctorRotaTable.name),
+        asc(doctorRotaTable.id),
+        asc(doctorScheduleRotaTable.cycleDay)
+      );
 
     const existingSchedule = toSchedule(rows);
 
@@ -496,7 +648,8 @@ async function getDoctorSchedules({
       asc(doctorScheduleTable.slotFromDate),
       asc(doctorScheduleTable.id),
       asc(doctorRotaTable.name),
-      asc(doctorRotaTable.id)
+      asc(doctorRotaTable.id),
+      asc(doctorScheduleRotaTable.cycleDay)
     );
 
   return { data: toSchedules(rows), total };
@@ -508,13 +661,12 @@ async function getDoctorSlots(
   slotDate: string,
   { excludeAppointmentId }: { excludeAppointmentId?: number } = {}
 ): Promise<DoctorSlotDate[]> {
-  const { data: schedules } = await getDoctorSchedules({
-    limit: 999,
-    tenantId,
-    doctorId,
-    toDate: slotDate,
-    fromDate: slotDate,
-  });
+  const range = { limit: 999, tenantId, doctorId, toDate: slotDate, fromDate: slotDate };
+  const [{ data: schedules }, { data: customSchedules }] = await Promise.all([
+    getDoctorSchedules(range),
+    doctorCustomScheduleRepository.getDoctorCustomSchedules(range),
+  ]);
+  const { plan } = resolveDoctorDay({ schedules, customSchedules, doctorId, date: slotDate });
   const reserved = await appointmentRepository.getReservedSlotTimes(
     tenantId,
     doctorId,
@@ -524,19 +676,17 @@ async function getDoctorSlots(
   );
   const bookedSlotTimes = new Set(reserved.map((reservation) => reservation.slotTime));
 
-  const rotas = schedules.flatMap((schedule) =>
-    schedule.rotaDetails.map((rota) => ({
-      rotaName: rota.rotaName,
-      duration: schedule.slotDurationMinutes,
-      doctorRotaId: rota.rotaId,
-      slots: generateSlotTimes(
-        rota.fromTime,
-        rota.toTime,
-        schedule.slotDurationMinutes,
-        bookedSlotTimes
-      ),
-    }))
-  );
+  const rotas = plan.shifts.map((shift) => ({
+    rotaName: shift.rotaName,
+    duration: shift.slotDurationMinutes,
+    doctorRotaId: shift.rotaId,
+    slots: generateSlotTimes(
+      shift.fromTime,
+      shift.toTime,
+      shift.slotDurationMinutes,
+      bookedSlotTimes
+    ),
+  }));
 
   return [
     {
@@ -603,4 +753,5 @@ export const doctorScheduleRepository = {
   deleteDoctorSchedule,
   getDoctorScheduleById,
   hasOverlappingSchedule,
+  saveRegularDoctorSchedule,
 };

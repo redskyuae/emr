@@ -136,11 +136,15 @@ A Tenant-scoped reusable scheduling template that defines a named time window du
 
 ## DoctorSchedule
 
-A Tenant-scoped assignment of one or more DoctorRotas to a Doctor over a date range. A DoctorSchedule defines when a Doctor is available for Appointment booking and the duration used to divide that availability into DoctorSlots. Use DoctorSchedule as the canonical term for this concept; Clinician Schedule is not a separate domain concept.
+A Tenant-scoped assignment of one or more DoctorRotas to a Doctor over a date range, repeating weekly or every two weeks. For each day of that cycle it names the DoctorRotas worked; a day with none is a Week Off. A DoctorSchedule defines when a Doctor is available for Appointment booking and the duration used to divide that availability into DoctorSlots. The UI calls it the **Regular Schedule**. Use DoctorSchedule as the canonical term for this concept; Clinician Schedule is not a separate domain concept.
+
+## DoctorCustomSchedule
+
+A Tenant-scoped exception that replaces a Doctor's DoctorSchedule on one or more consecutive dates, with an optional reason. It is one of three types: different hours (other DoctorRotas), Week Off (the Doctor's day off moved to that date) or Leave (the Doctor is away). It never changes the DoctorSchedule: when the DoctorCustomSchedule is removed, those dates follow the DoctorSchedule again. A Doctor has at most one DoctorCustomSchedule on a date. The UI calls it a **Custom Schedule**.
 
 ## DoctorSlot
 
-A bookable time interval for a Doctor on a specific date whose start time has not passed. DoctorSlots are derived from DoctorSchedules and DoctorRotas; they are not the same as Appointments because no Patient has been booked until an Appointment is created.
+A bookable time interval for a Doctor on a specific date whose start time has not passed. DoctorSlots are derived from the DoctorRotas that apply on that date: those of the DoctorCustomSchedule if there is one, otherwise those of the DoctorSchedule for that day of its cycle. They are not the same as Appointments because no Patient has been booked until an Appointment is created.
 
 ## TherapistSchedule
 
@@ -161,6 +165,10 @@ A Tenant-scoped Master representing a Doctor's clinical area of expertise or cre
 ## Patient
 
 A person who receives care at a Facility. Belongs to a Tenant (registered within that tenant's system) and is identified within that Tenant by a Medical Record Number. Not a Staff member, and not a system user — a Patient has no login.
+
+## Legacy Patient
+
+A Patient brought in from the system the Tenant used before the EMR, by the original import or by Patient Sync, rather than registered in the EMR. Recognised by a Source System link or by an MRN that is not in registration's own `MRN-NNNN` form. Shown as Legacy; a Patient registered in the EMR shows as Created here. Distinct from Visit Patient Type (New or Established) and from Patient Registration Status.
 
 ## Patient Registration
 
@@ -197,6 +205,10 @@ The identity document issued by the United Arab Emirates to every citizen and re
 ## Patient Photo
 
 A Patient image captured from Emirates ID read integration during Patient Registration. It is read-derived identity evidence, not a general staff-uploaded profile picture, and is cleared when a Patient is registered without an Emirates ID.
+
+## Patient Document
+
+A PDF or image file kept with a Patient, such as an identity scan, an insurance card or an earlier report. It may be uploaded during Patient Registration or added to an existing Patient later, and it is not tied to any Visit. Distinct from an Identity Document, which records the type, number and dates of a passport or similar document rather than a file, and from a Visit Document, which belongs to one Visit.
 
 ## Patient Identification Category
 
@@ -454,7 +466,7 @@ The list of Admissions, defaulting to Active Admissions, used by ward staff to s
 
 ## Charge Item
 
-A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0054).
+A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0056).
 
 ## Charge Item Category
 
@@ -674,7 +686,7 @@ The kind of record a Timeline Event was derived from: Appointment, Visit, Admiss
 
 ## Audit Log
 
-The Tenant's append-only record of who did what to which record, and to which Patient: opening a Patient, a Visit or a Consolidated Patient Report, every Visit lifecycle step and amendment, changes to Clinical Notes, Vital Signs, Visit Diagnoses, Visit Documents, Patients, Invoices, Payments, Roles and Staff, and exports of the Audit Log itself. It is made of Audit Events, stays inside the EMR, and is read and exported only by users holding `audit-log:read` and `audit-log:export`. Distinct from Analytics Events, which leave the system and never carry Patient data, and from Timeline Events, which are derived from a Patient's records and carry no actor.
+The Tenant's append-only record of who did what to which record, and to which Patient: opening a Patient, a Visit or a Consolidated Patient Report, every Visit lifecycle step and amendment, changes to Clinical Notes, Vital Signs, Visit Diagnoses, Visit Documents, Patients, Patient Documents, Invoices, Payments, Roles and Staff, and exports of the Audit Log itself. It is made of Audit Events, stays inside the EMR, and is read and exported only by users holding `audit-log:read` and `audit-log:export`. Distinct from Analytics Events, which leave the system and never carry Patient data, and from Timeline Events, which are derived from a Patient's records and carry no actor.
 
 ## Audit Event
 

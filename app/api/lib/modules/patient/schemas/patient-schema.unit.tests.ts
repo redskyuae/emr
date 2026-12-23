@@ -650,6 +650,25 @@ describe('Patient schema', () => {
     expect(updatePatientSchema.safeParse(validPayload).success).toBe(true);
   });
 
+  it('should accept up to 20 documents at registration and ignore them on update', () => {
+    const document = {
+      fileName: 'passport.pdf',
+      fileUrl: 'https://abc.public.blob.vercel-storage.com/passport.pdf',
+      contentType: 'application/pdf',
+      fileSize: 2048,
+    };
+    const withDocuments = (count: number) => ({
+      ...validPayload,
+      documents: Array.from({ length: count }, () => document),
+    });
+
+    expect(createPatientSchema.parse(withDocuments(20)).documents).toHaveLength(20);
+    expect(errorsOf(createPatientSchema.safeParse(withDocuments(21)))).toEqual([
+      'At most 20 documents can be attached',
+    ]);
+    expect(updatePatientSchema.parse(withDocuments(1))).not.toHaveProperty('documents');
+  });
+
   it('should validate the patient id and tenant id', () => {
     expect(patientIdSchema.safeParse('1').success).toBe(true);
     expect(patientIdSchema.safeParse('0').success).toBe(false);

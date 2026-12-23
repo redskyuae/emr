@@ -270,6 +270,8 @@ export type VisitPatientSummary = {
   phone: string;
   lastName: string;
   firstName: string;
+  /** True for a Legacy Patient; false for a Patient registered in the EMR. */
+  isLegacy: boolean;
 };
 
 export type VisitDoctorSummary = {
