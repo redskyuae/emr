@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import type { SingleQueryResult } from '@/app/api/lib/utils/types';
 import { tenantRepository } from '../../tenant/repository/tenant-repository';
@@ -11,8 +12,6 @@ import {
   type AuditExportFormat,
 } from '../schemas/audit-log-schema';
 import { validateExportAuditEvents } from '../validator/get-audit-events-validator';
-
-const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
 
 type AuditExport = {
   format: AuditExportFormat;
@@ -48,7 +47,7 @@ export async function exportAuditEventsQuery(
 
   const { tenantId: validTenantId, format, ...validFilters } = validationResult.data;
   const tenant = await tenantRepository.getTenantById(validTenantId);
-  const timeZone = tenant?.timeZone ?? DEFAULT_TIME_ZONE;
+  const timeZone = tenant?.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
   const params = { ...validFilters, tenantId: validTenantId, timeZone };
   const limit = format === 'pdf' ? AUDIT_PDF_EXPORT_MAX_ROWS : AUDIT_EXPORT_MAX_ROWS;
   const events = await auditLogRepository.getAuditEventsForExport(params, limit + 1);

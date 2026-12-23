@@ -1,5 +1,5 @@
 {
-  "id": "1645eabb-5183-4b37-9786-5449a3db6249",
+  "id": "f77790b3-0165-4ae1-a701-14a603b682f4",
   "prevId": "5b5cafb7-341f-4bf4-bcf6-f77480137dae",
   "version": "7",
   "dialect": "postgresql",
@@ -4612,30 +4612,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "source_id": {
-          "name": "source_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_version": {
-          "name": "source_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_hash": {
-          "name": "source_hash",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source_consultation_id": {
-          "name": "source_consultation_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -4697,49 +4673,6 @@
             },
             {
               "expression": "visit_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "clinical_note_tenant_source_idx": {
-          "name": "clinical_note_tenant_source_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"clinical_note\".\"source_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "clinical_note_tenant_source_consultation_idx": {
-          "name": "clinical_note_tenant_source_consultation_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_consultation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5022,6 +4955,275 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.doctor_custom_schedule": {
+      "name": "doctor_custom_schedule",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "doctor_custom_schedule_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "type": {
+          "name": "type",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "doctor_id": {
+          "name": "doctor_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_date": {
+          "name": "to_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_date": {
+          "name": "from_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_deleted": {
+          "name": "is_deleted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_on": {
+          "name": "created_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "modified_on": {
+          "name": "modified_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_on": {
+          "name": "deleted_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "doctor_custom_schedule_tenant_doctor_dates_idx": {
+          "name": "doctor_custom_schedule_tenant_doctor_dates_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "doctor_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "to_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "doctor_custom_schedule_doctor_id_doctor_id_fk": {
+          "name": "doctor_custom_schedule_doctor_id_doctor_id_fk",
+          "tableFrom": "doctor_custom_schedule",
+          "tableTo": "doctor",
+          "columnsFrom": [
+            "doctor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "doctor_custom_schedule_type_check": {
+          "name": "doctor_custom_schedule_type_check",
+          "value": "\"doctor_custom_schedule\".\"type\" in ('HOURS', 'WEEK_OFF', 'LEAVE')"
+        },
+        "doctor_custom_schedule_dates_check": {
+          "name": "doctor_custom_schedule_dates_check",
+          "value": "\"doctor_custom_schedule\".\"to_date\" >= \"doctor_custom_schedule\".\"from_date\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.doctor_custom_schedule_rota": {
+      "name": "doctor_custom_schedule_rota",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "doctor_custom_schedule_rota_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "doctor_rota_id": {
+          "name": "doctor_rota_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "doctor_custom_schedule_id": {
+          "name": "doctor_custom_schedule_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_deleted": {
+          "name": "is_deleted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_on": {
+          "name": "created_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "modified_on": {
+          "name": "modified_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "deleted_on": {
+          "name": "deleted_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "doctor_custom_schedule_rota_active_idx": {
+          "name": "doctor_custom_schedule_rota_active_idx",
+          "columns": [
+            {
+              "expression": "doctor_custom_schedule_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "doctor_rota_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"doctor_custom_schedule_rota\".\"is_deleted\" = false",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "doctor_custom_schedule_rota_doctor_rota_id_doctor_rota_id_fk": {
+          "name": "doctor_custom_schedule_rota_doctor_rota_id_doctor_rota_id_fk",
+          "tableFrom": "doctor_custom_schedule_rota",
+          "tableTo": "doctor_rota",
+          "columnsFrom": [
+            "doctor_rota_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "doctor_custom_schedule_rota_doctor_custom_schedule_id_doctor_custom_schedule_id_fk": {
+          "name": "doctor_custom_schedule_rota_doctor_custom_schedule_id_doctor_custom_schedule_id_fk",
+          "tableFrom": "doctor_custom_schedule_rota",
+          "tableTo": "doctor_custom_schedule",
+          "columnsFrom": [
+            "doctor_custom_schedule_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.doctor_rota": {
       "name": "doctor_rota",
       "schema": "",
@@ -5206,6 +5408,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "cycle_weeks": {
+          "name": "cycle_weeks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "slot_duration_minutes": {
           "name": "slot_duration_minutes",
           "type": "integer",
@@ -5266,7 +5475,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "doctor_schedule_cycle_weeks_check": {
+          "name": "doctor_schedule_cycle_weeks_check",
+          "value": "\"doctor_schedule\".\"cycle_weeks\" in (1, 2)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.doctor_schedule_rota": {
@@ -5307,6 +5521,12 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "cycle_day": {
+          "name": "cycle_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "is_deleted": {
           "name": "is_deleted",
@@ -5351,6 +5571,12 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"cycle_day\", -1)",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
             }
           ],
           "isUnique": true,
@@ -5391,7 +5617,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "doctor_schedule_rota_cycle_day_check": {
+          "name": "doctor_schedule_rota_cycle_day_check",
+          "value": "\"doctor_schedule_rota\".\"cycle_day\" between 0 and 13"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.doctor": {
@@ -6244,122 +6475,6 @@
           ],
           "isUnique": true,
           "where": "\"nationality\".\"is_deleted\" = false",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.parked_source_consultation": {
-      "name": "parked_source_consultation",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "parked_source_consultation_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "2147483647",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_id": {
-          "name": "source_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_version": {
-          "name": "source_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_hash": {
-          "name": "source_hash",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "visit_source_id": {
-          "name": "visit_source_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "message": {
-          "name": "message",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "parked_on": {
-          "name": "parked_on",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "parked_source_consultation_tenant_source_idx": {
-          "name": "parked_source_consultation_tenant_source_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "parked_source_consultation_tenant_visit_idx": {
-          "name": "parked_source_consultation_tenant_visit_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "visit_source_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -8352,12 +8467,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "source_consultation_id": {
-          "name": "source_consultation_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -8386,29 +8495,7 @@
           "notNull": false
         }
       },
-      "indexes": {
-        "patient_vital_sign_tenant_source_consultation_idx": {
-          "name": "patient_vital_sign_tenant_source_consultation_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_consultation_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "patient_vital_sign_patient_id_patient_id_fk": {
           "name": "patient_vital_sign_patient_id_patient_id_fk",
@@ -12351,12 +12438,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "source_consultation_id": {
-          "name": "source_consultation_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -12397,27 +12478,6 @@
             },
             {
               "expression": "visit_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "visit_diagnosis_tenant_source_consultation_idx": {
-          "name": "visit_diagnosis_tenant_source_consultation_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_consultation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

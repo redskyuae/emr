@@ -196,6 +196,64 @@ const updateDoctorScheduleRawSchema = z
     }
   );
 
+const DAYS_PER_WEEK = 7;
+
+export const saveRegularDoctorScheduleSchema = z
+  .object({
+    doctorId: positiveIdSchema('Doctor ID'),
+    cycleWeeks: z.union([z.literal(1), z.literal(2)], {
+      error: 'Cycle weeks must be 1 or 2',
+    }),
+    slotToDate: dateOnlySchema('Slot to date'),
+    slotFromDate: dateOnlySchema('Slot from date'),
+    slotDurationMinutes: slotDurationSchema,
+    days: z
+      .array(
+        z
+          .object({
+            cycleDay: z
+              .number({ error: 'Cycle day is required' })
+              .int('Cycle day must be an integer')
+              .min(0, 'Cycle day cannot be negative'),
+            rotaIds: rotaIdsSchema,
+          })
+          .strict(),
+        { error: 'Days are required' }
+      )
+      .min(1, 'Choose hours for at least one day')
+      .refine(
+        (days) => new Set(days.map((day) => day.cycleDay)).size === days.length,
+        'Each cycle day can appear only once'
+      ),
+  })
+  .strict()
+  .refine((data) => data.slotToDate >= data.slotFromDate, {
+    path: ['slotToDate'],
+    message: 'Slot to date must be on or after slot from date',
+  })
+  .refine((data) => data.days.every((day) => day.cycleDay < data.cycleWeeks * DAYS_PER_WEEK), {
+    path: ['days'],
+    message: 'Cycle day must fall within the cycle weeks',
+  });
+
+export const doctorScheduleAppointmentsParamsSchema = z
+  .object({
+    tenantId: tenantIdSchema,
+    doctorId: positiveIdSchema('Doctor ID').optional(),
+    toDate: dateOnlySchema('To date').optional(),
+    fromDate: dateOnlySchema('From date').optional(),
+    outsideHours: z
+      .enum(['true', 'false'], { error: 'Outside hours must be true or false' })
+      .transform((value) => value === 'true')
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (data) =>
+      data.fromDate === undefined || data.toDate === undefined || data.toDate >= data.fromDate,
+    { path: ['toDate'], message: 'To date must be on or after from date' }
+  );
+
 export const doctorScheduleIdSchema = positiveIdSchema('Doctor schedule ID');
 export const doctorScheduleDoctorIdSchema = positiveIdSchema('Doctor ID');
 export const doctorScheduleTenantIdSchema = tenantIdSchema;
@@ -273,6 +331,11 @@ export type UpdateDoctorScheduleInput = {
   payload: UpdateDoctorSchedulePayload;
 };
 export type DoctorScheduleListParams = z.infer<typeof doctorScheduleListParamsSchema>;
+export type SaveRegularDoctorScheduleInput = z.infer<typeof saveRegularDoctorScheduleSchema>;
+export type SaveRegularDoctorScheduleData = SaveRegularDoctorScheduleInput & { tenantId: string };
+export type DoctorScheduleAppointmentsParams = z.infer<
+  typeof doctorScheduleAppointmentsParamsSchema
+>;
 export type DoctorSlotsParams = z.infer<typeof doctorSlotsParamsSchema>;
 
 export type DoctorScheduleRotaDetail = {
@@ -293,8 +356,22 @@ export type DoctorSchedule = {
   slotToDate: string;
   slotInMinute: string;
   slotFromDate: string;
+  cycleWeeks: number;
+  /** Which rota is worked on which day of the cycle, 0 being its first Monday; null is every day. */
+  cycleDays: { rotaId: number; cycleDay: number | null }[];
   rotaDetails: DoctorScheduleRotaDetail[];
   slotDurationMinutes: number;
+};
+
+/** A booked Consultation Appointment, with what is needed to tell whether the Doctor is on. */
+export type DoctorScheduleAppointment = {
+  id: number;
+  endTime: string;
+  doctorId: number;
+  slotDate: string;
+  startTime: string;
+  patientName: string;
+  bookingNumber: string;
 };
 
 export type DoctorSlotRota = {

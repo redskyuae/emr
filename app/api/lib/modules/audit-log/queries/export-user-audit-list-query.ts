@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import type { SingleQueryResult } from '@/app/api/lib/utils/types';
 import { tenantRepository } from '../../tenant/repository/tenant-repository';
@@ -6,8 +7,6 @@ import { userAuditRepository } from '../repository/user-audit-repository';
 import type { AuditExportFormat } from '../schemas/audit-log-schema';
 import { USER_AUDIT_EXPORT_MAX_USERS, type UserAuditListItem } from '../schemas/user-audit-schema';
 import { validateExportUserAuditList } from '../validator/get-user-audit-validator';
-
-const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
 
 type UserAuditListExport = {
   format: AuditExportFormat;
@@ -33,7 +32,7 @@ export async function exportUserAuditListQuery(
 
   const { tenantId: validTenantId, format, ...validFilters } = validationResult.data;
   const tenant = await tenantRepository.getTenantById(validTenantId);
-  const timeZone = tenant?.timeZone ?? DEFAULT_TIME_ZONE;
+  const timeZone = tenant?.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
   const { data, total } = await userAuditRepository.getUserAuditList({
     ...validFilters,
     tenantId: validTenantId,

@@ -20,6 +20,7 @@ import {
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { admitSource as admitSourceTable } from '@/app/db/schema/admit-source';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
+import { isLegacyPatient } from '../../patient/repository/patient-mrn';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { visitDocumentRepository } from '../../visit-document/repository/visit-document-repository';
 import { AppointmentStatusNotConfiguredError } from '../errors/appointment-status-not-configured-error';
@@ -79,6 +80,7 @@ const visitColumns = {
     phone: patientTable.phone,
     lastName: patientTable.lastName,
     firstName: patientTable.firstName,
+    isLegacy: isLegacyPatient,
   },
   doctor: {
     id: doctorTable.id,

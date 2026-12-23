@@ -1,10 +1,9 @@
 import { asc, eq, sql } from 'drizzle-orm';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import { db } from '@/app/db';
 import { member, organization, session, user } from '@/app/db/schema/auth';
 import type { Tenant } from '../../tenant/schemas/tenant-schema';
-
-const DEFAULT_TENANT_TIME_ZONE = 'Asia/Kolkata';
 
 const tenantColumns = {
   id: organization.id,

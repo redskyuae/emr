@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 import { normalisePhone } from '@/lib/phone-numbers';
+import {
+  MAX_REGISTRATION_DOCUMENTS,
+  patientDocumentMetadataSchema,
+} from '../../patient-document/schemas/patient-document-schema';
 
 const PATIENT_GENDERS = ['male', 'female', 'other', 'unknown'] as const;
 const PATIENT_TITLES = ['mr', 'mrs', 'miss', 'baby', 'master', 'ms', 'dr'] as const;
@@ -432,11 +436,23 @@ const patientPayloadSchema = z
     }
   });
 
-export const createPatientSchema = patientPayloadSchema.superRefine((data, ctx) => {
-  for (const { path, message } of getPatientPhoneErrors(data)) {
-    ctx.addIssue({ code: 'custom', message, path: [path] });
-  }
-});
+// Documents ride registration only; an existing Patient's documents are added and removed
+// one at a time through /patients/{id}/documents, so an update never carries them.
+export const createPatientSchema = patientPayloadSchema
+  .safeExtend({
+    documents: z
+      .array(patientDocumentMetadataSchema)
+      .max(
+        MAX_REGISTRATION_DOCUMENTS,
+        `At most ${MAX_REGISTRATION_DOCUMENTS} documents can be attached`
+      )
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    for (const { path, message } of getPatientPhoneErrors(data)) {
+      ctx.addIssue({ code: 'custom', message, path: [path] });
+    }
+  });
 // The phone country rule is checked by validateUpdatePatient against the saved
 // Patient, so an unchanged legacy phone still saves.
 export const updatePatientSchema = patientPayloadSchema;

@@ -1,6 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import {
+  toDateInputValue,
+  todayDisplayDate,
+} from '@/app/(protected)/appointments/_utils/appointment-date';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useDebouncedValue } from '@tanstack/react-pacer';
 import { CiTrash } from 'react-icons/ci';
 import { PiListPlusDuotone, PiPlusLight } from 'react-icons/pi';
@@ -22,6 +27,7 @@ export function ComposerChargesCard({
   lines: ComposerLine[];
   onChange: (lines: ComposerLine[]) => void;
 }) {
+  const timeZone = useTenantTimeZone();
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [debouncedSearch] = useDebouncedValue(search, { wait: 300 });
@@ -31,7 +37,8 @@ export function ComposerChargesCard({
     isActive: true,
     query: debouncedSearch || undefined,
   });
-  const today = new Date().toISOString().slice(0, 10);
+  // The Tenant's today as YYYY-MM-DD (not the UTC day), to match each Charge Item's effective date.
+  const today = toDateInputValue(todayDisplayDate(new Date(), timeZone));
   const chargeItems = (chargeItemsQuery.data?.data ?? []).filter(
     (item) => !item.effectiveDate || item.effectiveDate <= today
   );

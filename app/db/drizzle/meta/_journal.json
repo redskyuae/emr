@@ -663,8 +663,22 @@
     {
       "idx": 94,
       "version": "7",
-      "when": 1797505289211,
-      "tag": "0094_consultation_source_sync",
+      "when": 1797926756986,
+      "tag": "0094_doctor_custom_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797937266036,
+      "tag": "0095_patient_document",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798018592909,
+      "tag": "0096_consultation_source_sync",
       "breakpoints": true
     }
   ]

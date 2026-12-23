@@ -85,6 +85,7 @@ vi.mock('@/components/ui/combobox', async () => {
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
   useDoctorScope: () => ({ data: mocks.doctorScope }),
+  useTenantTimeZone: () => 'Asia/Dubai',
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 

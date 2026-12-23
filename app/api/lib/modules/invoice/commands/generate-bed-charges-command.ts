@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import type { CommandResult } from '@/app/api/lib/utils/types';
 import { tenantRepository } from '@/app/api/lib/modules/tenant/repository/tenant-repository';
@@ -9,11 +10,7 @@ import {
 } from '../repository/invoice-repository';
 import { type Invoice, MAX_MONEY_AMOUNT, roundMoney } from '../schemas/invoice-schema';
 import { validateGenerateBedCharges } from '../validator/generate-bed-charges-validator';
-import {
-  computeOccupancySegments,
-  countBillableDays,
-  DEFAULT_TENANT_TIME_ZONE,
-} from './bed-day-calculator';
+import { computeOccupancySegments, countBillableDays } from './bed-day-calculator';
 
 export type GenerateBedChargesData = {
   invoice: Invoice;

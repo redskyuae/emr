@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Controller,
   type Control,
@@ -1125,6 +1125,10 @@ type PatientFormProps = {
   onCancel: () => void;
   submitAction?: 'save' | 'next';
   submitLabel?: string;
+  /** The Patient's documents card, shown as the last section. */
+  documents?: ReactNode;
+  /** Holds back saving without marking the form as saving, e.g. while a file uploads. */
+  submitDisabled?: boolean;
   /** Called when a submit is blocked by invalid fields. */
   onInvalid?: (errors: FieldErrors<PatientFormValues>) => void;
 };
@@ -1138,6 +1142,8 @@ export function PatientForm({
   onCancel,
   submitAction = 'save',
   submitLabel,
+  documents,
+  submitDisabled = false,
   onInvalid,
 }: PatientFormProps) {
   const [serverErrors, setServerErrors] = useState<string[]>([]);
@@ -1194,12 +1200,13 @@ export function PatientForm({
       <ContactSection control={form.control} trigger={form.trigger} />
       <AddressSection control={form.control} setValue={form.setValue} />
       <NextOfKinSection control={form.control} trigger={form.trigger} />
+      {documents}
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving}>
           Cancel
         </Button>
-        <Button type="submit" disabled={isSaving} aria-busy={isSaving}>
+        <Button type="submit" disabled={isSaving || submitDisabled} aria-busy={isSaving}>
           {submitAction === 'next' ? (
             <PiArrowRightLight className="size-4" />
           ) : mode === 'create' ? (

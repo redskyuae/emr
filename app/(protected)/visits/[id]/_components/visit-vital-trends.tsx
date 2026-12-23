@@ -1,4 +1,5 @@
 import { CiWarning } from 'react-icons/ci';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { PiHeartbeatDuotone } from 'react-icons/pi';
 
 import type { PatientVitalSign } from '@/app/api/lib/modules/patient-vital-sign/schemas/patient-vital-sign-schema';
@@ -34,21 +35,23 @@ function Sparkline({ series }: { series: number[] }) {
   );
 }
 
-function day(value: Date) {
-  return value.toLocaleDateString(undefined, { day: '2-digit', month: 'short' });
+function day(value: Date, timeZone: string) {
+  return value.toLocaleDateString(undefined, { day: '2-digit', month: 'short', timeZone });
 }
 
-function moment(value: Date) {
+function moment(value: Date, timeZone: string) {
   return value.toLocaleString(undefined, {
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone,
   });
 }
 
 /** The change since the reading before, with a warning when the value is out of range. */
 function TrendChange({ trend, shared }: { trend: VitalTrend; shared: boolean }) {
+  const timeZone = useTenantTimeZone();
   if (trend.change === null && !trend.attention) return null;
 
   return (
@@ -65,7 +68,7 @@ function TrendChange({ trend, shared }: { trend: VitalTrend; shared: boolean }) 
       {/* Without one shared "vs" date in the header, say which reading each change is against. */}
       {trend.previousAt && !shared ? (
         <span className="text-muted-foreground font-normal">
-          vs <span className="font-mono">{day(trend.previousAt)}</span>
+          vs <span className="font-mono">{day(trend.previousAt, timeZone)}</span>
         </span>
       ) : null}
     </span>
@@ -88,6 +91,7 @@ export function VisitVitalTrends({
   /** `list` suits the narrow context pane; `tiles` spreads the readings across a wide step. */
   layout?: 'list' | 'tiles';
 }) {
+  const timeZone = useTenantTimeZone();
   if (loading) return <Skeleton className="h-40 w-full" aria-label="Loading Vital Signs" />;
   if (error) return <p className="text-destructive text-sm">Vital Signs could not be loaded.</p>;
 
@@ -108,11 +112,11 @@ export function VisitVitalTrends({
   const shared = Boolean(result.previousAt);
   const latest = (
     <p className="text-muted-foreground text-xs">
-      Latest <span className="font-mono tabular-nums">{moment(result.recordedAt)}</span>
+      Latest <span className="font-mono tabular-nums">{moment(result.recordedAt, timeZone)}</span>
       {result.previousAt ? (
         <>
           {' '}
-          · vs <span className="font-mono tabular-nums">{moment(result.previousAt)}</span>
+          · vs <span className="font-mono tabular-nums">{moment(result.previousAt, timeZone)}</span>
         </>
       ) : null}
     </p>

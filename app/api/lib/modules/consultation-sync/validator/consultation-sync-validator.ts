@@ -211,7 +211,7 @@ async function resolveSyncedValues(
   }
 
   if (visit.doctorUserId === null) {
-    // ADR 0054: synced notes are authored by the Visit's Doctor, so the Visit needs one.
+    // ADR 0056: synced notes are authored by the Visit's Doctor, so the Visit needs one.
     errors.push(
       `Source Consultation ${sourceId} cannot be stored: the Visit for Source Visit ${source.visitSourceId} has no Doctor.`
     );

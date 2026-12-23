@@ -5,6 +5,7 @@ import { CiCircleRemove, CiRead } from 'react-icons/ci';
 import { PiCircleNotchLight, PiDotsThreeLight, PiPlayCircleLight } from 'react-icons/pi';
 
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,8 +30,13 @@ import {
 import { visitDoctorLabel } from '@/lib/visit-doctor-label';
 import { cn } from '@/lib/utils';
 
-function formatTime(value: Date | string) {
-  return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+// In the Tenant Time Zone, so the time matches the Visit date the server set at check-in.
+function formatTime(value: Date | string, timeZone: string) {
+  return new Date(value).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone,
+  });
 }
 
 type VisitRowProps = {
@@ -112,6 +118,8 @@ export function VisitsTable({
   visits: Visit[];
   now: number;
 }) {
+  const timeZone = useTenantTimeZone();
+
   return (
     <>
       <ul className="space-y-3 md:hidden" aria-label="Visits">
@@ -141,7 +149,7 @@ export function VisitsTable({
                 <span className="text-muted-foreground text-xs tabular-nums">
                   {visit.status === 'CHECKED_IN'
                     ? waitingLabel(visit.checkedInAt, now)
-                    : formatTime(visit.checkedInAt)}
+                    : formatTime(visit.checkedInAt, timeZone)}
                 </span>
                 <VisitRowActions visit={visit} {...rowProps} />
               </div>
@@ -204,7 +212,7 @@ export function VisitsTable({
                       </Badge>
                     </td>
                     <td className={cn(tableCellClass, 'text-muted-foreground tabular-nums')}>
-                      {formatTime(visit.checkedInAt)}
+                      {formatTime(visit.checkedInAt, timeZone)}
                       {visit.status === 'CHECKED_IN' ? (
                         <p className="text-xs">{waitingLabel(visit.checkedInAt, now)}</p>
                       ) : null}

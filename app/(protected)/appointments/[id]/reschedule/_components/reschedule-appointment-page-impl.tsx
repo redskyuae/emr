@@ -16,7 +16,7 @@ import { DoctorSelectionSection } from '@/app/(protected)/appointments/new/_comp
 import { ProcedureScheduleSection } from '@/app/(protected)/appointments/new/_components/procedure-schedule-section';
 import { getDurationMinutes } from '@/app/(protected)/appointments/new/_utils/appointment-time';
 import { getApiErrorMessage } from '@/app/queries/api-error';
-import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
+import { useHasPermission, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -153,6 +153,7 @@ function RescheduleAppointmentForm({
       : appointment.slots.map((slot) => slot.slotTime).join(', ');
   const recommendedDuration =
     getDurationMinutes(appointment.startTime ?? '', appointment.endTime ?? '') || 15;
+  const tenantTimeZone = useTenantTimeZone();
 
   return (
     <form onSubmit={reschedule.onSubmit} className="flex flex-1 flex-col gap-4">
@@ -171,7 +172,9 @@ function RescheduleAppointmentForm({
           <PiBuildingsLight className="text-primary size-4 shrink-0" />
           <div>
             <p className="font-medium">{reschedule.tenant?.name ?? 'Current Tenant'}</p>
-            <p className="text-muted-foreground text-xs">Times use the Tenant time zone</p>
+            <p className="text-muted-foreground text-xs">
+              Times use the Tenant time zone, {tenantTimeZone}
+            </p>
           </div>
         </div>
       </header>
@@ -223,7 +226,6 @@ function RescheduleAppointmentForm({
           startTime={values.startTime}
           endTime={values.endTime}
           usesSessionDuration={false}
-          timeZoneLabel="the Tenant time zone"
           onDateChange={reschedule.changeProcedureDate}
           onStartTimeChange={reschedule.changeProcedureStartTime}
           onEndTimeChange={reschedule.changeProcedureEndTime}
@@ -245,7 +247,6 @@ function RescheduleAppointmentForm({
             endTime={values.endTime}
             selectedRotaId={values.doctorRotaId}
             recommendedDuration={recommendedDuration}
-            timeZoneLabel="the Tenant time zone"
             isLoading={reschedule.isDoctorSlotsLoading}
             error={reschedule.doctorSlotsError}
             canViewDoctorSlots={reschedule.canViewDoctorSlots}

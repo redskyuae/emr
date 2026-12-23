@@ -402,7 +402,7 @@ merged consultation soft-deletes its note and its whole set. Ordering, repeats a
 take a transaction lock on its source id, so a removal and an older upsert arriving together
 cannot leave the consultation live.
 
-**Author and signing (ADR 0054).** Every row is authored and recorded as the user of the Visit's
+**Author and signing (ADR 0056).** Every row is authored and recorded as the user of the Visit's
 Doctor, so a Visit with no Doctor refuses the consultation. When `endVisit.hasSignature` is true
 the notes are signed, at the first of `visitEndedAt`, `assessmentCompletedAt` or `endedAt` (Tenant
 Time Zone), or at the time of the sync when none is sent. A signed note by the Visit's Doctor

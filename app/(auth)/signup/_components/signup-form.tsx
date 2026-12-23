@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CiRead } from 'react-icons/ci';
@@ -10,6 +10,7 @@ import { getAuthMutationErrors } from '@/app/queries/auth/auth-api-error';
 import { markTabSession } from '@/app/lib/tab-session';
 import { useSignUp } from '@/app/queries/auth/useSignUp';
 import { useSignOut } from '@/app/queries/auth/useSignOut';
+import { TimeZoneCombobox } from '@/components/app/time-zone-combobox';
 import { AuthErrorCallout } from '@/components/auth/auth-error-callout';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -17,12 +18,26 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { captureAnalyticsEvent } from '@/lib/analytics/analytics-client';
+import { browserTimeZone, DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import { signupFailureKind } from '@/app/(auth)/signup/_utils/signup-failure-kind';
+
+// The browser's time zone never changes while the page is open, so there is nothing to subscribe to.
+function subscribeToNothing() {
+  return () => {};
+}
 
 export function SignupForm() {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
+  // Starts at this browser's time zone (the server renders the default), until the owner picks one.
+  const detectedTimeZone = useSyncExternalStore(
+    subscribeToNothing,
+    browserTimeZone,
+    () => DEFAULT_TENANT_TIME_ZONE
+  );
+  const [chosenTimeZone, setChosenTimeZone] = useState<string | null>(null);
+  const timeZone = chosenTimeZone ?? detectedTimeZone;
   const [storageError, setStorageError] = useState(false);
   const signOutMutation = useSignOut('tab_storage_unavailable');
 
@@ -72,6 +87,7 @@ export function SignupForm() {
             ownerName: String(formData.get('ownerName') ?? ''),
             ownerEmail: String(formData.get('ownerEmail') ?? ''),
             password: String(formData.get('password') ?? ''),
+            timeZone,
           });
         }}
       >
@@ -123,6 +139,22 @@ export function SignupForm() {
           <p className="text-muted-foreground text-xs">
             This becomes your Workspace — you can add hospitals, clinics, and labs as Facilities
             after setup.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="timeZone">Time zone</Label>
+          <TimeZoneCombobox
+            key={detectedTimeZone}
+            id="timeZone"
+            value={timeZone}
+            onValueChange={setChosenTimeZone}
+            disabled={signUpMutation.isPending}
+            describedBy="timeZone-hint"
+          />
+          <p id="timeZone-hint" className="text-muted-foreground text-xs">
+            Appointment and Visit dates and times follow this clock. The Workspace Owner can change
+            it later in Tenant Profile.
           </p>
         </div>
 

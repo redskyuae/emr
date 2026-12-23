@@ -1,4 +1,5 @@
 import { CiCalendar } from 'react-icons/ci';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import {
   PiCircleNotchLight,
   PiArrowsClockwiseLight,
@@ -38,6 +39,7 @@ export function PatientVisitHistory({
   error: string | null;
   onRetry: () => void;
 }) {
+  const timeZone = useTenantTimeZone();
   const recentVisits = getRecentVisits(visits);
 
   return (
@@ -90,12 +92,14 @@ export function PatientVisitHistory({
                         day: '2-digit',
                         month: 'short',
                         year: 'numeric',
+                        timeZone,
                       })}{' '}
                       ·{' '}
                       {date.toLocaleTimeString('en-GB', {
                         hour: '2-digit',
                         minute: '2-digit',
                         hour12: true,
+                        timeZone,
                       })}
                     </time>
                     <span aria-hidden="true">·</span>
