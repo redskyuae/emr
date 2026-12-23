@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 import { validateCreateChargeItem } from '../validator/create-charge-item-validator';
 import { validateDeleteChargeItem } from '../validator/delete-charge-item-validator';
@@ -105,6 +106,17 @@ describe('ChargeItem commands', () => {
       });
     });
 
+    it('should map a Treatment claimed by another save to a conflict error', async () => {
+      const error = new TreatmentLinkConflictError();
+      repo.createChargeItem.mockRejectedValue(error);
+
+      await expect(createChargeItemCommand({}, 'tenant-1')).resolves.toEqual({
+        success: false,
+        errors: [error.message],
+        status: StatusCodes.CONFLICT,
+      });
+    });
+
     it('should rethrow unknown repository errors', async () => {
       const error = new Error('database down');
       repo.createChargeItem.mockRejectedValue(error);
@@ -141,6 +153,17 @@ describe('ChargeItem commands', () => {
         success: false,
         status: StatusCodes.CONFLICT,
         errors: ['Charge item code CONS already exists.'],
+      });
+    });
+
+    it('should map a Treatment claimed by another save to a conflict error', async () => {
+      const error = new TreatmentLinkConflictError();
+      repo.updateChargeItem.mockRejectedValue(error);
+
+      await expect(updateChargeItemCommand('1', 'tenant-1', {})).resolves.toEqual({
+        success: false,
+        errors: [error.message],
+        status: StatusCodes.CONFLICT,
       });
     });
 

@@ -13324,7 +13324,7 @@ export const openApiDocument = {
           },
           treatmentIds: {
             type: 'array',
-            maxItems: 200,
+            maxItems: 2000,
             items: { type: 'integer', minimum: 1 },
             description:
               'Treatments this Charge Item prices; Procedure category only. The list replaces the stored links. On update, omit it to keep them. A Treatment has at most one Charge Item.',

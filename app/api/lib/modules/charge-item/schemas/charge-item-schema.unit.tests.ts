@@ -318,6 +318,20 @@ describe('ChargeItem schema', () => {
     ).toContain('Only Procedure Charge Items can price Treatments');
   });
 
+  it('should accept at most 2000 Treatments', () => {
+    const withTreatments = (length: number) =>
+      createChargeItemSchema.safeParse({
+        ...validPayload,
+        category: 'PROCEDURE',
+        treatmentIds: Array.from({ length }, (_, index) => index + 1),
+      });
+
+    expect(withTreatments(2000).success).toBe(true);
+    expect(errorsOf(withTreatments(2001))).toEqual([
+      'A Charge Item can price at most 2000 Treatments',
+    ]);
+  });
+
   it('should leave treatmentIds undefined on update when omitted', () => {
     expect(updateChargeItemSchema.parse(validPayload).treatmentIds).toBeUndefined();
   });

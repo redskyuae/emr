@@ -13,14 +13,26 @@ describe('parseCsv', () => {
   });
 
   it('should detect semicolon and tab separators', () => {
-    expect(parseCsv('Name;Price\nOil;1,5')).toEqual([
-      ['Name', 'Price'],
-      ['Oil', '1,5'],
+    expect(parseCsv('Name;Code;Category;Price\nOil;OIL;Other;1,5')).toEqual([
+      header,
+      ['Oil', 'OIL', 'Other', '1,5'],
     ]);
-    expect(parseCsv('Name\tPrice\nOil\t2')).toEqual([
-      ['Name', 'Price'],
-      ['Oil', '2'],
+    expect(parseCsv('Name\tCode\tCategory\tPrice\nOil\tOIL\tOther\t2')).toEqual([
+      header,
+      ['Oil', 'OIL', 'Other', '2'],
     ]);
+  });
+
+  it.each([';', '\t'])('should detect a %j separator below a title with commas', (separator) => {
+    const lines = ['Price list, Dubai, 2026, final, v2', '', header.join(separator)];
+    const result = toImportRows(
+      parseCsv([...lines, ['Oil', 'OIL', 'Other', '2'].join(separator)].join('\n'))
+    );
+
+    expect(result).toMatchObject({
+      success: true,
+      rows: [{ rowNumber: 4, values: { name: 'Oil', code: 'OIL', unitPrice: 2 } }],
+    });
   });
 });
 

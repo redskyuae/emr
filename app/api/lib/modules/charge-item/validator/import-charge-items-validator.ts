@@ -5,7 +5,11 @@ import {
   importChargeItemsSchema,
   type ChargeItemImportRow,
 } from '../schemas/charge-item-import-schema';
-import { createChargeItemSchema, type CreateChargeItemInput } from '../schemas/charge-item-schema';
+import {
+  MAX_LINKED_TREATMENTS,
+  createChargeItemSchema,
+  type CreateChargeItemInput,
+} from '../schemas/charge-item-schema';
 import {
   CHARGE_ITEM_CODE_EXISTS,
   CHARGE_ITEM_NAME_EXISTS,
@@ -70,6 +74,7 @@ export async function validateImportChargeItems(
     const { name, code, category, unitPrice } = row.data;
     const nameKey = name.toLowerCase();
     const codeKey = code.toLowerCase();
+    const treatmentCount = category === 'PROCEDURE' ? (treatmentCounts.get(codeKey) ?? 0) : 0;
     const errors: string[] = [];
 
     if (takenNames.has(nameKey)) errors.push(duplicateError(CHARGE_ITEM_NAME_EXISTS, name));
@@ -79,6 +84,12 @@ export async function validateImportChargeItems(
     }
     if (codesInFile.has(codeKey)) {
       errors.push(`Charge item code ${code} is used by an earlier row.`);
+    }
+
+    if (treatmentCount > MAX_LINKED_TREATMENTS) {
+      errors.push(
+        `Charge item code ${code} matches ${treatmentCount} Treatments. A Charge Item can price at most ${MAX_LINKED_TREATMENTS}.`
+      );
     }
 
     // Only a row that will be created reserves its name and code, so a rejected
@@ -96,7 +107,7 @@ export async function validateImportChargeItems(
       code,
       category,
       unitPrice,
-      treatmentCount: category === 'PROCEDURE' ? (treatmentCounts.get(codeKey) ?? 0) : 0,
+      treatmentCount,
     };
   });
 

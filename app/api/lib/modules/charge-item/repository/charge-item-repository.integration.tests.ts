@@ -7,6 +7,7 @@ import { treatment as treatmentTable } from '@/app/db/schema/treatment';
 import type { ChargeItemCategory } from '../schemas/charge-item-schema';
 import { DEFAULT_VISIT_CHARGE_ITEMS } from '../seed-data';
 import { createChargeItemSchema } from '../schemas/charge-item-schema';
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from './charge-item-repository';
 
 const tenantA = 'tenant-a-test';
@@ -413,11 +414,47 @@ describe('ChargeItem repository', () => {
       const foreign = await addTreatment(tenantB, 'Abhyanga', 'ABH');
       const priced = await addTreatment(tenantA, 'Swedana', 'SWE');
       const owner = await procedure(tenantA, 'Steam', 'STM', [priced]);
-      const other = await procedure(tenantA, 'Oil massage', 'OIL', [foreign, priced]);
 
-      expect(other.treatments).toEqual([]);
+      for (const treatmentId of [foreign, priced]) {
+        await expect(
+          procedure(tenantA, 'Oil massage', 'OIL', [treatmentId])
+        ).rejects.toBeInstanceOf(TreatmentLinkConflictError);
+      }
+
       await expect(chargeItemOf(foreign)).resolves.toBeNull();
       await expect(chargeItemOf(priced)).resolves.toBe(owner.id);
+      await expect(chargeItemRepository.findActiveByCode(tenantA, 'OIL')).resolves.toBeUndefined();
+    });
+
+    it('should let one of two concurrent saves claim a Treatment, and undo the other', async () => {
+      const shared = await addTreatment(tenantA, 'Abhyanga', 'ABH');
+      const kept = await addTreatment(tenantA, 'Swedana', 'SWE');
+      const created = await procedure(tenantA, 'Oil massage', 'OIL', [kept]);
+
+      const [created2, updated] = await Promise.allSettled([
+        procedure(tenantA, 'Steam', 'STM', [shared]),
+        update(created.id, tenantA, [shared]),
+      ]);
+
+      const [winner, loser] =
+        created2.status === 'fulfilled' ? [created2, updated] : [updated, created2];
+      expect(winner).toMatchObject({ value: { treatments: [{ id: shared }] } });
+      expect(loser).toMatchObject({ reason: expect.any(TreatmentLinkConflictError) });
+      await expect(chargeItemOf(kept)).resolves.toBe(winner === created2 ? created.id : null);
+    });
+
+    it('should keep the old links when an update cannot claim every Treatment', async () => {
+      const kept = await addTreatment(tenantA, 'Abhyanga', 'ABH');
+      const priced = await addTreatment(tenantA, 'Swedana', 'SWE');
+      const created = await procedure(tenantA, 'Oil massage', 'OIL', [kept]);
+      await procedure(tenantA, 'Steam', 'STM', [priced]);
+
+      await expect(update(created.id, tenantA, [priced])).rejects.toBeInstanceOf(
+        TreatmentLinkConflictError
+      );
+      await expect(
+        chargeItemRepository.getChargeItemById(created.id, tenantA)
+      ).resolves.toMatchObject({ unitPrice: 250, treatments: [{ id: kept }] });
     });
 
     it('should release its Treatments when a Charge Item is deleted', async () => {

@@ -92,6 +92,17 @@ describe('validateImportChargeItems', () => {
     expect(rows.map((row) => row.treatmentCount)).toEqual([3, 0]);
   });
 
+  it('should reject a row whose code matches more Treatments than an edit accepts', async () => {
+    repo.countUnpricedTreatmentsByCode.mockResolvedValue(new Map([['abh', 2001]]));
+
+    const { rows, items } = await rowsOf([abhyanga]);
+
+    expect(rows[0].errors).toEqual([
+      'Charge item code ABH matches 2001 Treatments. A Charge Item can price at most 2000.',
+    ]);
+    expect(items).toEqual([]);
+  });
+
   it('should ignore Treatment links sent in a row', async () => {
     const { items } = await rowsOf([{ ...abhyanga, treatmentIds: [1] }]);
 

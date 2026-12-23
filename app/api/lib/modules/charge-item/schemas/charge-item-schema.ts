@@ -9,7 +9,8 @@ import { treatmentIdSchema, type TreatmentSummary } from '../../treatment/schema
 
 export const TREATMENTS_NEED_PROCEDURE = 'Only Procedure Charge Items can price Treatments';
 
-const MAX_LINKED_TREATMENTS = 200;
+// Import links by matching code, so it enforces this limit too: every imported item stays editable.
+export const MAX_LINKED_TREATMENTS = 2000;
 
 export { CHARGE_ITEM_CODE_TYPES };
 

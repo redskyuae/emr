@@ -3,6 +3,7 @@ import { and, asc, count, eq, ilike, inArray, isNotNull, isNull, ne, or, sql } f
 import { db } from '@/app/db';
 import { chargeItem as chargeItemTable } from '@/app/db/schema/charge-item';
 import { treatment as treatmentTable } from '@/app/db/schema/treatment';
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import type { TreatmentSummary } from '../../treatment/schemas/treatment-schema';
 import type {
   ChargeItem,
@@ -107,8 +108,9 @@ async function withTreatments(
   return rows.map((row) => ({ ...row, treatments: treatmentsByChargeItem.get(row.id) ?? [] }));
 }
 
-// Makes treatmentIds the exact set this Charge Item prices. A Treatment already priced by
-// another Charge Item is never taken over here; the validator reports it first.
+// Makes treatmentIds (without repeats) the exact set this Charge Item prices. A Treatment priced by
+// another Charge Item is never taken over: the validator reports it first, and one that was claimed
+// or removed since then throws here, so the caller's transaction rolls back the whole save.
 async function replaceTreatmentLinks(
   executor: Executor,
   chargeItemId: number,
@@ -148,6 +150,22 @@ async function replaceTreatmentLinks(
         isNull(treatmentTable.chargeItemId)
       )
     );
+
+  const [{ linked }] = await executor
+    .select({ linked: count() })
+    .from(treatmentTable)
+    .where(
+      and(
+        eq(treatmentTable.tenantId, tenantId),
+        eq(treatmentTable.isDeleted, false),
+        eq(treatmentTable.chargeItemId, chargeItemId),
+        inArray(treatmentTable.id, treatmentIds)
+      )
+    );
+
+  if (linked !== treatmentIds.length) {
+    throw new TreatmentLinkConflictError();
+  }
 }
 
 function toInsertValues(data: CreateChargeItemData) {

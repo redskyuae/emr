@@ -2,6 +2,7 @@ import { PiPlusLight } from 'react-icons/pi';
 
 import type { ChargeItem } from '@/app/api/lib/modules/charge-item/schemas/charge-item-schema';
 import { useChargeItemsQuery } from '@/app/queries/billing/charge-items/useChargeItems';
+import { useVisitQuery } from '@/app/queries/visits/useVisit';
 import { useVisitsQuery } from '@/app/queries/visits/useVisits';
 import { Button } from '@/components/ui/button';
 import { formatMoney } from '../_utils/invoice-display';
@@ -20,9 +21,15 @@ export function ComposerTreatmentSuggestion({
   onAdd: (chargeItem: ChargeItem) => void;
   addedChargeItemIds: number[];
 }) {
-  // The same list the Visit picker loads, so this reads it from the cache.
+  // The same list the Visit picker loads, so this reads it from the cache. It holds only the newest
+  // Visits, and billing can start from an older one, which is then loaded by id.
   const visitsQuery = useVisitsQuery({ page: 1, limit: 50, patientId });
-  const treatment = visitsQuery.data?.data.find((visit) => visit.id === visitId)?.treatment ?? null;
+  const listedVisit = visitsQuery.data?.data.find((visit) => visit.id === visitId);
+  const olderVisitQuery = useVisitQuery(visitId, {
+    enabled: visitsQuery.isSuccess && !listedVisit,
+  });
+  const visit = listedVisit ?? olderVisitQuery.data;
+  const treatment = visit?.patient.id === patientId ? (visit.treatment ?? null) : null;
   const chargeItemsQuery = useChargeItemsQuery(
     { page: 1, limit: 1, isActive: true, treatmentId: treatment?.id },
     { enabled: treatment !== null }

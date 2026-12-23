@@ -35,13 +35,33 @@ export const CHARGE_ITEM_IMPORT_TEMPLATE = [
   '',
 ].join('\r\n');
 
-/** Splits CSV text into rows of cells: quoted cells, and comma, semicolon or tab separators. */
+function normalizeHeader(cell: string) {
+  return cell
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, ' ')
+    .replace(/\s*\*$/, '');
+}
+
+function findHeaderIndex(table: string[][]) {
+  return table.slice(0, HEADER_SEARCH_ROWS).findIndex((cells) => {
+    const fields = new Set(cells.map((cell) => COLUMN_NAMES[normalizeHeader(cell)]));
+    return (['name', 'code', 'category', 'unitPrice'] as const).every((field) => fields.has(field));
+  });
+}
+
+/**
+ * Splits CSV text into rows of cells, separated by commas, semicolons or tabs. The separator is the
+ * one that yields a heading row, because a title above the headings may hold none, or another one.
+ */
 export function parseCsv(text: string): string[][] {
   const source = text.replace(/^\uFEFF/, '');
-  const firstLine = source.split(/\r?\n/, 1)[0];
-  const separator = [',', ';', '\t'].reduce((best, candidate) =>
-    firstLine.split(candidate).length > firstLine.split(best).length ? candidate : best
-  );
+  const tables = [',', ';', '\t'].map((separator) => splitCells(source, separator));
+
+  return tables.find((table) => findHeaderIndex(table) !== -1) ?? tables[0];
+}
+
+function splitCells(source: string, separator: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -80,14 +100,6 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function normalizeHeader(cell: string) {
-  return cell
-    .trim()
-    .toLowerCase()
-    .replace(/[_\s]+/g, ' ')
-    .replace(/\s*\*$/, '');
-}
-
 // Text the API would refuse is passed on as typed, so its message names the problem.
 function toFieldValue(field: keyof ImportRowValues, text: string): unknown {
   switch (field) {
@@ -114,10 +126,7 @@ function toFieldValue(field: keyof ImportRowValues, text: string): unknown {
 
 /** Reads the cells of a price list into Charge Item rows, finding the columns by their headings. */
 export function toImportRows(table: string[][]): ParsedImportFile {
-  const headerIndex = table.slice(0, HEADER_SEARCH_ROWS).findIndex((cells) => {
-    const fields = new Set(cells.map((cell) => COLUMN_NAMES[normalizeHeader(cell)]));
-    return (['name', 'code', 'category', 'unitPrice'] as const).every((field) => fields.has(field));
-  });
+  const headerIndex = findHeaderIndex(table);
 
   if (headerIndex === -1) {
     return {
