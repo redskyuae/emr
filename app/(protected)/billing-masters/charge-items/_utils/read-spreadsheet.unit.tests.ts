@@ -30,4 +30,33 @@ describe('readSpreadsheet', () => {
     expect(table).toHaveLength(3);
     expect(table[2]).toEqual(['Oil massage', '250', '2026-07-01']);
   });
+
+  it('should keep codes as Excel shows them and pass on error cells', async () => {
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet('Prices');
+    const codes: Array<[code: unknown, format: string | undefined, shown: string]> = [
+      [12, '00000', '00012'],
+      [12, '"ABH-"000', 'ABH-012'],
+      [12345, '000-0', '1234-5'],
+      ['00012', undefined, '00012'],
+      [99213, undefined, '99213'],
+      [99213, '0', '99213'],
+      [{ formula: '6*2', result: 12 }, '0000', '0012'],
+      [12, '??/??', '#FORMAT!'],
+      [{ error: '#N/A' }, undefined, '#N/A'],
+    ];
+    sheet.addRow(['Name', 'Code', 'Category', 'Price']);
+    for (const [code, format] of codes) {
+      const row = sheet.addRow(['Oil', code, 'Other', 20]);
+      if (format) row.getCell(2).numFmt = format;
+      row.getCell(4).numFmt = '"AED "000';
+    }
+    const file = new File([await workbook.xlsx.writeBuffer()], 'prices.xlsx');
+
+    const [, ...rows] = await readSpreadsheet(file);
+
+    expect(rows.map((row) => row[1])).toEqual(codes.map(([, , shown]) => shown));
+    // Only codes follow their format: a price is a number.
+    expect(rows.every((row) => row[3] === '20')).toBe(true);
+  });
 });

@@ -29,8 +29,8 @@ import {
 } from '../../_utils/charge-item-import-file';
 import { readSpreadsheet } from '../../_utils/read-spreadsheet';
 
-// Enough to review a file on screen; the counts above the table cover every row.
-const MAX_PREVIEW_ROWS = 200;
+// Rows shown at first, and added by each "Show more", so a long file stays quick to open.
+const PREVIEW_ROWS = 200;
 const cellClass = 'px-3 py-2 align-top';
 
 type CheckedFile = {
@@ -83,7 +83,7 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
       );
 
       if (!parsed.success) {
-        setErrors([parsed.error]);
+        setErrors(parsed.errors);
         return;
       }
 
@@ -115,7 +115,26 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
       );
       onClose();
     } catch (error) {
-      setErrors(getApiErrors(error));
+      setErrors(await recheckRows(checked, error));
+    }
+  }
+
+  // Someone may have used a name or code since the check. The refusal numbers only the rows that were
+  // sent, so the whole file is checked again and the preview shows the problem on its own row.
+  async function recheckRows(file: CheckedFile, importError: unknown) {
+    try {
+      const { data } = await importMutation.mutateAsync({
+        dryRun: true,
+        rows: file.fileRows.map((row) => row.values),
+      });
+      const problems = data.rows.filter((row) => row.errors.length > 0).length;
+      setChecked({ ...file, results: data.rows });
+
+      return problems > problemRows.length
+        ? ['Some rows are no longer ready. Their problems are listed first below.']
+        : getApiErrors(importError);
+    } catch {
+      return getApiErrors(importError);
     }
   }
 
@@ -238,6 +257,8 @@ function ImportPreviewTable({
   rows: ChargeItemImportRow[];
   rowNumber: (row: ChargeItemImportRow) => number;
 }) {
+  const [visibleRows, setVisibleRows] = useState(PREVIEW_ROWS);
+
   return (
     <div className="overflow-hidden rounded-lg border">
       <div className="overflow-x-auto">
@@ -252,7 +273,7 @@ function ImportPreviewTable({
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, MAX_PREVIEW_ROWS).map((row) => (
+            {rows.slice(0, visibleRows).map((row) => (
               <tr key={row.index} className="border-b last:border-b-0">
                 <td className={cn(cellClass, 'tabular-nums')}>{rowNumber(row)}</td>
                 <td className={cellClass}>
@@ -283,10 +304,18 @@ function ImportPreviewTable({
           </tbody>
         </table>
       </div>
-      {rows.length > MAX_PREVIEW_ROWS ? (
-        <p className="text-muted-foreground border-t px-3 py-2">
-          Showing the first {MAX_PREVIEW_ROWS} of {rows.length} rows, problems first.
-        </p>
+      {rows.length > visibleRows ? (
+        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
+          Showing the first {visibleRows} of {rows.length} rows, problems first.
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setVisibleRows((current) => current + PREVIEW_ROWS)}
+          >
+            Show more
+          </Button>
+        </div>
       ) : null}
     </div>
   );

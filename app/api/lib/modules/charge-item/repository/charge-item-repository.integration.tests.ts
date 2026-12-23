@@ -457,6 +457,27 @@ describe('ChargeItem repository', () => {
       ).resolves.toMatchObject({ unitPrice: 250, treatments: [{ id: kept }] });
     });
 
+    it('should not leave Treatments on an item that stops being a Procedure', async () => {
+      const treatmentId = await addTreatment(tenantA, 'Abhyanga', 'ABH');
+      const created = await procedure(tenantA, 'Oil massage', 'OIL', [treatmentId]);
+      const toOther = (treatmentIds?: number[]) =>
+        chargeItemRepository.updateChargeItem(created.id, {
+          tenantId: tenantA,
+          treatmentIds,
+          name: 'Oil massage',
+          code: 'OIL',
+          category: 'OTHER',
+          unitPrice: 250,
+        });
+
+      await expect(toOther()).rejects.toThrow('Only Procedure Charge Items can price Treatments');
+      await expect(
+        chargeItemRepository.getChargeItemById(created.id, tenantA)
+      ).resolves.toMatchObject({ category: 'PROCEDURE', treatments: [{ id: treatmentId }] });
+
+      await expect(toOther([])).resolves.toMatchObject({ category: 'OTHER', treatments: [] });
+    });
+
     it('should release its Treatments when a Charge Item is deleted', async () => {
       const treatmentId = await addTreatment(tenantA, 'Abhyanga', 'ABH');
       const created = await procedure(tenantA, 'Oil massage', 'OIL', [treatmentId]);

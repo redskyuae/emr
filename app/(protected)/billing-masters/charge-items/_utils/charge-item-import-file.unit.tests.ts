@@ -91,11 +91,30 @@ describe('toImportRows', () => {
   it('should explain a file without the needed headings or without rows', () => {
     expect(toImportRows([['Name', 'Price']])).toEqual({
       success: false,
-      error: 'The file needs a heading row with Name, Code, Category and Price columns.',
+      errors: ['The file needs a heading row with Name, Code, Category and Price columns.'],
     });
     expect(toImportRows([header])).toEqual({
       success: false,
-      error: 'The file has no Charge Items under its heading row.',
+      errors: ['The file has no Charge Items under its heading row.'],
     });
+  });
+
+  it('should name every cell that shows a spreadsheet error, except in columns it ignores', () => {
+    const headings = [...header, 'Active', 'Margin'];
+
+    expect(
+      toImportRows([
+        headings,
+        ['Oil', 'OIL', 'Other', '#DIV/0!', '', '#REF!'],
+        ['Steam', 'STM', 'Other', '20', '#N/A', ''],
+      ])
+    ).toEqual({
+      success: false,
+      errors: [
+        'Row 2: Price shows #DIV/0!. Correct it in the file and try again.',
+        'Row 3: Active shows #N/A. Correct it in the file and try again.',
+      ],
+    });
+    expect(toImportRows([headings, ['Oil', 'OIL', 'Other', '20', '', '#REF!']]).success).toBe(true);
   });
 });

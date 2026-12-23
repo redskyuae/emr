@@ -536,6 +536,7 @@ export function CreateVisitPageImpl({
                   patientType={patientTypeQuery.data?.patientType ?? null}
                   visitDate={referenceDate}
                   hasRecentDoctorVisit={Boolean(recentDoctorVisitQuery.data)}
+                  treatmentId={treatmentId ?? null}
                   treatmentChargeItem={
                     treatmentId === undefined
                       ? null

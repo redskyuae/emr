@@ -73,6 +73,8 @@ type Props = {
   chargeItems: ChargeItem[];
   /** The Charge Item that prices the Appointment's Treatment, when one is linked. */
   treatmentChargeItem: ChargeItem | null;
+  /** The Treatment booked in the Appointment. */
+  treatmentId: number | null;
   chargeItemSearch: ChargeItemSearch;
   canBill: boolean;
   canCollectPayment: boolean;
@@ -91,6 +93,7 @@ export function VisitBillingFields({
   setValue,
   chargeItems,
   treatmentChargeItem,
+  treatmentId,
   chargeItemSearch,
   canBill,
   canCollectPayment,
@@ -110,7 +113,9 @@ export function VisitBillingFields({
   const amountReceived = useWatch({ control, name: 'amountReceived' });
   // A searched item is not among the offered ones, so it is kept here once picked.
   const [pickedItem, setPickedItem] = useState<ChargeItem | null>(null);
-  const lastSuggestedContext = useRef<string | null>(null);
+  const lastSuggestedContext = useRef<{ visit: string; treatmentPrice: string } | null>(null);
+  // Whether staff chose the Charge Item or typed the amount since the last suggestion.
+  const changedByStaff = useRef(false);
   const calculatedBalance =
     Number(chargeAmount || 0) - (paymentTiming === 'NOW' ? Number(amountReceived || 0) : 0);
   const balance =
@@ -118,9 +123,18 @@ export function VisitBillingFields({
 
   useEffect(() => {
     if (!createInvoice || loading || error) return;
-    const context = `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}:${treatmentChargeItem?.id ?? ''}`;
-    if (lastSuggestedContext.current === context && chargeItemId) return;
+    const context = {
+      visit: `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}:${treatmentId ?? ''}`,
+      treatmentPrice: `${treatmentChargeItem?.id ?? ''}`,
+    };
+    const last = lastSuggestedContext.current;
     lastSuggestedContext.current = context;
+    if (last?.visit === context.visit && chargeItemId) {
+      // Same Visit: only a refreshed Treatment price brings a new suggestion, and never over a
+      // Charge Item or amount that staff entered.
+      if (last.treatmentPrice === context.treatmentPrice || changedByStaff.current) return;
+    }
+    changedByStaff.current = false;
 
     const suggestion = suggestedVisitChargeKind(visitTypeCode, patientType);
     const candidates = suggestion ? listVisitChargeItems(chargeItems, suggestion, visitDate) : [];
@@ -150,6 +164,7 @@ export function VisitBillingFields({
     chargeItemId,
     createInvoice,
     treatmentChargeItem,
+    treatmentId,
     patientType,
     paymentTiming,
     setValue,
@@ -339,6 +354,7 @@ export function VisitBillingFields({
                         onBlur={field.onBlur}
                         onSelect={(item) => {
                           setPickedItem(item);
+                          changedByStaff.current = true;
                           field.onChange(String(item.id));
                           setValue('chargeAmount', String(priceOf(item)), { shouldValidate: true });
                         }}
@@ -372,6 +388,12 @@ export function VisitBillingFields({
                     </FieldLabel>
                     <Input
                       {...field}
+                      onChange={(event) => {
+                        changedByStaff.current = true;
+                        // Keeps the item on show if a refresh replaces the suggested one.
+                        setPickedItem(selectedItem);
+                        field.onChange(event);
+                      }}
                       id="visit-charge-amount"
                       aria-required
                       type="number"

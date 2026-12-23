@@ -41,6 +41,7 @@ import { VISIT_CHARGE_OPTIONS } from '@/lib/visit-charge-options';
 import { ChargeItemTreatmentsField } from '../charge-item-treatments-field';
 import {
   chargeItemFormSchema,
+  treatmentIdsToSave,
   type ChargeItemFormValues,
 } from '../../_utils/charge-item-form-schema';
 
@@ -126,8 +127,7 @@ export function ChargeItemFormSheet({
       effectiveDate: values.effectiveDate || null,
       freeFollowUpEligible: values.freeFollowUpEligible,
       visitChargeKind: values.visitChargeKind || null,
-      treatmentIds:
-        values.category === 'PROCEDURE' ? values.treatments.map((treatment) => treatment.id) : [],
+      treatmentIds: treatmentIdsToSave(values, chargeItem?.treatments),
       description: values.description || undefined,
       isActive: values.isActive,
     };

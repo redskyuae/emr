@@ -100,3 +100,20 @@ export const chargeItemFormSchema = z
   });
 
 export type ChargeItemFormValues = z.infer<typeof chargeItemFormSchema>;
+
+/**
+ * The Treatment links to send. Links nobody changed are left out, which keeps the stored ones, so a
+ * price edit cannot undo a link that was added or removed since the form opened.
+ */
+export function treatmentIdsToSave(
+  { category, treatments }: Pick<ChargeItemFormValues, 'category' | 'treatments'>,
+  saved: ReadonlyArray<{ id: number }> = []
+): number[] | undefined {
+  if (category !== 'PROCEDURE') return [];
+
+  const ids = treatments.map((treatment) => treatment.id);
+  const savedIds = new Set(saved.map((treatment) => treatment.id));
+  const unchanged = ids.length === savedIds.size && ids.every((id) => savedIds.has(id));
+
+  return unchanged ? undefined : ids;
+}

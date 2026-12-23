@@ -13281,7 +13281,11 @@ export const openApiDocument = {
         type: 'object',
         required: ['name', 'code', 'category', 'unitPrice'],
         properties: {
-          name: simpleMasterNameProperty(150),
+          name: {
+            ...simpleMasterNameProperty(150),
+            description:
+              "Charge Item name. Must contain a letter, and may also contain numbers, spaces and + , & ' ( ) - / _ . : ; { } [ ].",
+          },
           code: simpleMasterCodeProperty(
             'Charge Item code. The API normalizes this value to uppercase. A CPT code must be 4 digits followed by a digit, F, T, or U (e.g. 99213); an HCPCS code must be a letter A-V followed by 4 digits (e.g. J1100). SERVICE and LOCAL codes use letters, numbers, hyphens, and underscores.',
             20
@@ -13680,8 +13684,7 @@ export const openApiDocument = {
           unitPrice: {
             type: 'number',
             minimum: 0,
-            description:
-              'Optional price override. Defaults to Cash Price, or Standard Price when Cash Price is absent.',
+            description: 'Optional price override. Defaults to the price of the Charge Item.',
           },
         },
       },

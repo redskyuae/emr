@@ -7,7 +7,7 @@ type ImportRowValues = ImportChargeItemsRequest['rows'][number];
 export type ChargeItemFileRow = { rowNumber: number; values: ImportRowValues };
 
 type ParsedImportFile =
-  { success: true; rows: ChargeItemFileRow[] } | { success: false; error: string };
+  { success: true; rows: ChargeItemFileRow[] } | { success: false; errors: string[] };
 
 const COLUMN_NAMES: Record<string, keyof ImportRowValues> = {
   name: 'name',
@@ -41,6 +41,20 @@ function normalizeHeader(cell: string) {
     .toLowerCase()
     .replace(/[_\s]+/g, ' ')
     .replace(/\s*\*$/, '');
+}
+
+/** Where the code column and its rows are, for a reader that must treat codes differently. */
+export function findCodeColumn(table: string[][]) {
+  const headerIndex = findHeaderIndex(table);
+
+  return headerIndex === -1
+    ? null
+    : {
+        headerIndex,
+        column: table[headerIndex].findIndex(
+          (cell) => COLUMN_NAMES[normalizeHeader(cell)] === 'code'
+        ),
+      };
 }
 
 function findHeaderIndex(table: string[][]) {
@@ -100,6 +114,9 @@ function splitCells(source: string, separator: string): string[][] {
   return rows;
 }
 
+// What Excel shows in place of a value it could not work out, such as #N/A or #DIV/0!.
+const SPREADSHEET_ERROR = /^#(N\/A|[A-Z0-9/]+[!?])$/;
+
 // Text the API would refuse is passed on as typed, so its message names the problem.
 function toFieldValue(field: keyof ImportRowValues, text: string): unknown {
   switch (field) {
@@ -131,27 +148,38 @@ export function toImportRows(table: string[][]): ParsedImportFile {
   if (headerIndex === -1) {
     return {
       success: false,
-      error: 'The file needs a heading row with Name, Code, Category and Price columns.',
+      errors: ['The file needs a heading row with Name, Code, Category and Price columns.'],
     };
   }
 
   const fields = table[headerIndex].map((cell) => COLUMN_NAMES[normalizeHeader(cell)]);
+  const errors: string[] = [];
   const rows = table.slice(headerIndex + 1).flatMap((cells, index): ChargeItemFileRow[] => {
     const values: ImportRowValues = {};
+    // Rows are numbered from 1 in a spreadsheet.
+    const rowNumber = headerIndex + index + 2;
 
     cells.forEach((cell, column) => {
       const field = fields[column];
       const text = cell.trim();
-      if (field && text !== '' && values[field] === undefined) {
+      if (field && SPREADSHEET_ERROR.test(text)) {
+        errors.push(
+          `Row ${rowNumber}: ${table[headerIndex][column].trim()} shows ${text}. Correct it in the file and try again.`
+        );
+      } else if (field && text !== '' && values[field] === undefined) {
         values[field] = toFieldValue(field, text);
       }
     });
 
-    // Rows are numbered from 1 in a spreadsheet, and blank rows are skipped.
-    return Object.keys(values).length > 0 ? [{ rowNumber: headerIndex + index + 2, values }] : [];
+    // Blank rows are skipped.
+    return Object.keys(values).length > 0 ? [{ rowNumber, values }] : [];
   });
+
+  if (errors.length > 0) {
+    return { success: false, errors };
+  }
 
   return rows.length > 0
     ? { success: true, rows }
-    : { success: false, error: 'The file has no Charge Items under its heading row.' };
+    : { success: false, errors: ['The file has no Charge Items under its heading row.'] };
 }

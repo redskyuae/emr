@@ -23,12 +23,14 @@ function Form({
   chargeItems = [followUpCharge],
   hasRecentDoctorVisit = false,
   treatmentChargeItem = null,
+  treatmentId = null,
   searchResults = [],
   onSearch = () => {},
 }: {
   chargeItems?: ChargeItem[];
   hasRecentDoctorVisit?: boolean;
   treatmentChargeItem?: ChargeItem | null;
+  treatmentId?: number | null;
   searchResults?: ChargeItem[];
   onSearch?: (query: string) => void;
 }) {
@@ -67,6 +69,7 @@ function Form({
       setValue: form.setValue,
       chargeItems,
       treatmentChargeItem,
+      treatmentId,
       chargeItemSearch: { error: false, searching: false, results: searchResults, onSearch },
       canBill: true,
       canCollectPayment: true,
@@ -251,6 +254,55 @@ describe('Visit Billing', () => {
     await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
 
     await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('20'));
+  });
+
+  describe('when the Treatment price is refreshed', () => {
+    const steam = { ...abhyanga, id: 22, code: 'STM', name: 'Steam', unitPrice: 90 };
+    const amount = () => screen.getByLabelText(/Visit charge/) as HTMLInputElement;
+
+    async function openWithSuggestion() {
+      const user = userEvent.setup();
+      const props = { chargeItems: [session], treatmentId: 7, searchResults: [followUpCharge] };
+      const view = render(createElement(Form, { ...props, treatmentChargeItem: abhyanga }));
+      await user.click(screen.getByRole('button', { name: 'Change to PROC' }));
+      await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+      await waitFor(() => expect(amount().value).toBe('320'));
+
+      return {
+        user,
+        refresh: (treatmentId = 7) =>
+          view.rerender(createElement(Form, { ...props, treatmentId, treatmentChargeItem: steam })),
+      };
+    }
+
+    it('should follow it while the suggestion is untouched', async () => {
+      const { refresh } = await openWithSuggestion();
+      refresh();
+
+      await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('22'));
+      expect(amount().value).toBe('90');
+    });
+
+    it('should keep an amount or a Charge Item that staff entered', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.clear(amount());
+      await user.type(amount(), '300');
+      refresh();
+
+      expect(screen.getByTestId('charge-item-id').textContent).toBe('21');
+      expect(chargeItemInput().value).toBe('ABH · Abhyanga + Swedana');
+      expect(amount().value).toBe('300');
+    });
+
+    it('should suggest again when another Treatment is booked', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.clear(amount());
+      await user.type(amount(), '300');
+      refresh(8);
+
+      await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('22'));
+      expect(amount().value).toBe('90');
+    });
   });
 
   it('should search all Charge Items and keep the picked one', async () => {

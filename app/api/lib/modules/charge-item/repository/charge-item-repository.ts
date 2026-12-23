@@ -5,6 +5,7 @@ import { chargeItem as chargeItemTable } from '@/app/db/schema/charge-item';
 import { treatment as treatmentTable } from '@/app/db/schema/treatment';
 import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import type { TreatmentSummary } from '../../treatment/schemas/treatment-schema';
+import { TREATMENTS_NEED_PROCEDURE } from '../schemas/charge-item-schema';
 import type {
   ChargeItem,
   ChargeItemListParams,
@@ -279,6 +280,12 @@ async function updateChargeItem(
     }
 
     const [chargeItem] = await withTreatments([updatedChargeItem], data.tenantId, tx);
+
+    // The validator checks this first. It is repeated under the row lock taken by the update above,
+    // because another save may have linked a Treatment in between.
+    if (chargeItem.category !== 'PROCEDURE' && chargeItem.treatments.length > 0) {
+      throw new TreatmentLinkConflictError(TREATMENTS_NEED_PROCEDURE);
+    }
 
     return chargeItem;
   });
