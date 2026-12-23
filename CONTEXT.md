@@ -166,6 +166,10 @@ A Tenant-scoped Master representing a Doctor's clinical area of expertise or cre
 
 A person who receives care at a Facility. Belongs to a Tenant (registered within that tenant's system) and is identified within that Tenant by a Medical Record Number. Not a Staff member, and not a system user — a Patient has no login.
 
+## Legacy Patient
+
+A Patient brought in from the system the Tenant used before the EMR, by the original import or by Patient Sync, rather than registered in the EMR. Recognised by a Source System link or by an MRN that is not in registration's own `MRN-NNNN` form. Shown as Legacy; a Patient registered in the EMR shows as Created here. Distinct from Visit Patient Type (New or Established) and from Patient Registration Status.
+
 ## Patient Registration
 
 The process of adding a Patient to a Tenant's system: capturing demographics, contact details, and identifiers, and assigning the Patient's Medical Record Number. Registration does not create a login or Session; it is distinct from any clinical event such as a Visit or Admission.

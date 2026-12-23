@@ -1654,6 +1654,7 @@ const visitExample = {
     firstName: 'Asha',
     lastName: 'Rao',
     phone: '+919876543210',
+    isLegacy: false,
   },
   doctor: { id: 42, name: 'Dr. Meera Iyer' },
   visitType: { id: 1, name: 'OPD Consultation', code: 'OPD' },
@@ -13431,13 +13432,19 @@ export const openApiDocument = {
       },
       VisitPatientSummary: {
         type: 'object',
-        required: ['id', 'mrn', 'firstName', 'lastName', 'phone'],
+        required: ['id', 'mrn', 'firstName', 'lastName', 'phone', 'isLegacy'],
         properties: {
           id: { type: 'integer', minimum: 1 },
           mrn: { type: 'string' },
           firstName: { type: 'string' },
           lastName: { type: 'string' },
           phone: { type: 'string' },
+          isLegacy: {
+            type: 'boolean',
+            description:
+              'True for a Legacy Patient, brought in from the system used before the EMR (by import or Patient Sync); false for a Patient registered in the EMR.',
+            example: false,
+          },
         },
       },
       VisitDoctorSummary: {
@@ -14175,7 +14182,17 @@ export const openApiDocument = {
           cancellationReason: { type: 'string', minLength: 1, maxLength: 255 },
         },
       },
-      AdmissionPatientSummary: schemaRef('VisitPatientSummary'),
+      AdmissionPatientSummary: {
+        type: 'object',
+        required: ['id', 'mrn', 'firstName', 'lastName', 'phone'],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          mrn: { type: 'string' },
+          firstName: { type: 'string' },
+          lastName: { type: 'string' },
+          phone: { type: 'string' },
+        },
+      },
       AdmissionDoctorSummary: schemaRef('VisitDoctorSummary'),
       AdmissionTypeSummary: {
         type: 'object',
