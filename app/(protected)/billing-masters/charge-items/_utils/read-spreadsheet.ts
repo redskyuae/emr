@@ -1,27 +1,38 @@
 import type { Cell, CellValue } from 'exceljs';
 
-import { findCodeColumn, parseCsv } from './charge-item-import-file';
+import { findCodeColumn, MISSING_RESULT, parseCsv } from './charge-item-import-file';
 
-function cellText(value: CellValue): string {
+function isFormula(cell: Cell) {
+  const { value } = cell;
+  return (
+    typeof value === 'object' && value !== null && ('formula' in value || 'sharedFormula' in value)
+  );
+}
+
+// exceljs leaves a result of false or 0 out of a formula's value, but keeps it in the cell's result.
+// A merged cell has the value of its master, and only the master has the result.
+function cellValue(cell: Cell): CellValue {
+  return isFormula(cell) ? (cell.master ?? cell).result : cell.value;
+}
+
+function valueText(value: CellValue): string {
   if (value === null || value === undefined) return '';
   // Excel dates carry no time zone; exceljs reads them as UTC.
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   if (typeof value !== 'object') return String(value);
   if ('richText' in value) return value.richText.map((part) => part.text).join('');
-  if ('text' in value) return cellText(value.text as CellValue);
-  if ('result' in value) return cellText(value.result as CellValue);
+  if ('text' in value) return valueText(value.text as CellValue);
   if ('error' in value) return value.error;
   return '';
 }
 
 // Excel can show the number 12 as 00012 or ABH-012, and that is the code staff mean. A format this
 // cannot reproduce is reported as an error cell, never imported as another code.
-function codeText(cell: Cell): string {
-  const text = cellText(cell.value);
-  const format = cell.numFmt?.split(';')[0] ?? 'General';
-  const isNumber = typeof (cell.result ?? cell.value) === 'number';
+function codeText(code: number, numberFormat: string | undefined): string {
+  const text = String(code);
+  const format = numberFormat?.split(';')[0] ?? 'General';
 
-  if (!isNumber || /^(General|@)$/i.test(format)) return text;
+  if (/^(General|@)$/i.test(format)) return text;
 
   const parts = format.match(/"[^"]*"|\\.|0|[-/ ]|./g) ?? [];
   const isLiteral = (part: string) => part.length > 1 || /[-/ ]/.test(part);
@@ -52,18 +63,34 @@ export async function readSpreadsheet(file: File): Promise<string[][]> {
 
   const sheet = workbook.worksheets[0];
 
+  // exceljs reads a formula that returns empty text and one without a stored result the same way.
+  // Excel stores results when it saves, so without any the file was never calculated.
+  let isCalculated = false;
+  sheet?.eachRow((row) =>
+    row.eachCell((cell) => {
+      isCalculated ||= isFormula(cell) && cellValue(cell) !== undefined;
+    })
+  );
+
   sheet?.eachRow({ includeEmpty: true }, (row) => {
-    // exceljs numbers cells from 1, leaving the first entry unused.
-    const values = Array.isArray(row.values) ? row.values.slice(1) : [];
-    table.push(Array.from(values, (value) => cellText(value as CellValue)));
+    const cells: string[] = [];
+    row.eachCell((cell, column) => {
+      const value = cellValue(cell);
+      cells[column - 1] =
+        isFormula(cell) && value === undefined && !isCalculated ? MISSING_RESULT : valueText(value);
+    });
+    // Cells without a value are skipped above.
+    table.push(Array.from(cells, (text) => text ?? ''));
   });
 
   const code = findCodeColumn(table);
 
   if (code) {
     for (let index = code.headerIndex + 1; index < table.length; index += 1) {
-      if (table[index][code.column]) {
-        table[index][code.column] = codeText(sheet.getCell(index + 1, code.column + 1));
+      const cell = sheet.getCell(index + 1, code.column + 1);
+      const value = cellValue(cell);
+      if (typeof value === 'number') {
+        table[index][code.column] = codeText(value, cell.numFmt);
       }
     }
   }

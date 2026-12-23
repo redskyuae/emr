@@ -100,6 +100,23 @@ describe('toImportRows', () => {
     });
   });
 
+  it('should explain a formula without a stored result', () => {
+    expect(
+      toImportRows([
+        [...header, 'Active'],
+        ['Oil', 'OIL', 'Other', '20', '#FORMULA!'],
+      ])
+    ).toMatchObject({
+      rows: [
+        {
+          cellErrors: [
+            'Active has a formula without a saved result. Open the file in Excel, save it and try again.',
+          ],
+        },
+      ],
+    });
+  });
+
   it('should keep spreadsheet errors on their own rows, except in columns it ignores', () => {
     const result = toImportRows([
       [...header, 'Active', 'Margin'],

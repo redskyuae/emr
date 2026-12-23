@@ -31,6 +31,36 @@ describe('readSpreadsheet', () => {
     expect(table[2]).toEqual(['Oil massage', '250', '2026-07-01']);
   });
 
+  it('should read formulas that return false, zero or empty text', async () => {
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet('Prices');
+    sheet.addRow(['Name', 'Code', 'Category', 'Price', 'Active']);
+    sheet.addRow([
+      'Oil',
+      { formula: '1-1', result: 0 },
+      { formula: '""', result: '' },
+      { formula: '5-5', result: 0 },
+      { formula: '1=2', result: false },
+    ]);
+    const file = new File([await workbook.xlsx.writeBuffer()], 'prices.xlsx');
+
+    const [, row] = await readSpreadsheet(file);
+
+    expect(row).toEqual(['Oil', '0', '', '0', 'false']);
+  });
+
+  it('should mark formulas in a file that was never calculated', async () => {
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet('Prices');
+    sheet.addRow(['Name', 'Code', 'Category', 'Price', 'Active']);
+    sheet.addRow(['Oil', { formula: 'A9' }, 'Other', 20, { formula: '1=2' }]);
+    const file = new File([await workbook.xlsx.writeBuffer()], 'prices.xlsx');
+
+    const [, row] = await readSpreadsheet(file);
+
+    expect(row).toEqual(['Oil', '#FORMULA!', 'Other', '20', '#FORMULA!']);
+  });
+
   it('should keep codes as Excel shows them and pass on error cells', async () => {
     const workbook = new Workbook();
     const sheet = workbook.addWorksheet('Prices');

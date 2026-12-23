@@ -122,6 +122,9 @@ function splitCells(source: string, separator: string): string[][] {
 // What Excel shows in place of a value it could not work out, such as #N/A or #DIV/0!.
 const SPREADSHEET_ERROR = /^#(N\/A|[A-Z0-9/]+[!?])$/;
 
+/** Stands for a formula whose result the file does not hold. */
+export const MISSING_RESULT = '#FORMULA!';
+
 // Text the API would refuse is passed on as typed, so its message names the problem.
 function toFieldValue(field: keyof ImportRowValues, text: string): unknown {
   switch (field) {
@@ -166,7 +169,12 @@ export function toImportRows(table: string[][]): ParsedImportFile {
       const field = fields[column];
       const text = cell.trim();
       if (field && SPREADSHEET_ERROR.test(text)) {
-        cellErrors.push(`${table[headerIndex][column].trim()} shows ${text} in the file.`);
+        const heading = table[headerIndex][column].trim();
+        cellErrors.push(
+          text === MISSING_RESULT
+            ? `${heading} has a formula without a saved result. Open the file in Excel, save it and try again.`
+            : `${heading} shows ${text} in the file.`
+        );
       }
       if (field && text !== '' && values[field] === undefined) {
         values[field] = toFieldValue(field, text);
