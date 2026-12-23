@@ -172,7 +172,7 @@ export function toImportRows(table: string[][]): ParsedImportFile {
         const heading = table[headerIndex][column].trim();
         cellErrors.push(
           text === MISSING_RESULT
-            ? `${heading} has a formula without a saved result. Open the file in Excel, save it and try again.`
+            ? `${heading} has a formula without a saved result. Save the file in Excel, or replace the formula with its value, and try again.`
             : `${heading} shows ${text} in the file.`
         );
       }

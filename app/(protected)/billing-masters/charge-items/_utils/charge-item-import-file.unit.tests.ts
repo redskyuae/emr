@@ -110,7 +110,7 @@ describe('toImportRows', () => {
       rows: [
         {
           cellErrors: [
-            'Active has a formula without a saved result. Open the file in Excel, save it and try again.',
+            'Active has a formula without a saved result. Save the file in Excel, or replace the formula with its value, and try again.',
           ],
         },
       ],

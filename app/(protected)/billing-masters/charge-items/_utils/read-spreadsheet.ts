@@ -64,7 +64,8 @@ export async function readSpreadsheet(file: File): Promise<string[][]> {
   const sheet = workbook.worksheets[0];
 
   // exceljs reads a formula that returns empty text and one without a stored result the same way.
-  // Excel stores results when it saves, so without any the file was never calculated.
+  // Excel stores results when it saves, so without any the file was most likely never calculated. If
+  // its formulas all return empty text, asking staff is still safer than a wrong Active or price.
   let isCalculated = false;
   sheet?.eachRow((row) =>
     row.eachCell((cell) => {
