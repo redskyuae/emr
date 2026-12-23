@@ -1,6 +1,7 @@
 'use client';
 
 import { CiReceipt } from 'react-icons/ci';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { PiCreditCardDuotone } from 'react-icons/pi';
 
 import type { Invoice, Payment } from '@/app/api/lib/modules/invoice/schemas/invoice-schema';
@@ -26,6 +27,7 @@ export function InvoicePaymentsCard({
   onViewReceipt: (payment: Payment) => void;
   canRecordPayment: boolean;
 }) {
+  const timeZone = useTenantTimeZone();
   const isPayable = invoice.status === 'FINALIZED' || invoice.status === 'PARTIALLY_PAID';
 
   return (
@@ -73,7 +75,7 @@ export function InvoicePaymentsCard({
                       {formatMoney(payment.amount)}
                     </td>
                     <td className={cn(tableCellClass, 'text-muted-foreground')}>
-                      {new Date(payment.receivedAt).toLocaleDateString()}
+                      {new Date(payment.receivedAt).toLocaleDateString(undefined, { timeZone })}
                     </td>
                     <td className={cn(tableCellClass, 'text-right')}>
                       <Button

@@ -237,6 +237,30 @@ describe('Patient create validator', () => {
     });
     expect(repo.findActiveByEmiratesId).not.toHaveBeenCalled();
   });
+
+  it('should reject a document uploaded for another Tenant before any lookup', async () => {
+    const result = await validateCreatePatient(
+      {
+        ...validPayload,
+        documents: [
+          {
+            fileName: 'passport.pdf',
+            fileUrl:
+              'https://abc.public.blob.vercel-storage.com/tenants/tenant-2/patient-documents/passport.pdf',
+            contentType: 'application/pdf',
+            fileSize: 2048,
+          },
+        ],
+      },
+      'tenant-1'
+    );
+
+    expect(result).toEqual({
+      success: false,
+      errors: ['Document passport.pdf was not uploaded for this Tenant.'],
+    });
+    expect(repo.findActiveByEmiratesId).not.toHaveBeenCalled();
+  });
 });
 
 describe('Patient update validator', () => {

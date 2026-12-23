@@ -95,8 +95,8 @@ export async function rescheduleAppointmentCommand(
       success: false,
       errors: [
         validationResult.data.bookingPath === 'PROCEDURE'
-          ? 'Procedure time must be in the future.'
-          : 'Selected Doctor slots must be in the future.',
+          ? 'Procedure time cannot be in the past.'
+          : 'Selected Doctor slots cannot be in the past.',
       ],
     };
   } catch (error) {

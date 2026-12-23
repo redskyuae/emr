@@ -28,7 +28,7 @@ import { workOrderPriority as workOrderPriorityTable } from '@/app/db/schema/wor
 import { workOrderStatus as workOrderStatusTable } from '@/app/db/schema/work-order-status';
 import { workOrderType as workOrderTypeTable } from '@/app/db/schema/work-order-type';
 
-async function findUserByEmail(email: string) {
+async function findUserByEmail(email: string): Promise<{ id: string; email: string } | undefined> {
   const [existingUser] = await db
     .select({ id: user.id, email: user.email })
     .from(user)

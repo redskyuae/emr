@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { CiCircleInfo, CiWarning } from 'react-icons/ci';
 import { PiArrowsClockwiseLight, PiClipboardTextLight, PiPlusLight } from 'react-icons/pi';
 import {
@@ -263,6 +264,7 @@ export function PlanSelection({
   treatmentError?: FormFieldError;
   sessionError?: FormFieldError;
 }) {
+  const timeZone = useTenantTimeZone();
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(null);
   const inspectedSession = selectedTreatment?.sessions.find(
     (session) => session.id === inspectedSessionId
@@ -433,7 +435,7 @@ export function PlanSelection({
                       </span>
                     ) : session.unavailableReason === 'Completed' && session.completedAt ? (
                       <span className="text-muted-foreground mt-1 block text-xs leading-snug font-medium break-words">
-                        Completed: {formatCompletedSessionDateTime(session.completedAt)}
+                        Completed: {formatCompletedSessionDateTime(session.completedAt, timeZone)}
                       </span>
                     ) : null}
                   </span>
@@ -620,6 +622,7 @@ export function CatalogueSelection({
 }
 
 function SessionDetails({ session }: { session: BookingSession }) {
+  const timeZone = useTenantTimeZone();
   const buffer =
     session.setupMinutes === null || session.cleaningMinutes === null
       ? null
@@ -676,7 +679,7 @@ function SessionDetails({ session }: { session: BookingSession }) {
             </p>
           ) : session.unavailableReason === 'Completed' && session.completedAt ? (
             <p className="text-muted-foreground text-xs">
-              Completed: {formatCompletedSessionDateTime(session.completedAt)}
+              Completed: {formatCompletedSessionDateTime(session.completedAt, timeZone)}
             </p>
           ) : null}
         </CollapsibleContent>
@@ -690,7 +693,7 @@ function formatBookedSessionDate(slotDate: string) {
   return year && month && day ? `${day}-${month}-${year}` : slotDate;
 }
 
-function formatCompletedSessionDateTime(completedAt: Date | string) {
+function formatCompletedSessionDateTime(completedAt: Date | string, timeZone: string) {
   const date = new Date(completedAt);
   if (Number.isNaN(date.getTime())) return 'Date and time not recorded';
 
@@ -701,6 +704,7 @@ function formatCompletedSessionDateTime(completedAt: Date | string) {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    timeZone,
   })
     .format(date)
     .replace(',', ' ·');

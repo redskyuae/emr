@@ -9,7 +9,7 @@ export default function AppointmentsPageLoader() {
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Skeleton
-            className="h-10 w-[28rem] max-w-full rounded-full"
+            className="h-10 w-[42rem] max-w-full rounded-full"
             aria-label="Loading Appointment tabs"
           />
           <Skeleton className="h-9 w-44" aria-label="Loading Book Appointment action" />
@@ -18,6 +18,7 @@ export default function AppointmentsPageLoader() {
         <div className="space-y-4">
           <Card>
             <CardContent className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+              <Skeleton className="h-10 lg:w-56" aria-label="Loading From Date filter" />
               <Skeleton className="h-10 lg:w-52" aria-label="Loading Doctor filter" />
               <Skeleton className="h-10 lg:w-52" aria-label="Loading Therapist filter" />
               <Skeleton className="h-10 lg:w-48" aria-label="Loading Appointment status filter" />

@@ -1,4 +1,5 @@
 import { and, eq, ne, sql } from 'drizzle-orm';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import { db } from '@/app/db';
 import { member, organization } from '@/app/db/schema/auth';
@@ -50,7 +51,7 @@ function isOnboardedTenant(metadata: string | null) {
 
 function tenantTimeZone(metadata: string | null) {
   const timeZone = parseMetadata(metadata).timeZone;
-  return typeof timeZone === 'string' ? timeZone : 'Asia/Kolkata';
+  return typeof timeZone === 'string' ? timeZone : DEFAULT_TENANT_TIME_ZONE;
 }
 
 function toTenant(

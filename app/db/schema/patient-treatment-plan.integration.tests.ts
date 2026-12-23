@@ -341,6 +341,35 @@ describe('Patient Treatment Plan database invariants', () => {
     ).rejects.toThrow();
   });
 
+  it('should allow a Source System completion without a Visit or completion time', async () => {
+    const { plan } = await fixture();
+    const [session] = await db
+      .insert(sessionTable)
+      .values({
+        tenantId,
+        patientTreatmentPlanId: plan.id,
+        sessionNumber: 1,
+        completionStatus: 'COMPLETED',
+        completionSource: 'SOURCE_SYNC',
+      })
+      .returning();
+
+    expect(session).toMatchObject({
+      completionSource: 'SOURCE_SYNC',
+      completedVisitId: null,
+      completedAt: null,
+    });
+    // A Source completion still needs a completed status.
+    await expect(
+      db.insert(sessionTable).values({
+        tenantId,
+        patientTreatmentPlanId: plan.id,
+        sessionNumber: 2,
+        completionSource: 'SOURCE_SYNC',
+      })
+    ).rejects.toThrow();
+  });
+
   it('should reject a Session start time without its started Visit', async () => {
     const { plan } = await fixture();
     const data = { tenantId, patientTreatmentPlanId: plan.id, sessionNumber: 1 };

@@ -57,6 +57,7 @@
   --color-gender-male: var(--gender-male);
   --color-gender-female: var(--gender-female);
   --color-phone: var(--phone);
+  --color-legacy: var(--legacy);
   --color-tone-sky: var(--tone-sky);
   --color-tone-orange: var(--tone-orange);
   --color-tone-amber: var(--tone-amber);
@@ -127,6 +128,7 @@
   --gender-male: oklch(0.42 0.15 262);
   --gender-female: oklch(0.62 0.24 355);
   --phone: oklch(0.55 0.15 150);
+  --legacy: oklch(0.5 0.14 45);
   /* Subject tones for the EmptyState centre icon only, the hues no other token carries (sky for
      inpatient and rooms, orange for assets, amber for Masters lists). Decorative: the title says it. */
   --tone-sky: oklch(0.6 0.13 230);
@@ -184,6 +186,7 @@
   --gender-male: oklch(0.7 0.14 255);
   --gender-female: oklch(0.74 0.19 355);
   --phone: oklch(0.76 0.15 150);
+  --legacy: oklch(0.78 0.13 55);
   --tone-sky: oklch(0.76 0.11 230);
   --tone-orange: oklch(0.76 0.14 55);
   --tone-amber: oklch(0.82 0.13 80);

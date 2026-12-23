@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/app/db';
 import {
@@ -36,6 +36,8 @@ import {
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { visitRepository } from '../../visit/repository/visit-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
+import { cycleDayOf } from '@/lib/doctor-roster';
+import { doctorCustomScheduleRepository } from '../../doctor-custom-schedule/repository/doctor-custom-schedule-repository';
 import type { ValidatedCreateAppointmentData } from '../schemas/appointment-schema';
 import { appointmentRepository } from './appointment-repository';
 
@@ -1494,6 +1496,41 @@ describe('Appointment repository', () => {
     });
   });
 
+  it('should give a provisional patient the next MRN that no Patient holds, deleted ones included', async () => {
+    const fixtures = await createFixtures();
+    await db.insert(patientTable).values({
+      tenantId: fixtures.tenantId,
+      mrn: 'mrn-1001',
+      firstName: 'Ravi',
+      lastName: 'Nair',
+      phone: '9000000099',
+      isDeleted: true,
+    });
+
+    const result = await appointmentRepository.createAppointment(
+      appointmentData(fixtures, {
+        patientId: undefined,
+        provisionalPatient: { firstName: 'Priya', lastName: 'Menon', phone: '9000000001' },
+        slotTimes: ['09:30'],
+      })
+    );
+
+    if (!result.success) {
+      throw new Error('Expected provisional patient appointment creation to succeed');
+    }
+
+    expect(result.data.patient).toMatchObject({
+      mrn: 'MRN-1002',
+      firstName: 'Priya',
+      registrationStatus: 'provisional',
+    });
+    const [appointment] = await db
+      .select({ patientId: appointmentTable.patientId })
+      .from(appointmentTable)
+      .where(eq(appointmentTable.id, result.data.id));
+    expect(appointment.patientId).toBe(result.data.patient.id);
+  });
+
   it('should return potential matches instead of auto-linking provisional patient details', async () => {
     const fixtures = await createFixtures();
 
@@ -1512,6 +1549,164 @@ describe('Appointment repository', () => {
       success: false,
       outcome: 'potential-patient-match',
       patientMatches: [{ id: fixtures.patient.id, firstName: 'Asha', lastName: 'Rao' }],
+    });
+  });
+
+  describe('booking for the current time', () => {
+    // Fixture DoctorSlots run 09:00-10:00 on 31-12-2099 in 15-minute slots; the Tenant
+    // time zone is Asia/Kolkata (UTC+05:30).
+    function setTenantTime(time: string) {
+      vi.setSystemTime(new Date(`2099-12-31T${time}:00+05:30`));
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      setTenantTime('09:07');
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should create a Consultation starting with the Doctor slot in progress', async () => {
+      const fixtures = await createFixtures();
+
+      await expect(
+        appointmentRepository.createAppointment(
+          appointmentData(fixtures, { slotTimes: ['09:00', '09:15'] })
+        )
+      ).resolves.toMatchObject({
+        success: true,
+        data: {
+          slots: [
+            { slotTime: '09:00', status: 'Booked' },
+            { slotTime: '09:15', status: 'Booked' },
+          ],
+        },
+      });
+    });
+
+    it('should reject a Consultation starting with a Doctor slot that has ended', async () => {
+      const fixtures = await createFixtures();
+
+      setTenantTime('09:20');
+      await expect(
+        appointmentRepository.createAppointment(
+          appointmentData(fixtures, { slotTimes: ['09:00', '09:15'] })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:15');
+      await expect(
+        appointmentRepository.createAppointment(appointmentData(fixtures, { slotTimes: ['09:00'] }))
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+      await expect(
+        appointmentRepository.createAppointment(appointmentData(fixtures, { slotTimes: ['09:15'] }))
+      ).resolves.toMatchObject({ success: true, data: { slots: [{ slotTime: '09:15' }] } });
+    });
+
+    it('should create a Procedure only from the current 15-minute time slot onwards', async () => {
+      const fixtures = await createFixtures();
+      const plan = await createExistingPlan(fixtures);
+
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '08:45', endTime: '09:30' })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:15');
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '09:00', endTime: '09:45' })
+        )
+      ).resolves.toEqual({ success: false, outcome: 'slot-past' });
+
+      setTenantTime('09:07');
+      await expect(
+        appointmentRepository.createAppointment(
+          procedureData(fixtures, plan, { startTime: '09:00', endTime: '09:45' })
+        )
+      ).resolves.toMatchObject({ success: true, data: { startTime: '09:00', endTime: '09:45' } });
+    });
+
+    it('should reschedule a Consultation into a Doctor slot in progress or starting now, but not an ended one', async () => {
+      const fixtures = await createFixtures();
+      const created = await appointmentRepository.createAppointment(
+        appointmentData(fixtures, { slotTimes: ['09:45'] })
+      );
+      if (!created.success) throw new Error('appointment creation failed');
+      const reschedule = (slotTimes: string[]) =>
+        appointmentRepository.rescheduleAppointment({
+          id: created.data.id,
+          tenantId: fixtures.tenantId,
+          timeZone: 'Asia/Kolkata',
+          bookingPath: 'CONSULTATION',
+          rescheduleReason: 'Patient arrived early',
+          doctorId: fixtures.doctorId,
+          slotDate: '2099-12-31',
+          doctorRotaId: fixtures.rotaId,
+          slotTimes,
+        });
+
+      setTenantTime('09:20');
+      await expect(reschedule(['09:00'])).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
+      setTenantTime('09:15');
+      await expect(reschedule(['09:00'])).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
+      setTenantTime('09:07');
+      await expect(reschedule(['09:00'])).resolves.toMatchObject({
+        success: true,
+        data: { slots: [{ slotTime: '09:00', status: 'Booked' }] },
+      });
+
+      setTenantTime('09:15');
+      await expect(reschedule(['09:15'])).resolves.toMatchObject({
+        success: true,
+        data: { slots: [{ slotTime: '09:15', status: 'Booked' }] },
+      });
+    });
+
+    it('should reschedule a Procedure into the current time slot but not an ended one', async () => {
+      const fixtures = await createFixtures();
+      const plan = await createExistingPlan(fixtures);
+      const created = await appointmentRepository.createAppointment(procedureData(fixtures, plan));
+      if (!created.success) throw new Error('appointment creation failed');
+      const reschedule = (startTime: string, endTime: string) =>
+        appointmentRepository.rescheduleAppointment({
+          id: created.data.id,
+          tenantId: fixtures.tenantId,
+          timeZone: 'Asia/Kolkata',
+          bookingPath: 'PROCEDURE',
+          rescheduleReason: 'Patient arrived early',
+          slotDate: '2099-12-31',
+          startTime,
+          endTime,
+        });
+
+      await expect(reschedule('08:45', '09:30')).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
+      setTenantTime('09:15');
+      await expect(reschedule('09:00', '09:45')).resolves.toEqual({
+        success: false,
+        outcome: 'slot-past',
+      });
+
+      setTenantTime('09:07');
+      await expect(reschedule('09:00', '09:45')).resolves.toMatchObject({
+        success: true,
+        data: { startTime: '09:00', endTime: '09:45' },
+      });
     });
   });
 
@@ -1789,5 +1984,104 @@ describe('Appointment repository', () => {
       expect(page.data).toHaveLength(1);
       expect(page.data[0]?.slots[0]?.slotTime).toBe('09:15');
     });
+  });
+
+  it('should only book rotas worked on the day of the cycle', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, doctorId, rotaId } = fixtures;
+    // 31 December 2099 is a Thursday: cycle day 3.
+    const setCycle = (cycleDay: number | null, cycleWeeks = 1) =>
+      Promise.all([
+        db.update(doctorScheduleRotaTable).set({ cycleDay }),
+        db.update(doctorScheduleTable).set({ cycleWeeks }),
+      ]);
+    const context = () =>
+      appointmentRepository.getSlotBookingContext(tenantId, doctorId, rotaId, '2099-12-31');
+
+    await setCycle(3);
+    await expect(context()).resolves.toMatchObject({ rotaName: 'Morning Rota' });
+    await setCycle(4);
+    await expect(context()).resolves.toBeUndefined();
+    const twoWeekDay = cycleDayOf('2099-12-31', 2);
+    await setCycle(twoWeekDay, 2);
+    await expect(context()).resolves.toMatchObject({ rotaName: 'Morning Rota' });
+    await setCycle((twoWeekDay + 7) % 14, 2);
+    await expect(context()).resolves.toBeUndefined();
+  });
+
+  it('should let a Custom Schedule decide what can be booked', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, doctorId, rotaId } = fixtures;
+    const [evening] = await db
+      .insert(doctorRotaTable)
+      .values({ tenantId, name: 'Evening Rota', fromTime: '17:00', toTime: '18:00' })
+      .returning({ id: doctorRotaTable.id });
+    const period = { tenantId, doctorId, fromDate: '2099-12-31', toDate: '2099-12-31' };
+    const context = (id: number, lock = false) =>
+      db.transaction((tx) =>
+        appointmentRepository.getSlotBookingContext(tenantId, doctorId, id, '2099-12-31', tx, lock)
+      );
+
+    await doctorCustomScheduleRepository.createDoctorCustomSchedule({
+      ...period,
+      type: 'HOURS',
+      rotaIds: [evening.id],
+    });
+    await expect(context(rotaId)).resolves.toBeUndefined();
+    await expect(context(evening.id, true)).resolves.toMatchObject({
+      rotaName: 'Evening Rota',
+      durationMinutes: 15,
+    });
+    await expect(
+      appointmentRepository.createAppointment(
+        appointmentData(fixtures, { doctorRotaId: evening.id, slotTimes: ['17:00', '17:15'] })
+      )
+    ).resolves.toMatchObject({ success: true });
+
+    await doctorCustomScheduleRepository.createDoctorCustomSchedule({
+      ...period,
+      type: 'LEAVE',
+      rotaIds: [],
+    });
+    await expect(context(evening.id)).resolves.toBeUndefined();
+    await expect(context(rotaId)).resolves.toBeUndefined();
+  });
+
+  it('should list the open Consultations of a Tenant, Doctor and period', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await appointmentRepository.createAppointment(appointmentData(fixtures));
+    const cancelled = await appointmentRepository.createAppointment(
+      appointmentData(fixtures, { slotTimes: ['09:30'] })
+    );
+    if (!booked.success || !cancelled.success) {
+      throw new Error('Expected the Appointments to be created');
+    }
+    await db
+      .update(appointmentTable)
+      .set({ appointmentStatusId: fixtures.cancelledStatus.id })
+      .where(eq(appointmentTable.id, cancelled.data.id));
+    const { tenantId, doctorId } = fixtures;
+
+    await expect(
+      appointmentRepository.getOpenConsultations({ tenantId, fromDate: '2099-12-31' })
+    ).resolves.toEqual([
+      {
+        id: booked.data.id,
+        doctorId,
+        slotDate: '2099-12-31',
+        startTime: '09:00',
+        endTime: '09:30',
+        patientName: 'Asha Rao',
+        bookingNumber: booked.data.bookingNumber,
+      },
+    ]);
+    for (const none of [
+      { tenantId: other.tenantId, fromDate: '2099-12-31' },
+      { tenantId, fromDate: '2099-12-31', doctorId: doctorId + 1000 },
+      { tenantId, fromDate: '2099-12-01', toDate: '2099-12-30' },
+    ]) {
+      await expect(appointmentRepository.getOpenConsultations(none)).resolves.toEqual([]);
+    }
   });
 });

@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Invoice, Payment } from '@/app/api/lib/modules/invoice/schemas/invoice-schema';
 import { InvoicePaymentsCard } from './invoice-payments-card';
 
+vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
+  useTenantTimeZone: () => 'Asia/Dubai',
+}));
+
 const payment: Payment = {
   id: 19,
   amount: 300,

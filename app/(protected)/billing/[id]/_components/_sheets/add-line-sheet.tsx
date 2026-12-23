@@ -1,6 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import {
+  toDateInputValue,
+  todayDisplayDate,
+} from '@/app/(protected)/appointments/_utils/appointment-date';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useDebouncedValue } from '@tanstack/react-pacer';
@@ -64,6 +69,7 @@ export function AddLineSheet({
 }
 
 function AddLineForm({ invoiceId, onClose }: { invoiceId: number; onClose: () => void }) {
+  const timeZone = useTenantTimeZone();
   const form = useForm<AddLineFormValues>({
     resolver: zodResolver(addLineFormSchema),
     mode: 'onTouched',
@@ -78,7 +84,8 @@ function AddLineForm({ invoiceId, onClose }: { invoiceId: number; onClose: () =>
     isActive: true,
     query: debouncedSearch || undefined,
   });
-  const today = new Date().toISOString().slice(0, 10);
+  // The Tenant's today as YYYY-MM-DD (not the UTC day), to match each Charge Item's effective date.
+  const today = toDateInputValue(todayDisplayDate(new Date(), timeZone));
   const chargeItems = (chargeItemsQuery.data?.data ?? []).filter(
     (item) => !item.effectiveDate || item.effectiveDate <= today
   );

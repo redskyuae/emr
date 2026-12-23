@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StatusCodes } from 'http-status-codes';
 
 import { appointmentStatusRepository } from '../../appointment-status/repository/appointment-status-repository';
@@ -342,6 +342,91 @@ describe('validateRescheduleAppointment', () => {
       success: false,
       status: StatusCodes.CONFLICT,
       errors: ['Scheduled appointment status is not configured.'],
+    });
+  });
+
+  describe('rescheduling to the current time', () => {
+    const consultation = {
+      ...appointment,
+      rotaName: 'Morning',
+      doctorRotaId: 6,
+      startTime: '14:00',
+      endTime: '14:30',
+      bookingPath: 'CONSULTATION' as const,
+      doctor: { id: 1, name: 'Dr. Meera' },
+      slots: [
+        { slotTime: '14:00', status: 'Booked' as const },
+        { slotTime: '14:15', status: 'Booked' as const },
+      ],
+    };
+    const consultationPayload = {
+      bookingPath: 'CONSULTATION',
+      rescheduleReason: 'Patient arrived early',
+      doctorId: 1,
+      slotDate: '16-07-2026',
+      doctorRotaId: 6,
+      slotTimes: ['09:00'],
+    };
+    const procedurePayload = {
+      bookingPath: 'PROCEDURE',
+      rescheduleReason: 'Patient arrived early',
+      slotDate: '16-07-2026',
+      startTime: '09:00',
+      endTime: '10:00',
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      // 09:07 on 16 July 2026 in the Tenant time zone (Asia/Kolkata).
+      vi.setSystemTime(new Date('2026-07-16T03:37:00.000Z'));
+      repo.getSlotBookingContext.mockResolvedValue({
+        rotaName: 'Morning',
+        doctorName: 'Dr. Meera',
+        fromTime: '08:00',
+        toTime: '12:00',
+        durationMinutes: 15,
+      });
+      repo.getReservedSlotTimes.mockResolvedValue([]);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('should accept moving a Consultation to the Doctor slot in progress', async () => {
+      repo.getAppointmentById.mockResolvedValue(consultation);
+
+      await expect(
+        validateRescheduleAppointment('10', consultationPayload, 'tenant-1')
+      ).resolves.toMatchObject({ success: true, data: { slotTimes: ['09:00'] } });
+    });
+
+    it('should reject moving a Consultation to a Doctor slot that has already ended', async () => {
+      repo.getAppointmentById.mockResolvedValue(consultation);
+
+      await expect(
+        validateRescheduleAppointment(
+          '10',
+          { ...consultationPayload, slotTimes: ['08:45'] },
+          'tenant-1'
+        )
+      ).resolves.toEqual({
+        success: false,
+        errors: ['Selected Doctor slots cannot be in the past.'],
+      });
+      expect(repo.getReservedSlotTimes).not.toHaveBeenCalled();
+    });
+
+    it('should accept moving a Procedure to the current time slot', async () => {
+      await expect(
+        validateRescheduleAppointment('10', procedurePayload, 'tenant-1')
+      ).resolves.toMatchObject({ success: true, data: { startTime: '09:00' } });
+    });
+
+    it('should reject moving a Procedure to a time slot that has already ended', async () => {
+      await expect(
+        validateRescheduleAppointment('10', { ...procedurePayload, startTime: '08:45' }, 'tenant-1')
+      ).resolves.toEqual({ success: false, errors: ['Procedure time cannot be in the past.'] });
     });
   });
 });

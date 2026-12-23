@@ -28,6 +28,16 @@ type OpenApiDocument = {
   };
 };
 
+// The { message, errors } body the Source Sync drain answers a failure with.
+const sourceSyncErrorSchema = {
+  type: 'object',
+  required: ['message', 'errors'],
+  properties: {
+    message: { type: 'string' },
+    errors: { type: 'array', items: { type: 'string' } },
+  },
+};
+
 const jsonContent = (schema: unknown, example?: unknown) => ({
   'application/json': {
     schema,
@@ -914,6 +924,8 @@ const doctorScheduleExample = {
   slotToDate: '2026-10-20',
   slotInMinute: '00:15',
   slotDurationMinutes: 15,
+  cycleWeeks: 1,
+  cycleDays: [{ rotaId: 1, cycleDay: null }],
   rotaDetails: [
     {
       rotaId: 1,
@@ -926,6 +938,97 @@ const doctorScheduleExample = {
   createdOn: '2026-07-14T08:30:00.000Z',
   modifiedOn: '2026-07-14T08:30:00.000Z',
 };
+
+const regularDoctorScheduleRequestExample = {
+  doctorId: 42,
+  cycleWeeks: 1,
+  slotFromDate: '2026-10-19',
+  slotToDate: '2027-03-31',
+  slotDurationMinutes: 15,
+  days: [
+    { cycleDay: 0, rotaIds: [1] },
+    { cycleDay: 2, rotaIds: [1] },
+  ],
+};
+
+const regularDoctorScheduleExample = {
+  ...doctorScheduleExample,
+  id: 12,
+  slotFromDate: '2026-10-19',
+  slotToDate: '2027-03-31',
+  cycleDays: [
+    { rotaId: 1, cycleDay: 0 },
+    { rotaId: 1, cycleDay: 2 },
+  ],
+};
+
+const doctorCustomScheduleRequestExample = {
+  doctorId: 42,
+  type: 'HOURS',
+  fromDate: '2026-12-31',
+  toDate: '2026-12-31',
+  rotaIds: [1],
+  reason: "New Year's Eve",
+};
+
+const doctorCustomScheduleExample = {
+  id: 5,
+  type: 'HOURS',
+  reason: "New Year's Eve",
+  tenantId: 'org_apollo',
+  doctorId: 42,
+  fromDate: '2026-12-31',
+  toDate: '2026-12-31',
+  rotaDetails: doctorScheduleExample.rotaDetails,
+  createdOn: '2026-12-10T08:30:00.000Z',
+  modifiedOn: '2026-12-10T08:30:00.000Z',
+};
+
+const doctorCustomScheduleNotFound = {
+  description: 'The Doctor Custom Schedule does not exist in the active Tenant.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'Doctor custom schedule not found',
+    errors: ['Doctor custom schedule not found'],
+  }),
+};
+
+const doctorCustomScheduleOver = {
+  description: 'The Doctor Custom Schedule ended before today in the Tenant time zone.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'A Custom Schedule that is over cannot be changed.',
+    errors: ['A Custom Schedule that is over cannot be changed.'],
+  }),
+};
+
+const doctorScheduleValidationFailed = (error: string) => ({
+  description: 'The request is not valid JSON or fails validation.',
+  content: jsonContent(schemaRef('ErrorResponse'), {
+    message: 'Validation failed',
+    errors: [error],
+  }),
+});
+
+const doctorScheduleRangeParameters = [
+  {
+    name: 'doctorId',
+    in: 'query',
+    required: false,
+    schema: { type: 'integer', minimum: 1 },
+    description: 'Doctor identifier.',
+  },
+  {
+    name: 'fromDate',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date' },
+  },
+  {
+    name: 'toDate',
+    in: 'query',
+    required: false,
+    schema: { type: 'string', format: 'date' },
+  },
+];
 
 const therapistScheduleRequestExample = {
   therapistId: 27,
@@ -1551,6 +1654,7 @@ const visitExample = {
     firstName: 'Asha',
     lastName: 'Rao',
     phone: '+919876543210',
+    isLegacy: false,
   },
   doctor: { id: 42, name: 'Dr. Meera Iyer' },
   visitType: { id: 1, name: 'OPD Consultation', code: 'OPD' },
@@ -1886,6 +1990,26 @@ const visitDocumentExample = {
   contentType: 'application/pdf',
   fileSize: 20480,
   createdOn: '2026-07-16T04:31:00.000Z',
+};
+
+const uploadedPatientDocumentExample = {
+  fileName: 'insurance-card.pdf',
+  fileUrl:
+    'https://abc123.public.blob.vercel-storage.com/tenants/org_apollo/patient-documents/insurance-card-x1y2.pdf',
+  contentType: 'application/pdf',
+  fileSize: 48200,
+};
+
+const patientDocumentExample = {
+  id: 31,
+  patientId: 1042,
+  ...uploadedPatientDocumentExample,
+  createdOn: '2026-12-22T04:31:00.000Z',
+};
+
+const patientDocumentUploadedElsewhereExample = {
+  message: 'Validation failed',
+  errors: ['Document insurance-card.pdf was not uploaded for this Tenant.'],
 };
 
 const specialtyExample = {
@@ -3588,6 +3712,11 @@ export const openApiDocument = {
     },
     { name: 'Role', description: 'Role management APIs for Tenant Admins.' },
     {
+      name: 'Source Sync',
+      description:
+        'Applies Patient and Visit changes from the Source System, received through the Ably Queue. Called by a scheduler, not by users.',
+    },
+    {
       name: 'Role Assignment',
       description: 'Staff Role Assignment APIs for Tenant Admins.',
     },
@@ -4085,6 +4214,7 @@ export const openApiDocument = {
           ownerName: 'Dr. Priya Raghavan',
           ownerEmail: 'priya.raghavan@apollo.example',
           password: 'StrongerPass123',
+          timeZone: 'Asia/Dubai',
         }),
         responses: {
           '201': {
@@ -4097,6 +4227,7 @@ export const openApiDocument = {
                   slug: 'apollo-hospitals',
                   logo: null,
                   isActive: true,
+                  timeZone: 'Asia/Dubai',
                   isOnboarded: false,
                   createdAt: '2026-06-11T00:00:00.000Z',
                 },
@@ -4104,12 +4235,13 @@ export const openApiDocument = {
             }),
           },
           '400': {
-            description: 'Validation failed or request body is invalid JSON.',
+            description:
+              'Validation failed (for example a password that is too short, or a time zone that is not an IANA time zone) or request body is invalid JSON.',
             content: jsonContent(
               { oneOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')] },
               {
                 message: 'Validation failed',
-                errors: ['Password must be at least 8 characters'],
+                errors: ['Tenant time zone must be a valid IANA time zone'],
               }
             ),
           },
@@ -4243,16 +4375,28 @@ export const openApiDocument = {
       put: {
         tags: ['Tenant'],
         summary: 'Update Tenant',
+        description:
+          'Tenant Owner only. Updates the Tenant display details and the Tenant Time Zone. Changing `timeZone` moves "today" for every user of the Tenant: Appointment slot checks, the Visit date set at check-in and the default day of the Appointment and Visit lists all follow it, wherever staff sign in from. Appointments already booked keep the local date and time they were booked for. The Tenant Profile screen uses this API.',
         security: [{ cookieAuth: [] }],
         parameters: [idPathParameter('Tenant')],
         requestBody: requestBody('UpdateTenantRequest', {
-          name: 'Apollo Hospitals',
-          logo: 'https://example.com/logo.png',
+          timeZone: 'Asia/Dubai',
         }),
         responses: {
           '200': {
             description: 'Tenant updated.',
-            content: jsonContent(dataEnvelopeSchema('Tenant')),
+            content: jsonContent(dataEnvelopeSchema('Tenant'), {
+              data: {
+                id: 'org_123',
+                name: 'Apollo Hospitals',
+                slug: 'apollo-hospitals',
+                logo: null,
+                isActive: true,
+                timeZone: 'Asia/Dubai',
+                isOnboarded: true,
+                createdAt: '2026-06-11T00:00:00.000Z',
+              },
+            }),
           },
           ...authenticatedErrorResponses,
         },
@@ -4285,6 +4429,303 @@ export const openApiDocument = {
             content: jsonContent(dataEnvelopeSchema('Tenant')),
           },
           ...authenticatedErrorResponses,
+        },
+      },
+    },
+    '/api/v1/source-sync/drain': {
+      get: {
+        tags: ['Source Sync'],
+        summary: 'Apply waiting Source Sync changes',
+        description:
+          'Applies the Patient and Visit changes waiting in the Source Sync Ably Queue to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, one batch at a time in queue order, until the queue is empty or about 40 seconds have passed; whatever is left waits for the next call. A scheduler calls it every minute with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session: the Tenant comes from the server settings, never from the request. Only one drain runs at a time; an overlapping call returns `ran: false`. The response holds counts only, never Patient or Visit content.',
+        security: [{ cronSecret: [] }],
+        responses: {
+          '200': {
+            description:
+              'The drain ran (counts of what it applied and why it stopped), or another drain was already running.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['ran'],
+                    properties: {
+                      ran: { type: 'boolean' },
+                      reason: { type: 'string', enum: ['another drain is running'] },
+                      stoppedBy: {
+                        type: 'string',
+                        enum: ['empty', 'deadline', 'retry', 'cancelled', 'error'],
+                        description:
+                          'Read it even on a 200; none of these confirms that a change is still waiting. empty: nothing left; deadline: time ran out, and the drain asked Ably to put back a batch still being applied 10 seconds later. Ably may not get the request if the connection fails, and a batch put back is applied again from its first record by a later call, if the scheduler makes one; retry: a record failed for a reason that may clear (such as a dropped database connection), and the drain asked Ably to put its batch back, with the same limits; cancelled: Ably cancelled the consumer; error: Ably dropped the connection or applying a batch failed unexpectedly.',
+                      },
+                      waitingAtStart: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Deliveries and batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  ran: true,
+                  stoppedBy: 'empty',
+                  waitingAtStart: 3,
+                  stats: {
+                    deliveries: 3,
+                    batches: 3,
+                    patients: {
+                      created: 0,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 1,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 1,
+                      updated: 2,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '401': {
+            description: 'The Authorization header is missing or does not carry the CRON_SECRET.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '502': {
+            description:
+              'Ably or the database could not be reached before the drain started. Every change stays in the queue for the next call.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync drain failed. It will run again.',
+              errors: ['Source Sync drain failed. It will run again.'],
+            }),
+          },
+          '503': {
+            description:
+              'CRON_SECRET is not set (the message does not name it), another Source Sync setting is missing (the message names it), or the configured Tenant does not exist.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'ABLY_SYNC_QUEUE is required',
+              errors: ['ABLY_SYNC_QUEUE is required'],
+            }),
+          },
+        },
+      },
+    },
+    '/api/v1/source-sync/webhook': {
+      post: {
+        tags: ['Source Sync'],
+        summary: 'Apply Source Sync changes posted by Ably',
+        description:
+          'Called by an Ably webhook rule on the Source System channel as soon as a change is published, not by users. Applies each batch the request carries to the Tenant named by the SOURCE_SYNC_TENANT_ID setting, as the drain does for a queue delivery. It takes no Session: the Tenant comes from the server settings, never from the request. Accepts every JSON format a webhook rule can send: batched (`items`), single enveloped, or non-enveloped with `X-Ably-*` headers; not MessagePack. Ably retries a 5xx answer and not a 4xx one, so a record that may apply later answers 503 and one that never will answers 422. A change applied twice, here and from the queue, is skipped the second time by its source version. The response holds counts only, never Patient or Visit content.',
+        security: [{ ablySignature: [] }],
+        parameters: [
+          {
+            name: 'X-Ably-Key',
+            in: 'header',
+            required: true,
+            description: 'The name (`<appId>.<keyId>`) or id of the key Ably signed the body with.',
+            schema: { type: 'string' },
+            example: 'FPp9mA.key1',
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                description:
+                  'An Ably webhook body. Each message `data` is a Source Sync batch (`type`, `client`, `body`), as published to the channel.',
+              },
+              examples: {
+                batched: {
+                  value: {
+                    items: [
+                      {
+                        webhookId: 'ABcDEf',
+                        source: 'channel.message',
+                        serial: 'a7bcdEFghIjklm123456789:4',
+                        timestamp: 1797312622426,
+                        name: 'channel.message',
+                        data: {
+                          channelId: 'AyurvedicTest',
+                          site: 'eu-west-1-A',
+                          messages: [
+                            {
+                              id: 'ABcDefgHIj:1:0',
+                              timestamp: 1797312622400,
+                              data: '{"type":"visits","client":"AyurvedicTest","body":"{\\"batchId\\":\\"db19a5bd\\",\\"mode\\":\\"delta\\",\\"dryRun\\":false,\\"records\\":[]}"}',
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Every batch in the request was applied, skipped or parked.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['settlement', 'messages', 'stats'],
+                    properties: {
+                      settlement: { type: 'string', enum: ['ack'] },
+                      messages: { type: 'integer', minimum: 0 },
+                      stats: {
+                        type: 'object',
+                        description:
+                          'Batches taken, and per outcome (created, updated, removed, skipped, parked, failed) the Patients, Visits, treatments (Patient Treatment Plans) and treatment sessions applied, and the parked records released when what they waited for arrived.',
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                data: {
+                  settlement: 'ack',
+                  messages: 1,
+                  stats: {
+                    deliveries: 1,
+                    batches: 1,
+                    patients: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    visits: {
+                      created: 1,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatments: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    treatmentSessions: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                    released: {
+                      created: 0,
+                      updated: 0,
+                      removed: 0,
+                      skipped: 0,
+                      parked: 0,
+                      failed: 0,
+                    },
+                  },
+                },
+              }
+            ),
+          },
+          '400': {
+            description:
+              'The body is not an Ably channel message envelope. Ably does not retry it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Webhook request is not an Ably message envelope.',
+              errors: ['Webhook request is not an Ably message envelope.'],
+            }),
+          },
+          '401': {
+            description:
+              'The request is not signed with ABLY_API_KEY: the X-Ably-Key or X-Ably-Signature header is missing or does not match.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '415': {
+            description: 'The webhook rule sends MessagePack; set it to JSON.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Send the webhook as JSON: MessagePack is not supported.',
+              errors: ['Send the webhook as JSON: MessagePack is not supported.'],
+            }),
+          },
+          '422': {
+            description:
+              'A batch can never apply: it is not a Source Sync batch, comes from another client than SOURCE_SYNC_CLIENT, or a record in it was refused. The logs name the reason. Ably does not retry it; the queue, when its rule is kept, dead-letters it.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records can never be applied. See the Source Sync logs.',
+              errors: ['Some records can never be applied. See the Source Sync logs.'],
+            }),
+          },
+          '502': {
+            description:
+              'Applying failed unexpectedly, for example the database could not be reached. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Source Sync webhook failed. Ably will retry.',
+              errors: ['Source Sync webhook failed. Ably will retry.'],
+            }),
+          },
+          '503': {
+            description:
+              'A Source Sync setting is missing (the message names it), the configured Tenant does not exist, or a record failed for a reason that may clear. Ably retries.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Some records could not be applied yet. Ably will retry.',
+              errors: ['Some records could not be applied yet. Ably will retry.'],
+            }),
+          },
         },
       },
     },
@@ -5408,12 +5849,198 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/doctor-schedules/regular': {
+      put: {
+        tags: ['Doctor Schedule'],
+        summary: 'Save Regular Schedule',
+        description:
+          "Makes a one or two week pattern the Doctor's Regular Schedule between two dates. The Doctor's other DoctorSchedules keep the days outside that period: they are shortened, split or removed. Cycle day 0 is a Monday; a day left out is a Week Off. In a two week pattern, days 0 to 6 are the weeks that start an even number of weeks after Monday 1 January 2024. DoctorRotas worked on the same day cannot overlap. The first date must be today or later in the Tenant time zone. Appointments already booked are not changed. tenantId is resolved from the active Session. Requires `doctor-schedule:create` and `doctor-schedule:update`.",
+        security: [{ cookieAuth: [] }],
+        requestBody: requestBody(
+          'SaveRegularDoctorScheduleRequest',
+          regularDoctorScheduleRequestExample
+        ),
+        responses: {
+          '200': {
+            description: 'Regular Schedule saved.',
+            content: jsonContent(dataEnvelopeSchema('DoctorSchedule'), {
+              data: regularDoctorScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor rotas on the same day cannot overlap.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-schedules/appointments': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'List Appointments booked with scheduled Doctors',
+        description:
+          'Returns the Scheduled and Confirmed Consultation Appointments from today onwards, earliest first. With outsideHours=true only those booked at a time the Doctor is no longer on are returned: the ones to reschedule after a schedule change. Procedure Appointments are left out because they do not use a DoctorSchedule. Requires `appointment:read` and `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          ...doctorScheduleRangeParameters,
+          {
+            name: 'outsideHours',
+            in: 'query',
+            required: false,
+            schema: { type: 'boolean' },
+            description: "Only Appointments outside the Doctor's current hours.",
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Booked Consultation Appointments.',
+            content: jsonContent(dataEnvelopeArraySchema('DoctorScheduleAppointment'), {
+              data: [
+                {
+                  id: 318,
+                  doctorId: 42,
+                  slotDate: '2026-12-25',
+                  startTime: '08:30',
+                  endTime: '09:00',
+                  patientName: 'Fatima Noor',
+                  bookingNumber: 'APT-000318',
+                },
+              ],
+            }),
+          },
+          '400': doctorScheduleValidationFailed('To date must be on or after from date'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-custom-schedules': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'List Doctor Custom Schedules',
+        description:
+          'Returns paginated DoctorCustomSchedules of the active Tenant that touch the given dates, earliest first. Requires `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [parameterRef('Page'), parameterRef('Limit'), ...doctorScheduleRangeParameters],
+        responses: {
+          '200': {
+            description: 'Paginated DoctorCustomSchedule list.',
+            content: jsonContent(paginatedSchema('DoctorCustomSchedule'), {
+              data: [doctorCustomScheduleExample],
+              meta: { total: 1, totalPages: 1, pageSize: 10, pageNumber: 1 },
+            }),
+          },
+          '400': doctorScheduleValidationFailed('To date must be on or after from date'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      post: {
+        tags: ['Doctor Schedule'],
+        summary: 'Create Doctor Custom Schedule',
+        description:
+          "Replaces a Doctor's Regular Schedule on some dates with different hours, a Week Off or Leave. It also takes those dates from any other Custom Schedule of the Doctor. Dates must be today or later in the Tenant time zone and cover at most 366 days. rotaIds is required for HOURS and not allowed otherwise. Appointments already booked are not changed. tenantId is resolved from the active Session. Requires `doctor-schedule:create`.",
+        security: [{ cookieAuth: [] }],
+        requestBody: requestBody(
+          'SaveDoctorCustomScheduleRequest',
+          doctorCustomScheduleRequestExample
+        ),
+        responses: {
+          '201': {
+            description: 'DoctorCustomSchedule created.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: doctorCustomScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('From date cannot be in the past.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:create'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/doctor-custom-schedules/{id}': {
+      get: {
+        tags: ['Doctor Schedule'],
+        summary: 'Get Doctor Custom Schedule',
+        description:
+          'Returns one DoctorCustomSchedule of the active Tenant. Requires `doctor-schedule:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        responses: {
+          '200': {
+            description: 'DoctorCustomSchedule found.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: doctorCustomScheduleExample,
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor custom schedule abc is Invalid.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:read'),
+          '404': doctorCustomScheduleNotFound,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      put: {
+        tags: ['Doctor Schedule'],
+        summary: 'Update Doctor Custom Schedule',
+        description:
+          'Replaces a DoctorCustomSchedule. The new dates must be today or later; days before today keep the schedule they had. Requires `doctor-schedule:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        requestBody: requestBody('SaveDoctorCustomScheduleRequest', {
+          doctorId: 42,
+          type: 'LEAVE',
+          fromDate: '2026-12-31',
+          toDate: '2027-01-02',
+        }),
+        responses: {
+          '200': {
+            description: 'DoctorCustomSchedule updated.',
+            content: jsonContent(dataEnvelopeSchema('DoctorCustomSchedule'), {
+              data: {
+                ...doctorCustomScheduleExample,
+                type: 'LEAVE',
+                reason: null,
+                toDate: '2027-01-02',
+                rotaDetails: [],
+              },
+            }),
+          },
+          '400': doctorScheduleValidationFailed('Doctor rota is required'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '404': doctorCustomScheduleNotFound,
+          '409': doctorCustomScheduleOver,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      delete: {
+        tags: ['Doctor Schedule'],
+        summary: 'Delete Doctor Custom Schedule',
+        description:
+          'Returns the dates from today onwards to the Regular Schedule. Days before today keep the Custom Schedule on record. Requires `doctor-schedule:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Doctor Custom Schedule')],
+        responses: {
+          '204': { description: 'DoctorCustomSchedule deleted.' },
+          '400': doctorScheduleValidationFailed('Doctor custom schedule abc is Invalid.'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('doctor-schedule:update'),
+          '404': doctorCustomScheduleNotFound,
+          '409': doctorCustomScheduleOver,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
     '/api/v1/doctor-slots': {
       get: {
         tags: ['Doctor Schedule'],
         summary: 'List Doctor Slots',
         description:
-          'Generates available DoctorSlots for a Doctor on one date from active DoctorSchedules and assigned DoctorRotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable. Requires `doctor-slot:read`.',
+          'Generates available DoctorSlots for a Doctor on one date from their DoctorSchedules and assigned DoctorRotas. A DoctorCustomSchedule on that date replaces the DoctorSchedule: Week Off and Leave return no rotas. During rescheduling, the target Appointment may be supplied so its own reservations remain selectable. Requires `doctor-slot:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -5855,7 +6482,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Create Appointment',
         description:
-          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment.',
+          'Creates an Appointment in the active Tenant. Consultation Appointments require an active Doctor and atomically reserve consecutive DoctorSlots from one DoctorRota. Procedure Appointments use a direct start/end time, require an available Room, and may assign a qualified active Therapist or active Doctor. A new Provisional Patient may book a catalogue Treatment as a Procedure; the Patient, Patient Treatment Plan, Session reservation, and Appointment are created atomically. Room and Therapist allocations are persisted, and overlapping active Procedure Appointments are rejected atomically. The server assigns bookingNumber and the protected system Scheduled Appointment Status. Existing Provisional Patients must complete or reconcile Patient Registration before another Appointment. Appointments may be booked for the current time: the Doctor slot in progress, or for a Procedure the 15-minute time slot holding the current time in the Tenant Time Zone, is still bookable, and only a slot that has already ended is rejected as past.',
         security: [{ cookieAuth: [] }],
         requestBody: {
           required: true,
@@ -5916,11 +6543,11 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request shape or values are invalid, including a Procedure end time that is not after its start time.',
+              'The request shape or values are invalid, including a Procedure end time that is not after its start time, or Doctor slots or a Procedure time slot that have already ended.',
             content: {
               'application/json': {
                 schema: {
-                  oneOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
+                  anyOf: [schemaRef('ValidationError'), schemaRef('InvalidJsonError')],
                 },
                 examples: {
                   invalidProcedureTime: {
@@ -5928,6 +6555,20 @@ export const openApiDocument = {
                     value: {
                       message: 'Validation failed',
                       errors: ['End time must be after start time'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
                     },
                   },
                 },
@@ -6091,6 +6732,126 @@ export const openApiDocument = {
               errors: ['Too many Appointments to export (1000). Narrow the filters.'],
             }),
           },
+        },
+      },
+    },
+    '/api/v1/appointments/therapist-day/export': {
+      get: {
+        tags: ['Appointment'],
+        summary: 'Download a Therapist Day Schedule',
+        description:
+          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          {
+            name: 'format',
+            in: 'query',
+            required: true,
+            description: 'File format generated by the server.',
+            schema: { type: 'string', enum: ['excel', 'pdf'] },
+          },
+          {
+            name: 'slotDate',
+            in: 'query',
+            required: true,
+            description: 'Tenant-local day of the schedule in DD-MM-YYYY format.',
+            schema: { type: 'string', pattern: '^\\d{2}-\\d{2}-\\d{4}$', example: '16-12-2026' },
+          },
+          {
+            name: 'therapistId',
+            in: 'query',
+            required: false,
+            description:
+              'Repeat (or comma-separate) to include only these Therapists, at most 100. Omit for every Therapist and the Appointments with no Therapist.',
+            schema: { type: 'array', maxItems: 100, items: { type: 'integer', minimum: 1 } },
+            style: 'form',
+            explode: true,
+            example: [8, 3],
+          },
+        ],
+        responses: {
+          '200': {
+            description:
+              'Generated Therapist Day Schedule attachment, named `therapist-day-schedule-YYYY-MM-DD.pdf` or `.xlsx`.',
+            headers: {
+              'Content-Disposition': {
+                description: 'Attachment filename selected by the server.',
+                schema: {
+                  type: 'string',
+                  example: 'attachment; filename="therapist-day-schedule-2026-12-16.pdf"',
+                },
+              },
+            },
+            content: {
+              'application/pdf': { schema: { type: 'string', format: 'binary' } },
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': {
+                schema: { type: 'string', format: 'binary' },
+              },
+            },
+          },
+          '400': {
+            description:
+              'The format, day or Therapist filter is invalid, or a Therapist is not in the active Tenant.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  invalidFormat: {
+                    summary: 'Unsupported format',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Export format must be excel or pdf'],
+                    },
+                  },
+                  missingDate: {
+                    summary: 'No day given',
+                    value: { message: 'Validation failed', errors: ['Slot date is required'] },
+                  },
+                  invalidDate: {
+                    summary: 'Day not in DD-MM-YYYY format',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Slot date must be in DD-MM-YYYY format'],
+                    },
+                  },
+                  unknownTherapist: {
+                    summary: 'Therapist not in the active Tenant',
+                    value: { message: 'Validation failed', errors: ['Therapist 41 is Invalid.'] },
+                  },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:export'),
+          '409': {
+            description:
+              'More than 999 Appointments would be read. Unless exactly one Therapist is picked, the whole day is counted, so picking fewer Therapists does not help: download one Therapist at a time.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  wholeDay: {
+                    summary: 'All Therapists, or several picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: [
+                        'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
+                      ],
+                    },
+                  },
+                  oneTherapist: {
+                    summary: 'One Therapist picked',
+                    value: {
+                      message: 'Conflict',
+                      errors: ['Too many Appointments for this Therapist to export (1000).'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
         },
       },
     },
@@ -6562,6 +7323,55 @@ export const openApiDocument = {
               },
             },
           },
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/visits/active': {
+      get: {
+        tags: ['Visit'],
+        summary: "Get a Patient's Active Visit",
+        description:
+          'Returns the Active Visit (Checked In or In Consultation) of a Patient in the active Tenant, or null when they have none. A Patient may hold only one Active Visit, so Create Visit calls this as soon as the Patient is selected and warns before any details are entered. Check-in enforces the same rule with a 409. Requires the `visit:read` permission.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          {
+            name: 'patientId',
+            in: 'query',
+            required: true,
+            description: 'Patient to look up in the active Tenant.',
+            schema: { type: 'integer', minimum: 1, example: 1042 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'The Active Visit, or null when the Patient has none.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data'],
+                  properties: { data: { oneOf: [schemaRef('Visit'), { type: 'null' }] } },
+                },
+                examples: {
+                  activeVisit: {
+                    summary: 'The Patient has an Active Visit',
+                    value: { data: visitExample },
+                  },
+                  none: { summary: 'The Patient has no Active Visit', value: { data: null } },
+                },
+              },
+            },
+          },
+          '400': {
+            description: 'Invalid Patient ID.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Patient ID must be a positive integer.',
+              errors: ['Patient ID must be a positive integer.'],
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('visit:read'),
           '500': responseRef('InternalServerError'),
         },
       },
@@ -9240,7 +10050,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Assign Treatment to Patient',
         description:
-          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
+          'Creates a Patient Treatment Plan from a Tenant Treatment and snapshots its Session templates. When visitId is sent, the plan records that Visit as the one it was assigned in. The Patient must be registered and active. Repeatable Treatments require totalSessions. Sequenced Treatments derive their base count from the catalogue and may append additionalSessions by repeating the last template in the same assignment. Requires patient-treatment-plan:read and patient-treatment-plan:assign. The Tenant is resolved from the active Session.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Patient')],
         requestBody: {
@@ -9253,6 +10063,7 @@ export const openApiDocument = {
                 sequencedWithExtraSessions: {
                   value: { treatmentId: 13, additionalSessions: 2 },
                 },
+                assignedInVisit: { value: { treatmentId: 12, totalSessions: 5, visitId: 5120 } },
               },
             },
           },
@@ -9272,6 +10083,7 @@ export const openApiDocument = {
                 totalSessions: 5,
                 status: 'PENDING',
                 completedSessions: 0,
+                assignedVisitId: 5120,
                 sessions: [
                   {
                     id: 901,
@@ -9322,18 +10134,45 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': responseRef('Forbidden'),
           '404': {
-            description: 'Patient or Treatment not found in the active Tenant.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Treatment not found',
-              errors: ['Treatment not found'],
-            }),
+            description:
+              'Patient or Treatment not found in the active Tenant, or the visitId names no Visit of this Patient.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  treatment: {
+                    value: { message: 'Treatment not found', errors: ['Treatment not found'] },
+                  },
+                  visit: { value: { message: 'Visit not found', errors: ['Visit not found'] } },
+                },
+              },
+            },
           },
           '409': {
-            description: 'The Patient is Provisional or the Treatment has no Session templates.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Patient must be registered before assigning a Treatment Plan.',
-              errors: ['Patient must be registered before assigning a Treatment Plan.'],
-            }),
+            description:
+              'The Patient is Provisional or inactive, the Treatment has no Session templates, or the Visit is no longer Checked In or In Consultation.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  provisional: {
+                    value: {
+                      message: 'Patient must be registered before assigning a Treatment Plan.',
+                      errors: ['Patient must be registered before assigning a Treatment Plan.'],
+                    },
+                  },
+                  closedVisit: {
+                    value: {
+                      message:
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      errors: [
+                        'Visit must be Checked In or In Consultation to assign a Treatment Plan.',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
           },
           '500': responseRef('InternalServerError'),
         },
@@ -9344,7 +10183,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Get Patient Timeline',
         description:
-          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client renders them in its own time zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
+          'Returns one page of the Patient Timeline — the reverse-chronological feed of Timeline Events for a single Patient in the active Tenant. A Timeline Event is one lifecycle transition, not one record: a Visit that was checked in, seen and completed yields three Timeline Events. Events are derived at read time from transition timestamps on the source records and are never stored, so a transition whose timestamp is absent does not appear. Occurrence instants are returned as UTC; the client groups them by day and shows their times in the Tenant Time Zone. Paging is by opaque cursor rather than page number, because the feed receives new events at the top and offsets would repeat rows across pages. The tenantId is resolved from the active authenticated Session. Requires `patient-timeline:read`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),
@@ -9490,7 +10329,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Reschedule Appointment',
         description:
-          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. A successful reschedule returns the Appointment to the system Scheduled status. Requires `appointment:reschedule`.',
+          'Changes the schedule of a Scheduled or Confirmed Appointment in the active Tenant while preserving its Booking Number and non-scheduling details. A Rescheduling reason is required and recorded on the Appointment. Consultation rescheduling may change the Doctor and atomically replaces Slot Reservations. Procedure rescheduling changes only its direct date/time window. As when booking, the Appointment may be moved to the current time slot but not to one that has already ended. A successful reschedule returns the Appointment to the system Scheduled status. Requires `appointment:reschedule`.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: {
@@ -9518,11 +10357,35 @@ export const openApiDocument = {
           },
           '400': {
             description:
-              'The request is missing a Rescheduling reason, invalid, unchanged, in the past, or selects non-consecutive DoctorSlots.',
-            content: jsonContent(schemaRef('ValidationError'), {
-              message: 'Validation failed',
-              errors: ['Rescheduling reason is required'],
-            }),
+              'The request is missing a Rescheduling reason, invalid, unchanged, moves to Doctor slots or a Procedure time slot that have already ended, or selects non-consecutive DoctorSlots.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  missingReason: {
+                    summary: 'Missing Rescheduling reason',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Rescheduling reason is required'],
+                    },
+                  },
+                  pastDoctorSlots: {
+                    summary: 'Doctor slots that have already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Selected Doctor slots cannot be in the past.'],
+                    },
+                  },
+                  pastProcedureTime: {
+                    summary: 'Procedure time slot that has already ended',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Procedure time cannot be in the past.'],
+                    },
+                  },
+                },
+              },
+            },
           },
           '401': responseRef('Unauthorized'),
           '403': permissionForbiddenResponse('appointment:reschedule'),
@@ -9881,9 +10744,12 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Register Patient',
         description:
-          'Registers a new Patient (Patient Registration) in the active Tenant. The tenantId is resolved from the active authenticated Session. The server allocates the Medical Record Number (MRN); clients never send it. stateId, countryId, nationalityId, languageId, and religionId must reference existing records; stateId requires countryId and the State must belong to that Country. Send a real emiratesId beginning with 784, or send patientIdentificationCategory with its mapped fallback emiratesId. emiratesId is stored digit-normalised; real 784 Emirates IDs are unique per Tenant among active Patients, while category fallback IDs are reusable. photoUrl may be sent only when it was returned by an Emirates ID read for a real 784 Emirates ID. Medical Tourist registration uses a category fallback Emirates ID and requires a uid; passportNumber is optional. identityDocuments replaces the whole collection; required fields vary by documentType.',
+          'Registers a new Patient (Patient Registration) in the active Tenant. The tenantId is resolved from the active authenticated Session. The server allocates the Medical Record Number (MRN); clients never send it. stateId, countryId, nationalityId, languageId, and religionId must reference existing records; stateId requires countryId and the State must belong to that Country. Send a real emiratesId beginning with 784, or send patientIdentificationCategory with its mapped fallback emiratesId. emiratesId is stored digit-normalised; real 784 Emirates IDs are unique per Tenant among active Patients, while category fallback IDs are reusable. photoUrl may be sent only when it was returned by an Emirates ID read for a real 784 Emirates ID. Medical Tourist registration uses a category fallback Emirates ID and requires a uid; passportNumber is optional. identityDocuments replaces the whole collection; required fields vary by documentType. documents attaches up to 20 Patient Documents already uploaded via POST /api/v1/patients/documents; a URL that was not uploaded for the active Tenant is refused.',
         security: [{ cookieAuth: [] }],
-        requestBody: requestBody('CreatePatientRequest', patientRequestExample),
+        requestBody: requestBody('CreatePatientRequest', {
+          ...patientRequestExample,
+          documents: [uploadedPatientDocumentExample],
+        }),
         responses: {
           '201': {
             description: 'Patient registered.',
@@ -9895,6 +10761,127 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': responseRef('Forbidden'),
           '409': patientConflict,
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/documents': {
+      post: {
+        tags: ['Patient'],
+        summary: 'Upload a Patient Document to Blob',
+        description:
+          'Uploads a single file to Blob storage and returns its URL and metadata. This does not persist anything against a Patient: send the returned metadata in the registration payload (documents[]) or to POST /api/v1/patients/{id}/documents. Accepts a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF) up to 4.5MB. Requires `patient:create` or `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                required: ['file'],
+                properties: {
+                  file: { type: 'string', format: 'binary', description: 'The file to upload.' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'File uploaded to Blob.',
+            content: jsonContent(dataEnvelopeSchema('PatientDocumentMetadata'), {
+              data: uploadedPatientDocumentExample,
+            }),
+          },
+          '400': {
+            description: 'The file is missing, empty, too large, or an unsupported type.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'File must be a PDF or an image (PNG, JPEG, WEBP, GIF, TIFF)',
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/{id}/documents': {
+      get: {
+        tags: ['Patient'],
+        summary: 'List Patient Documents',
+        description:
+          'Lists the Patient Documents kept with a Patient in the active Tenant. Requires `patient:read`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Patient')],
+        responses: {
+          '200': {
+            description: 'Documents kept with the Patient.',
+            content: jsonContent(dataEnvelopeArraySchema('PatientDocument'), {
+              data: [patientDocumentExample],
+            }),
+          },
+          ...authenticatedErrorResponses,
+          '403': permissionForbiddenResponse('patient:read'),
+        },
+      },
+      post: {
+        tags: ['Patient'],
+        summary: 'Attach a Patient Document',
+        description:
+          'Persists a document already uploaded via POST /api/v1/patients/documents against a Patient. A URL that was not uploaded for the active Tenant is refused. Requires `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Patient')],
+        requestBody: requestBody('PatientDocumentMetadata', uploadedPatientDocumentExample),
+        responses: {
+          '201': {
+            description: 'Document attached to the Patient.',
+            content: jsonContent(dataEnvelopeSchema('PatientDocument'), {
+              data: patientDocumentExample,
+            }),
+          },
+          '400': {
+            description: 'Invalid metadata, or a file that was not uploaded for this Tenant.',
+            content: jsonContent(
+              schemaRef('ValidationError'),
+              patientDocumentUploadedElsewhereExample
+            ),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '404': responseRef('NotFound'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/patients/{id}/documents/{documentId}': {
+      delete: {
+        tags: ['Patient'],
+        summary: 'Delete a Patient Document',
+        description:
+          'Removes a document from a Patient and deletes the underlying Blob file. Requires `patient:update`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [
+          numberIdPathParameter('Patient'),
+          {
+            name: 'documentId',
+            in: 'path',
+            required: true,
+            description: 'Identifier of the document to delete.',
+            schema: { type: 'integer', minimum: 1 },
+          },
+        ],
+        responses: {
+          '204': { description: 'Document deleted.' },
+          '400': responseRef('ValidationFailed'),
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('patient:update'),
+          '404': {
+            description: 'The Patient or document was not found.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Document not found',
+              errors: ['Document not found'],
+            }),
+          },
           '500': responseRef('InternalServerError'),
         },
       },
@@ -10736,6 +11723,19 @@ export const openApiDocument = {
   },
   components: {
     securitySchemes: {
+      ablySignature: {
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Ably-Signature',
+        description:
+          'Ably signs each webhook request with the key the webhook rule names, which must be ABLY_API_KEY: `X-Ably-Key` names the key and `X-Ably-Signature` is the base64 HMAC-SHA256 of the raw body under its secret.',
+      },
+      cronSecret: {
+        type: 'http',
+        scheme: 'bearer',
+        description:
+          'The CRON_SECRET server setting, sent as `Authorization: Bearer <CRON_SECRET>` by the scheduler that calls Source Sync.',
+      },
       cookieAuth: {
         type: 'apiKey',
         in: 'cookie',
@@ -11158,7 +12158,7 @@ export const openApiDocument = {
             type: 'string',
             format: 'date-time',
             description:
-              'UTC instant the transition occurred. Rendered by the client in its own time zone; no tenant-local date is sent.',
+              'UTC instant the transition occurred. The client shows it, and groups it by day, in the Tenant Time Zone; no tenant-local date is sent.',
             examples: ['2026-07-21T06:40:19.780Z'],
           },
           reference: {
@@ -11343,6 +12343,13 @@ export const openApiDocument = {
           ownerName: { type: 'string', minLength: 1, maxLength: 100 },
           ownerEmail: { type: 'string', format: 'email' },
           password: { type: 'string', minLength: 8, maxLength: 128, writeOnly: true },
+          timeZone: {
+            type: 'string',
+            minLength: 1,
+            description:
+              'IANA time zone for the new Tenant (the Tenant Time Zone). Appointment slots, Visit dates and every "today" follow it. Optional: Asia/Kolkata when omitted. The Tenant Owner can change it later with PUT /api/v1/tenants/{id}.',
+            example: 'Asia/Dubai',
+          },
         },
       },
       SignupResult: {
@@ -12425,13 +13432,19 @@ export const openApiDocument = {
       },
       VisitPatientSummary: {
         type: 'object',
-        required: ['id', 'mrn', 'firstName', 'lastName', 'phone'],
+        required: ['id', 'mrn', 'firstName', 'lastName', 'phone', 'isLegacy'],
         properties: {
           id: { type: 'integer', minimum: 1 },
           mrn: { type: 'string' },
           firstName: { type: 'string' },
           lastName: { type: 'string' },
           phone: { type: 'string' },
+          isLegacy: {
+            type: 'boolean',
+            description:
+              'True for a Legacy Patient, brought in from the system used before the EMR (by import or Patient Sync); false for a Patient registered in the EMR.',
+            example: false,
+          },
         },
       },
       VisitDoctorSummary: {
@@ -13169,7 +14182,17 @@ export const openApiDocument = {
           cancellationReason: { type: 'string', minLength: 1, maxLength: 255 },
         },
       },
-      AdmissionPatientSummary: schemaRef('VisitPatientSummary'),
+      AdmissionPatientSummary: {
+        type: 'object',
+        required: ['id', 'mrn', 'firstName', 'lastName', 'phone'],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          mrn: { type: 'string' },
+          firstName: { type: 'string' },
+          lastName: { type: 'string' },
+          phone: { type: 'string' },
+        },
+      },
       AdmissionDoctorSummary: schemaRef('VisitDoctorSummary'),
       AdmissionTypeSummary: {
         type: 'object',
@@ -13415,6 +14438,8 @@ export const openApiDocument = {
           'slotToDate',
           'slotInMinute',
           'slotDurationMinutes',
+          'cycleWeeks',
+          'cycleDays',
           'rotaDetails',
           'createdOn',
           'modifiedOn',
@@ -13432,10 +14457,145 @@ export const openApiDocument = {
           slotToDate: { type: 'string', format: 'date' },
           slotInMinute: { type: 'string' },
           slotDurationMinutes: { type: 'integer', minimum: 1 },
+          cycleWeeks: {
+            type: 'integer',
+            enum: [1, 2],
+            description: 'Weeks before the pattern repeats.',
+          },
+          cycleDays: {
+            type: 'array',
+            description:
+              'Which rota is worked on which day of the cycle. 0 is the first Monday; null means every day.',
+            items: {
+              type: 'object',
+              required: ['rotaId', 'cycleDay'],
+              properties: {
+                rotaId: { type: 'integer', minimum: 1 },
+                cycleDay: { type: ['integer', 'null'], minimum: 0, maximum: 13 },
+              },
+            },
+          },
           rotaDetails: {
             type: 'array',
             items: schemaRef('DoctorScheduleRotaDetail'),
           },
+          createdOn: { type: 'string', format: 'date-time' },
+          modifiedOn: { type: 'string', format: 'date-time' },
+        },
+      },
+      SaveRegularDoctorScheduleRequest: {
+        type: 'object',
+        required: [
+          'doctorId',
+          'cycleWeeks',
+          'slotFromDate',
+          'slotToDate',
+          'slotDurationMinutes',
+          'days',
+        ],
+        properties: {
+          doctorId: { type: 'integer', minimum: 1 },
+          cycleWeeks: { type: 'integer', enum: [1, 2] },
+          slotFromDate: {
+            type: 'string',
+            format: 'date',
+            description: 'ISO date that must be today or later in the active Tenant time zone.',
+          },
+          slotToDate: { type: 'string', format: 'date' },
+          slotDurationMinutes: { type: 'integer', minimum: 1, maximum: 1440 },
+          days: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              required: ['cycleDay', 'rotaIds'],
+              properties: {
+                cycleDay: {
+                  type: 'integer',
+                  minimum: 0,
+                  maximum: 13,
+                  description: '0 to 6 for one week, 0 to 13 for two. 0 is a Monday.',
+                },
+                rotaIds: {
+                  type: 'array',
+                  minItems: 1,
+                  uniqueItems: true,
+                  items: { type: 'integer', minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+      },
+      DoctorScheduleAppointment: {
+        type: 'object',
+        required: [
+          'id',
+          'doctorId',
+          'slotDate',
+          'startTime',
+          'endTime',
+          'patientName',
+          'bookingNumber',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          doctorId: { type: 'integer', minimum: 1 },
+          slotDate: { type: 'string', format: 'date' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+          patientName: { type: 'string' },
+          bookingNumber: { type: 'string' },
+        },
+      },
+      SaveDoctorCustomScheduleRequest: {
+        type: 'object',
+        required: ['doctorId', 'type', 'fromDate', 'toDate'],
+        properties: {
+          doctorId: { type: 'integer', minimum: 1 },
+          type: { type: 'string', enum: ['HOURS', 'WEEK_OFF', 'LEAVE'] },
+          fromDate: {
+            type: 'string',
+            format: 'date',
+            description: 'ISO date that must be today or later in the active Tenant time zone.',
+          },
+          toDate: { type: 'string', format: 'date' },
+          rotaIds: {
+            type: 'array',
+            uniqueItems: true,
+            items: { type: 'integer', minimum: 1 },
+            description: 'Required for HOURS and not allowed otherwise.',
+          },
+          reason: { type: 'string', maxLength: 100 },
+        },
+      },
+      DoctorCustomSchedule: {
+        type: 'object',
+        required: [
+          'id',
+          'type',
+          'reason',
+          'tenantId',
+          'doctorId',
+          'fromDate',
+          'toDate',
+          'rotaDetails',
+          'createdOn',
+          'modifiedOn',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          type: { type: 'string', enum: ['HOURS', 'WEEK_OFF', 'LEAVE'] },
+          reason: { type: ['string', 'null'] },
+          tenantId: {
+            type: 'string',
+            minLength: 1,
+            description: 'Tenant identifier resolved from the active authenticated Session.',
+          },
+          doctorId: { type: 'integer', minimum: 1 },
+          fromDate: { type: 'string', format: 'date' },
+          toDate: { type: 'string', format: 'date' },
+          rotaDetails: { type: 'array', items: schemaRef('DoctorScheduleRotaDetail') },
           createdOn: { type: 'string', format: 'date-time' },
           modifiedOn: { type: 'string', format: 'date-time' },
         },
@@ -14125,7 +15285,10 @@ export const openApiDocument = {
           therapistSkill: { type: ['string', 'null'] },
           legacyConductionNote: { type: ['string', 'null'] },
           completionStatus: { type: 'string', enum: ['PENDING', 'COMPLETED'] },
-          completionSource: { type: ['string', 'null'], enum: ['VISIT', 'LEGACY_IMPORT', null] },
+          completionSource: {
+            type: ['string', 'null'],
+            enum: ['VISIT', 'LEGACY_IMPORT', 'SOURCE_SYNC', null],
+          },
           completedVisitId: { type: ['integer', 'null'], minimum: 1 },
           completedAt: { type: ['string', 'null'], format: 'date-time' },
           startedVisitId: {
@@ -14178,6 +15341,12 @@ export const openApiDocument = {
           totalSessions: { type: 'integer', minimum: 1 },
           status: { type: 'string', enum: ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'STOPPED'] },
           completedSessions: { type: 'integer', minimum: 0 },
+          assignedVisitId: {
+            type: ['integer', 'null'],
+            minimum: 1,
+            description:
+              'The Visit the plan was assigned in: from Assign Treatment Plan in a Visit, or from Treatment Sync once the EMR has the Source Visit. Null when assigned outside a Visit.',
+          },
           sessions: { type: 'array', items: schemaRef('PatientTreatmentPlanSession') },
         },
       },
@@ -14246,6 +15415,12 @@ export const openApiDocument = {
             maximum: 100,
             description:
               'Optional for Sequenced Treatments only. Appends this many Sessions using the final Session template during assignment.',
+          },
+          visitId: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              "Optional. The Checked In or In Consultation Visit of the same Patient the plan is assigned in; recorded as the plan's assignedVisitId, so the Visit still shows the plan after it closes.",
           },
         },
       },
@@ -15901,7 +17076,7 @@ export const openApiDocument = {
           label: { type: ['string', 'null'] },
         },
       },
-      CreatePatientRequest: {
+      UpdatePatientRequest: {
         type: 'object',
         required: ['firstName', 'lastName', 'gender', 'dateOfBirth', 'phone'],
         properties: {
@@ -16008,7 +17183,67 @@ export const openApiDocument = {
           emergencyContactPhone: patientPhoneRequestSchema(false),
         },
       },
-      UpdatePatientRequest: schemaRef('CreatePatientRequest'),
+      CreatePatientRequest: {
+        allOf: [
+          schemaRef('UpdatePatientRequest'),
+          {
+            type: 'object',
+            properties: {
+              documents: {
+                type: 'array',
+                maxItems: 20,
+                description:
+                  'Optional Patient Documents already uploaded via POST /api/v1/patients/documents, saved with the Patient. Registration only: an existing Patient takes them through POST /api/v1/patients/{id}/documents.',
+                items: schemaRef('PatientDocumentMetadata'),
+              },
+            },
+          },
+        ],
+      },
+      PatientDocumentMetadata: {
+        type: 'object',
+        required: ['fileName', 'fileUrl', 'contentType', 'fileSize'],
+        description:
+          'Metadata for a file already uploaded to Blob. Returned by the upload endpoint and sent back to persist the document against a Patient.',
+        properties: {
+          fileName: { type: 'string', maxLength: 255, example: 'insurance-card.pdf' },
+          fileUrl: {
+            type: 'string',
+            format: 'uri',
+            maxLength: 2048,
+            description: 'Public Blob URL returned by the upload endpoint for this Tenant.',
+            example: uploadedPatientDocumentExample.fileUrl,
+          },
+          contentType: { type: 'string', maxLength: 150, example: 'application/pdf' },
+          fileSize: {
+            type: 'integer',
+            minimum: 1,
+            description: 'File size in bytes. At most 4.5MB.',
+            example: 48200,
+          },
+        },
+      },
+      PatientDocument: {
+        type: 'object',
+        required: [
+          'id',
+          'patientId',
+          'fileName',
+          'fileUrl',
+          'contentType',
+          'fileSize',
+          'createdOn',
+        ],
+        properties: {
+          id: { type: 'integer', minimum: 1 },
+          patientId: { type: 'integer', minimum: 1 },
+          fileName: { type: 'string', example: 'insurance-card.pdf' },
+          fileUrl: { type: 'string', format: 'uri' },
+          contentType: { type: 'string', example: 'application/pdf' },
+          fileSize: { type: 'integer', minimum: 1, example: 48200 },
+          createdOn: { type: 'string', format: 'date-time' },
+        },
+      },
       Patient: {
         type: 'object',
         required: [

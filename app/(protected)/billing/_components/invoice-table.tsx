@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 
 import type { InvoiceListItem } from '@/app/api/lib/modules/invoice/schemas/invoice-schema';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +31,7 @@ function encounterChip(invoice: InvoiceListItem) {
 }
 
 export function InvoiceTable({ invoices }: { invoices: InvoiceListItem[] }) {
+  const timeZone = useTenantTimeZone();
   return (
     <div className="bg-card overflow-hidden rounded-xl border">
       <div className="overflow-x-auto">
@@ -70,7 +72,7 @@ export function InvoiceTable({ invoices }: { invoices: InvoiceListItem[] }) {
                   {formatMoney(invoice.balanceDue)}
                 </td>
                 <td className={cn(tableCellClass, 'text-muted-foreground')}>
-                  {new Date(invoice.createdOn).toLocaleDateString()}
+                  {new Date(invoice.createdOn).toLocaleDateString(undefined, { timeZone })}
                 </td>
               </tr>
             ))}

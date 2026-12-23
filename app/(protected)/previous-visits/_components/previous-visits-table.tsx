@@ -5,7 +5,7 @@ import { CiEdit, CiRead, CiUser } from 'react-icons/ci';
 import { PiDotsThreeLight, PiPrinterLight } from 'react-icons/pi';
 
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
-import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
+import { useHasPermission, useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -30,13 +30,24 @@ import { visitStatusPresentation } from '../../visits/_utils/visit-status';
 import { PREVIOUS_VISITS_PAGE_SIZE, formatVisitDay } from '../_utils/previous-visits-filters';
 import { visitDoctorLabel } from '@/lib/visit-doctor-label';
 import { visitEditHref } from '../_utils/visit-edit-href';
+import { PatientOriginBadge } from './patient-origin-badge';
 
-function formatTime(value: Date | string) {
-  return new Date(value).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+// In the Tenant Time Zone, so the time matches the Visit date the server set at check-in.
+function formatTime(value: Date | string, timeZone: string) {
+  return new Date(value).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone,
+  });
 }
 
 function patientName(visit: Visit) {
   return `${visit.patient.firstName} ${visit.patient.lastName}`;
+}
+
+// The Visit's number in the system used before the EMR, coloured apart from the EMR's own number.
+function LegacyVisitNumber({ number }: { number: string }) {
+  return <p className="text-legacy font-mono text-xs font-medium">Legacy #{number}</p>;
 }
 
 type EditPermissions = Parameters<typeof visitEditHref>[1];
@@ -87,6 +98,8 @@ function VisitActions({ visit, permissions }: { visit: Visit; permissions: EditP
 }
 
 function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: EditPermissions }) {
+  const timeZone = useTenantTimeZone();
+
   return (
     <ul className="divide-y md:hidden" aria-label="Previous Visits">
       {visits.map((visit) => {
@@ -96,13 +109,18 @@ function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: Edi
           <li key={visit.id} className="space-y-3 p-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <Link href={`/visits/${visit.id}`} className="font-medium hover:underline">
-                  {patientName(visit)}
-                </Link>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Link href={`/visits/${visit.id}`} className="font-medium hover:underline">
+                    {patientName(visit)}
+                  </Link>
+                  <PatientOriginBadge isLegacy={visit.patient.isLegacy} />
+                </div>
                 <p className="text-muted-foreground font-mono text-xs">
                   {visit.patient.mrn} · {visit.visitNumber}
-                  {visit.legacyVisitNumber ? ` · Legacy #${visit.legacyVisitNumber}` : ''}
                 </p>
+                {visit.legacyVisitNumber ? (
+                  <LegacyVisitNumber number={visit.legacyVisitNumber} />
+                ) : null}
                 <p className="text-muted-foreground text-xs">
                   {visitDoctorLabel(visit)} · {visit.visitType.name}
                 </p>
@@ -111,7 +129,7 @@ function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: Edi
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground font-mono text-xs">
-                {formatVisitDay(visit.visitDate)} · {formatTime(visit.checkedInAt)}
+                {formatVisitDay(visit.visitDate)} · {formatTime(visit.checkedInAt, timeZone)}
               </span>
               <VisitActions visit={visit} permissions={permissions} />
             </div>
@@ -123,6 +141,8 @@ function VisitCards({ visits, permissions }: { visits: Visit[]; permissions: Edi
 }
 
 function VisitTable({ visits, permissions }: { visits: Visit[]; permissions: EditPermissions }) {
+  const timeZone = useTenantTimeZone();
+
   return (
     <div className="hidden md:block">
       <Table className="min-w-[960px]">
@@ -146,7 +166,7 @@ function VisitTable({ visits, permissions }: { visits: Visit[]; permissions: Edi
                 <TableCell className="pl-4">
                   <p className="font-medium">{formatVisitDay(visit.visitDate)}</p>
                   <p className="text-muted-foreground font-mono text-xs">
-                    Checked in {formatTime(visit.checkedInAt)}
+                    Checked in {formatTime(visit.checkedInAt, timeZone)}
                   </p>
                 </TableCell>
                 <TableCell>
@@ -160,13 +180,14 @@ function VisitTable({ visits, permissions }: { visits: Visit[]; permissions: Edi
                     {visit.appointment ? visit.appointment.bookingNumber : 'Walk-in'}
                   </p>
                   {visit.legacyVisitNumber ? (
-                    <p className="text-muted-foreground font-mono text-xs">
-                      Legacy #{visit.legacyVisitNumber}
-                    </p>
+                    <LegacyVisitNumber number={visit.legacyVisitNumber} />
                   ) : null}
                 </TableCell>
                 <TableCell>
-                  <p className="font-medium">{patientName(visit)}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium">{patientName(visit)}</p>
+                    <PatientOriginBadge isLegacy={visit.patient.isLegacy} />
+                  </div>
                   <p className="text-muted-foreground font-mono text-xs">
                     {visit.patient.mrn} · {visit.patient.phone}
                   </p>
@@ -262,8 +283,12 @@ export function PreviousVisitsTableSkeleton() {
             <li key={index} className="space-y-3 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1.5">
-                  <Skeleton className="h-4 w-36" />
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-4 w-28" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
+                  </div>
                   <Skeleton className="h-3 w-44" />
+                  <Skeleton className="h-3 w-24" />
                   <Skeleton className="h-3 w-32" />
                 </div>
                 <Skeleton className="h-6 w-20 rounded-full" />
@@ -302,11 +327,15 @@ export function PreviousVisitsTableSkeleton() {
                     <div className="space-y-1.5">
                       <Skeleton className="h-4 w-28" />
                       <Skeleton className="h-3 w-20" />
+                      <Skeleton className="h-3 w-20" />
                     </div>
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1.5">
-                      <Skeleton className="h-4 w-32" />
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-4 w-28" />
+                        <Skeleton className="h-5 w-16 rounded-full" />
+                      </div>
                       <Skeleton className="h-3 w-40" />
                     </div>
                   </TableCell>

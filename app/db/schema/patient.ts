@@ -76,6 +76,11 @@ export const patient = pgTable(
     // unrelated edit, so it is not a usable proxy (ADR 0041).
     deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
     reactivatedAt: timestamp('reactivated_at', { withTimezone: true }),
+    // Patient Sync: the Source System's id for this Patient and the last change applied, so a
+    // repeated or out-of-order message is skipped. Null for a Patient registered in the EMR.
+    sourceId: integer('source_id'),
+    sourceVersion: integer('source_version'),
+    sourceHash: varchar('source_hash', { length: 64 }),
     isDeleted,
     createdOn,
     modifiedOn,
@@ -90,6 +95,11 @@ export const patient = pgTable(
       table.tenantId,
       sql`lower(${table.mrn})`
     ),
+    // One Patient per Source Patient for good: deleted rows count too, so a removed Source
+    // Patient that comes back restores its own row instead of creating a second one.
+    tenantSourceUniqueIdx: uniqueIndex('patient_tenant_source_idx')
+      .on(table.tenantId, table.sourceId)
+      .where(sql`${table.sourceId} is not null`),
     // Real Emirates IDs are issued once per person and persist for life, so two
     // active Patients sharing one is never legitimate. No-card fallback IDs come
     // from Patient Identification Category and are intentionally reusable.

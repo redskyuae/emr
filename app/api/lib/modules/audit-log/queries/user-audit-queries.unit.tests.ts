@@ -136,4 +136,22 @@ describe('User Audit queries', () => {
     expect(result.success && result.data.sessionsTruncated).toBe(true);
     expect(repo.getSessionEndEvents).toHaveBeenCalledWith('tenant-1', 'user-1', expect.any(Date));
   });
+
+  it('should list in the default time zone when the Tenant is missing', async () => {
+    tenants.getTenantById.mockResolvedValue(undefined);
+    await getUserAuditListQuery({}, 'tenant-1');
+
+    expect(repo.getUserAuditList).toHaveBeenCalledWith(
+      expect.objectContaining({ timeZone: 'Asia/Kolkata' })
+    );
+  });
+
+  it('should report the detail in the default time zone when the Tenant is missing', async () => {
+    tenants.getTenantById.mockResolvedValue(undefined);
+
+    await expect(getUserAuditDetailQuery('user-1', {}, 'tenant-1')).resolves.toMatchObject({
+      success: true,
+      data: { timeZone: 'Asia/Kolkata' },
+    });
+  });
 });

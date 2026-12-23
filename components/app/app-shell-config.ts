@@ -38,6 +38,8 @@ export type AppNavItem = {
   badge?: string;
   exact?: boolean;
   permission?: string;
+  /** Shown only to the Tenant Owner, in the full and the reduced sidebar alike. */
+  ownerOnly?: boolean;
   items?: {
     title: string;
     href: string;
@@ -274,7 +276,7 @@ export const appNavGroups: AppNavGroup[] = [
         title: 'Tenant Profile',
         href: '/tenant-profile',
         icon: PiBuildingsLight,
-        permission: 'tenant',
+        ownerOnly: true,
       },
       {
         title: 'Rota Management',
@@ -560,7 +562,7 @@ const pageMetaByHref: Record<string, AppPageMeta> = {
   },
   '/doctor-schedules': {
     title: 'Doctor Schedules',
-    subtitle: 'Doctor availability assignments built from Doctor Rotas.',
+    subtitle: 'Set the Regular Schedule once, then add a Custom Schedule on the days that change.',
   },
   '/therapist-schedules': {
     title: 'Therapist Schedules',
@@ -588,7 +590,7 @@ const pageMetaByHref: Record<string, AppPageMeta> = {
   },
   '/tenant-profile': {
     title: 'Tenant Profile',
-    subtitle: 'Tenant display details and operating status.',
+    subtitle: 'Tenant details and the time zone its dates and times follow.',
   },
   '/rota-management': {
     title: 'Rota Management',
@@ -817,8 +819,13 @@ function filterNavItem(
   appointmentsOnly: boolean,
   showVisits: boolean,
   showDemoPages: boolean,
-  isDoctor: boolean
+  isDoctor: boolean,
+  isTenantOwner: boolean
 ): AppNavItem | null {
+  if (item.ownerOnly) {
+    return isTenantOwner ? item : null;
+  }
+
   if (
     !hasNavPermission(item.permission, grantedResources) ||
     (isDoctor && doctorHiddenNavHrefs.has(item.href)) ||
@@ -849,7 +856,8 @@ export function getVisibleNavGroups(
   appointmentsOnly = false,
   showVisits = false,
   showDemoPages = false,
-  isDoctor = false
+  isDoctor = false,
+  isTenantOwner = false
 ): AppNavGroup[] {
   const grantedResources = new Set(permissions.map((permission) => permission.split(':')[0]));
 
@@ -864,7 +872,8 @@ export function getVisibleNavGroups(
             appointmentsOnly,
             showVisits,
             showDemoPages,
-            isDoctor
+            isDoctor,
+            isTenantOwner
           )
         )
         .filter((item): item is AppNavItem => item !== null),

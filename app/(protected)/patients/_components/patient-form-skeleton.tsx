@@ -110,6 +110,19 @@ export function PatientFormSkeleton() {
           <FieldsSkeleton count={4} />
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle>Documents</CardTitle>
+            <Skeleton className="h-4 w-72 max-w-full" />
+          </div>
+          <Skeleton className="h-8 w-40" />
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </CardContent>
+      </Card>
     </>
   );
 }

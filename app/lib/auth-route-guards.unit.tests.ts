@@ -6,6 +6,7 @@ import {
   getSafeNextPath,
   hasDoctorRole,
   isPublicPagePath,
+  isTenantOwner,
 } from './auth-route-guards';
 
 describe('auth route guards', () => {
@@ -94,5 +95,12 @@ describe('auth route guards', () => {
     expect(getHomePathForUser({ roles: [], permissions: ['therapist:read'] })).toBe(
       DEFAULT_AUTH_REDIRECT_PATH
     );
+  });
+
+  it('should treat only an owner membership as the Tenant Owner', () => {
+    expect(isTenantOwner({ role: 'owner' })).toBe(true);
+    expect(isTenantOwner({ role: 'admin, owner' })).toBe(true);
+    expect(isTenantOwner({ role: 'admin' })).toBe(false);
+    expect(isTenantOwner({ role: 'member' })).toBe(false);
   });
 });

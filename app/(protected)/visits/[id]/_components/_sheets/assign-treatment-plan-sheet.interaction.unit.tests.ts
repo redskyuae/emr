@@ -47,7 +47,14 @@ afterEach(cleanup);
 describe('Assign Patient Treatment Plan sheet', () => {
   it('should search in the Treatment dropdown and assign extra Sequenced Sessions together', async () => {
     const user = userEvent.setup();
-    render(createElement(AssignTreatmentPlanSheet, { open: true, patientId: 7, onClose: vi.fn() }));
+    render(
+      createElement(AssignTreatmentPlanSheet, {
+        open: true,
+        patientId: 7,
+        visitId: 70,
+        onClose: vi.fn(),
+      })
+    );
 
     expect(screen.queryByLabelText('Search Treatments')).toBeNull();
     const search = screen.getByPlaceholderText('Search Treatment name or code');
@@ -60,7 +67,7 @@ describe('Assign Patient Treatment Plan sheet', () => {
     await waitFor(() => {
       expect(mutateAsync).toHaveBeenCalledWith({
         patientId: 7,
-        request: { treatmentId: 12, additionalSessions: 2 },
+        request: { treatmentId: 12, visitId: 70, additionalSessions: 2 },
       });
     });
   });
@@ -83,7 +90,14 @@ describe('Assign Patient Treatment Plan sheet', () => {
       isError: false,
     } as never);
     const user = userEvent.setup();
-    render(createElement(AssignTreatmentPlanSheet, { open: true, patientId: 7, onClose: vi.fn() }));
+    render(
+      createElement(AssignTreatmentPlanSheet, {
+        open: true,
+        patientId: 7,
+        visitId: 70,
+        onClose: vi.fn(),
+      })
+    );
 
     await user.type(screen.getByPlaceholderText('Search Treatment name or code'), 'Shirodhara');
     await user.click(await screen.findByText('Shirodhara'));
@@ -93,7 +107,7 @@ describe('Assign Patient Treatment Plan sheet', () => {
     await waitFor(() => {
       expect(mutateAsync).toHaveBeenCalledWith({
         patientId: 7,
-        request: { treatmentId: 15, totalSessions: 3 },
+        request: { treatmentId: 15, visitId: 70, totalSessions: 3 },
       });
     });
   });

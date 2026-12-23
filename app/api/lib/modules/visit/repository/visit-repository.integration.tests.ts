@@ -1861,6 +1861,32 @@ describe('Visit repository legacy Visit number', () => {
     });
   });
 
+  it.each([
+    { from: 'registered in the EMR', mrn: 'MRN-1001', sourceId: null, isLegacy: false },
+    {
+      from: 'imported without a Source System link',
+      mrn: 'DM1024',
+      sourceId: null,
+      isLegacy: true,
+    },
+    { from: 'synced from the Source System', mrn: 'DM1024', sourceId: 4512, isLegacy: true },
+    { from: 'synced with a generated-form MRN', mrn: 'MRN-1001', sourceId: 4512, isLegacy: true },
+  ])(
+    'should return isLegacy $isLegacy for a Patient $from',
+    async ({ mrn, sourceId, isLegacy }) => {
+      const created = await visitRepository.checkInVisit(checkInData(tenantA, fixtures));
+      if (!created.success) throw new Error(created.outcome);
+      await db
+        .update(patientTable)
+        .set({ mrn, sourceId })
+        .where(eq(patientTable.id, fixtures.patientId));
+
+      await expect(visitRepository.getVisitById(created.data.id, tenantA)).resolves.toMatchObject({
+        patient: { mrn, isLegacy },
+      });
+    }
+  );
+
   it('should backfill the legacy Visit number from imported remarks idempotently', async () => {
     const imported = await checkIn('Source visit 1453. Treatments: DAMC325 s1 completed');
     const bare = await checkIn('Source visit 1465');

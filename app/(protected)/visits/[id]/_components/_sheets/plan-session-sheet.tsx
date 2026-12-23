@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { CiEdit, CiPlay1, CiTimer, CiWarning } from 'react-icons/ci';
@@ -152,6 +153,7 @@ export function PlanSessionSheet({
   canStart: boolean;
   onClose: () => void;
 }) {
+  const timeZone = useTenantTimeZone();
   const [editing, setEditing] = useState(false);
   const updateSession = useUpdatePatientTreatmentPlanSession();
   const startSession = useStartPatientTreatmentPlanSession();
@@ -216,6 +218,7 @@ export function PlanSessionSheet({
                   ? `Started at ${new Date(session.startedAt).toLocaleTimeString(undefined, {
                       hour: '2-digit',
                       minute: '2-digit',
+                      timeZone,
                     })}. `
                   : null}
                 Completing that Visit completes this Session.

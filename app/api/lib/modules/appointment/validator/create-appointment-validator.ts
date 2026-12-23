@@ -23,7 +23,11 @@ import {
   type PotentialPatientMatch,
   type ValidatedCreateAppointmentData,
 } from '../schemas/appointment-schema';
-import { isFutureSlotSelection, isValidSlotSelection } from '../schemas/appointment-slot';
+import {
+  isCurrentOrFutureProcedureTime,
+  isCurrentOrFutureSlotSelection,
+  isValidSlotSelection,
+} from '../schemas/appointment-slot';
 
 export type CreateAppointmentValidationResult = ValidationResult<ValidatedCreateAppointmentData> & {
   patientMatches?: PotentialPatientMatch[];
@@ -126,8 +130,15 @@ export async function validateCreateAppointment(
       };
     }
 
-    if (!isFutureSlotSelection(data.slotDate, data.slotTimes[0], tenant.timeZone)) {
-      return { success: false, errors: ['Selected Doctor slots must be in the future.'] };
+    if (
+      !isCurrentOrFutureSlotSelection(
+        data.slotDate,
+        data.slotTimes[0],
+        slotContext.durationMinutes,
+        tenant.timeZone
+      )
+    ) {
+      return { success: false, errors: ['Selected Doctor slots cannot be in the past.'] };
     }
 
     const reserved = await appointmentRepository.getReservedSlotTimes(
@@ -145,8 +156,8 @@ export async function validateCreateAppointment(
       };
     }
   } else {
-    if (!isFutureSlotSelection(data.slotDate, data.startTime, tenant.timeZone)) {
-      return { success: false, errors: ['Procedure time must be in the future.'] };
+    if (!isCurrentOrFutureProcedureTime(data.slotDate, data.startTime, tenant.timeZone)) {
+      return { success: false, errors: ['Procedure time cannot be in the past.'] };
     }
 
     if (data.doctorId !== undefined) {

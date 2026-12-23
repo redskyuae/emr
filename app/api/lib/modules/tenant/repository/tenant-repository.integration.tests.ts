@@ -141,6 +141,27 @@ describe('Tenant repository', () => {
     });
   });
 
+  it('should read Asia/Kolkata as the time zone of a Tenant with none recorded', async () => {
+    await createTestOrganization(tenantA, 'Test Hospital', 'test-hospital');
+
+    await expect(tenantRepository.getTenantById(tenantA)).resolves.toMatchObject({
+      timeZone: 'Asia/Kolkata',
+    });
+  });
+
+  it('should update the time zone and keep the rest of the Tenant metadata', async () => {
+    await createTestOrganization(tenantA, 'Test Hospital', 'test-hospital');
+
+    const updated = await tenantRepository.updateTenant(tenantA, { timeZone: 'Asia/Dubai' });
+    const [stored] = await db
+      .select({ metadata: organization.metadata })
+      .from(organization)
+      .where(eq(organization.id, tenantA));
+
+    expect(updated).toMatchObject({ id: tenantA, timeZone: 'Asia/Dubai', isActive: true });
+    expect(JSON.parse(stored.metadata ?? '{}')).toEqual({ isActive: true, timeZone: 'Asia/Dubai' });
+  });
+
   it('should not update tenant for non-existent id', async () => {
     const updated = await tenantRepository.updateTenant('non-existent', {
       name: 'New Name',

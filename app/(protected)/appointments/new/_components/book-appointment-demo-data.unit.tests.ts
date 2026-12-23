@@ -93,6 +93,7 @@ describe('Booking Treatment adapter', () => {
       legacyVisitId: null,
       legacyVisitNumber: null,
       importBatchId: null,
+      assignedVisitId: null,
       createdOn: new Date('2026-01-01T00:00:00.000Z'),
       modifiedOn: new Date('2026-01-02T00:00:00.000Z'),
       status: 'IN_PROGRESS',
