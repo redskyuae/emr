@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import type { CommandResult } from '@/app/api/lib/utils/types';
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 import type { ChargeItemImportResult } from '../schemas/charge-item-import-schema';
 import { validateImportChargeItems } from '../validator/import-charge-items-validator';
@@ -37,6 +38,10 @@ export async function importChargeItemsCommand(
 
     return { success: true, data: { rows, dryRun, ...imported } };
   } catch (error) {
+    if (error instanceof TreatmentLinkConflictError) {
+      return { success: false, errors: [error.message], status: StatusCodes.CONFLICT };
+    }
+
     // Someone saved one of these names or codes after the rows were checked.
     if (getDatabaseError(error)?.code === '23505') {
       return {

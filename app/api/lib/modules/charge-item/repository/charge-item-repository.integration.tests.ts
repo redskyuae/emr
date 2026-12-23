@@ -6,7 +6,11 @@ import { treatment as treatmentTable } from '@/app/db/schema/treatment';
 
 import type { ChargeItemCategory } from '../schemas/charge-item-schema';
 import { DEFAULT_VISIT_CHARGE_ITEMS } from '../seed-data';
-import { createChargeItemSchema } from '../schemas/charge-item-schema';
+import {
+  MAX_LINKED_TREATMENTS,
+  createChargeItemSchema,
+  tooManyTreatmentsError,
+} from '../schemas/charge-item-schema';
 import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from './charge-item-repository';
 
@@ -535,6 +539,32 @@ describe('ChargeItem repository', () => {
       await expect(chargeItemOf(second)).resolves.toBe(item?.id);
       await expect(chargeItemOf(consult)).resolves.toBeNull();
       await expect(chargeItemOf(foreign)).resolves.toBeNull();
+    });
+
+    it('should import nothing when one item would price more Treatments than allowed', async () => {
+      const total = MAX_LINKED_TREATMENTS + 1;
+      const treatments = Array.from({ length: total }, (_, index) => ({
+        tenantId: tenantA,
+        name: `Abhyanga ${index}`,
+        code: 'ABH',
+        legacySourceSystem: 'TEST',
+        legacySourceIdentity: `abhyanga-${index}`,
+      }));
+      await db.insert(treatmentTable).values(treatments);
+      const rows = [
+        { name: 'Oil massage', code: 'ABH', category: 'PROCEDURE', unitPrice: 250 },
+        { name: 'Consultation', code: 'CONS', category: 'CONSULTATION', unitPrice: 200 },
+      ].map((row) => createChargeItemSchema.parse(row));
+
+      await expect(chargeItemRepository.importChargeItems(tenantA, rows)).rejects.toThrow(
+        new TreatmentLinkConflictError(tooManyTreatmentsError('ABH', total))
+      );
+      await expect(
+        chargeItemRepository.getChargeItems({ tenantId: tenantA })
+      ).resolves.toMatchObject({ total: 0 });
+      await expect(
+        chargeItemRepository.countUnpricedTreatmentsByCode(tenantA, ['ABH'])
+      ).resolves.toEqual(new Map([['abh', total]]));
     });
   });
 

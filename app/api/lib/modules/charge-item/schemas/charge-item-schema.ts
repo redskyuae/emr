@@ -12,6 +12,9 @@ export const TREATMENTS_NEED_PROCEDURE = 'Only Procedure Charge Items can price 
 // Import links by matching code, so it enforces this limit too: every imported item stays editable.
 export const MAX_LINKED_TREATMENTS = 2000;
 
+export const tooManyTreatmentsError = (code: string, total: number) =>
+  `Charge item code ${code} matches ${total} Treatments. A Charge Item can price at most ${MAX_LINKED_TREATMENTS}.`;
+
 export { CHARGE_ITEM_CODE_TYPES };
 
 const tenantIdSchema = z

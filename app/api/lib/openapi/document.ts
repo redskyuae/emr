@@ -8609,7 +8609,8 @@ export const openApiDocument = {
             }
           ),
           '409': {
-            description: 'A name or code was taken after the rows were checked. Nothing was saved.',
+            description:
+              'After the rows were checked, a name or code was taken, or a code came to match more Treatments than one Charge Item can price. Nothing was saved.',
             content: jsonContent(schemaRef('ValidationError'), {
               message:
                 'A Charge Item with one of these names or codes was just added. Check the file again.',

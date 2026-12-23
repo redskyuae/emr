@@ -116,6 +116,8 @@ export function VisitBillingFields({
   const lastSuggestedContext = useRef<{ visit: string; treatmentPrice: string } | null>(null);
   // Whether staff chose the Charge Item or typed the amount since the last suggestion.
   const changedByStaff = useRef(false);
+  // The same for the amount received, which a refreshed suggestion must also leave alone.
+  const paymentEnteredByStaff = useRef(false);
   const calculatedBalance =
     Number(chargeAmount || 0) - (paymentTiming === 'NOW' ? Number(amountReceived || 0) : 0);
   const balance =
@@ -134,6 +136,8 @@ export function VisitBillingFields({
       // untouched suggestion only when the Treatment price was refreshed.
       if (changedByStaff.current) return;
       if (chargeItemId && last.treatmentPrice === context.treatmentPrice) return;
+    } else {
+      paymentEnteredByStaff.current = false;
     }
     changedByStaff.current = false;
 
@@ -157,7 +161,9 @@ export function VisitBillingFields({
       : '';
     setValue('chargeAmount', amount, { shouldValidate: true });
     // Collecting now defaults to the full suggested charge.
-    if (paymentTiming === 'NOW') setValue('amountReceived', amount, { shouldValidate: true });
+    if (paymentTiming === 'NOW' && !paymentEnteredByStaff.current) {
+      setValue('amountReceived', amount, { shouldValidate: true });
+    }
   }, [
     error,
     loading,
@@ -188,6 +194,7 @@ export function VisitBillingFields({
 
   function chooseBilling(next: BillingChoice) {
     const values = billingChoiceValues(next, chargeAmount);
+    paymentEnteredByStaff.current = false;
     setValue('createInvoice', values.createInvoice, { shouldDirty: true });
     setValue('paymentTiming', values.paymentTiming, { shouldDirty: true });
     setValue('amountReceived', values.amountReceived, { shouldValidate: next === 'now' });
@@ -416,6 +423,10 @@ export function VisitBillingFields({
                       <FieldLabel htmlFor="visit-amount-received">Amount received</FieldLabel>
                       <Input
                         {...field}
+                        onChange={(event) => {
+                          paymentEnteredByStaff.current = true;
+                          field.onChange(event);
+                        }}
                         id="visit-amount-received"
                         type="number"
                         min="0"

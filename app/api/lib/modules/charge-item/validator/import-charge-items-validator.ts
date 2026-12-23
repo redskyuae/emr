@@ -8,6 +8,7 @@ import {
 import {
   MAX_LINKED_TREATMENTS,
   createChargeItemSchema,
+  tooManyTreatmentsError,
   type CreateChargeItemInput,
 } from '../schemas/charge-item-schema';
 import {
@@ -87,9 +88,7 @@ export async function validateImportChargeItems(
     }
 
     if (treatmentCount > MAX_LINKED_TREATMENTS) {
-      errors.push(
-        `Charge item code ${code} matches ${treatmentCount} Treatments. A Charge Item can price at most ${MAX_LINKED_TREATMENTS}.`
-      );
+      errors.push(tooManyTreatmentsError(code, treatmentCount));
     }
 
     // Only a row that will be created reserves its name and code, so a rejected

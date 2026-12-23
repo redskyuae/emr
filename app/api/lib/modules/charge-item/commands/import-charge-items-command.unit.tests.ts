@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 import { createChargeItemSchema } from '../schemas/charge-item-schema';
 import { validateImportChargeItems } from '../validator/import-charge-items-validator';
@@ -76,6 +77,17 @@ describe('importChargeItemsCommand', () => {
       data: { rows: [row], dryRun: false, created: 1, linkedTreatments: 2 },
     });
     expect(repo.importChargeItems).toHaveBeenCalledWith('tenant-1', [item]);
+  });
+
+  it('should report a Treatment link conflict found while saving', async () => {
+    const error = new TreatmentLinkConflictError('Too many Treatments');
+    repo.importChargeItems.mockRejectedValueOnce(error);
+
+    await expect(importChargeItemsCommand({}, 'tenant-1')).resolves.toEqual({
+      success: false,
+      status: StatusCodes.CONFLICT,
+      errors: ['Too many Treatments'],
+    });
   });
 
   it('should map a Postgres 23505 to a conflict and rethrow anything else', async () => {

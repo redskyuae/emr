@@ -5,7 +5,11 @@ import { chargeItem as chargeItemTable } from '@/app/db/schema/charge-item';
 import { treatment as treatmentTable } from '@/app/db/schema/treatment';
 import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import type { TreatmentSummary } from '../../treatment/schemas/treatment-schema';
-import { TREATMENTS_NEED_PROCEDURE } from '../schemas/charge-item-schema';
+import {
+  MAX_LINKED_TREATMENTS,
+  TREATMENTS_NEED_PROCEDURE,
+  tooManyTreatmentsError,
+} from '../schemas/charge-item-schema';
 import type {
   ChargeItem,
   ChargeItemListParams,
@@ -233,7 +237,19 @@ async function importChargeItems(tenantId: string, items: CreateChargeItemInput[
             )
           )
         )
-        .returning({ id: treatmentTable.id });
+        .returning({ code: chargeItemTable.code });
+
+      // The validator checks this first. It is repeated on what was really linked, because more
+      // Treatments may have become unpriced in between.
+      const linkedByCode = new Map<string, number>();
+      for (const { code } of linked) {
+        linkedByCode.set(code, (linkedByCode.get(code) ?? 0) + 1);
+      }
+      for (const [code, total] of linkedByCode) {
+        if (total > MAX_LINKED_TREATMENTS) {
+          throw new TreatmentLinkConflictError(tooManyTreatmentsError(code, total));
+        }
+      }
 
       linkedTreatments += linked.length;
     }

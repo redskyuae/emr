@@ -306,6 +306,32 @@ describe('Visit Billing', () => {
       expect(amount().value).toBe('300');
     });
 
+    it('should keep a Payment that staff entered and still follow the refreshed charge', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      const payment = screen.getByLabelText('Amount received') as HTMLInputElement;
+      expect(payment.value).toBe('320');
+      await user.clear(payment);
+      await user.type(payment, '50');
+      refresh();
+
+      await waitFor(() => expect(amount().value).toBe('90'));
+      expect(screen.getByTestId('amount-received').textContent).toBe('50');
+    });
+
+    it('should keep the Payment on the full charge while it is untouched', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      await user.clear(screen.getByLabelText('Amount received'));
+      // Choosing how to bill again starts the Payment over from the full charge.
+      await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      refresh();
+
+      await waitFor(() => expect(amount().value).toBe('90'));
+      expect(screen.getByTestId('amount-received').textContent).toBe('90');
+    });
+
     it('should suggest again when another Treatment is booked', async () => {
       const { user, refresh } = await openWithSuggestion();
       await user.clear(amount());
