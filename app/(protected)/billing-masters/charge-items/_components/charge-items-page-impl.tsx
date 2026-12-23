@@ -141,12 +141,13 @@ export function ChargeItemsPageImpl() {
                 <Button
                   type="button"
                   variant="outline"
+                  size="lg"
                   onClick={() => void setChargeItemParam('import')}
                 >
                   <PiUploadSimpleLight className="size-4" />
                   Import file
                 </Button>
-                <Button type="button" onClick={() => void setChargeItemParam('new')}>
+                <Button type="button" size="lg" onClick={() => void setChargeItemParam('new')}>
                   <PiPlusLight className="size-4" />
                   Add Charge Item
                 </Button>
