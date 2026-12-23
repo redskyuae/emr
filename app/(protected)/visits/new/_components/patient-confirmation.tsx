@@ -7,6 +7,7 @@ import { CiCalendarDate, CiCircleAlert, CiCircleCheck } from 'react-icons/ci';
 import { PiArrowsCounterClockwiseLight, PiUserFocusDuotone } from 'react-icons/pi';
 import { toast } from 'sonner';
 
+import { PatientDocumentsCard } from '@/app/(protected)/patients/_components/patient-documents-card';
 import { PatientForm } from '@/app/(protected)/patients/_components/patient-form';
 import {
   formatEmiratesId,
@@ -262,6 +263,7 @@ export function PatientConfirmation({
               mrn={patient.mrn}
               defaultValues={patientToFormValues(patient)}
               isSaving={updatePatient.isPending}
+              documents={<PatientDocumentsCard patientId={patient.id} />}
               submitAction="next"
               submitLabel="Save and continue"
               onCancel={() => {

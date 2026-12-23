@@ -18,6 +18,16 @@ function formatPatientMrn(sequenceNumber: number) {
 }
 
 /**
+ * Whether a Patient came from the system used before the EMR. Patient Sync leaves a Source System
+ * link, but Patients from the original import have none; those still carry the old system's MRN,
+ * while every Patient registered in the EMR gets a generated MRN-NNNN.
+ */
+export const isLegacyPatient = sql<boolean>`(
+  ${patientTable.sourceId} is not null
+  or ${patientTable.mrn} !~* '^MRN-[0-9]+$'
+)`;
+
+/**
  * Serialises everything that may write a generated-form MRN (MRN-NNNN) in the Tenant until the
  * transaction ends: registration holds it while it picks and inserts an MRN, and Patient Sync
  * takes it before writing such an MRN. Both take it first, so neither waits on the other's

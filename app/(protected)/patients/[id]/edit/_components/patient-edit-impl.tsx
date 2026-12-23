@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { PiArrowLeftLight, PiLockKeyDuotone, PiUserMinusDuotone } from 'react-icons/pi';
 import { toast } from 'sonner';
 
+import { PatientDocumentsCard } from '@/app/(protected)/patients/_components/patient-documents-card';
 import { PatientForm } from '@/app/(protected)/patients/_components/patient-form';
 import { PatientFormSkeleton } from '@/app/(protected)/patients/_components/patient-form-skeleton';
 import {
@@ -113,6 +114,7 @@ export function PatientEditImpl({ patientId }: { patientId: number }) {
             mrn={patient.mrn}
             defaultValues={patientToFormValues(patient)}
             isSaving={updatePatient.isPending}
+            documents={<PatientDocumentsCard patientId={patient.id} />}
             onCancel={() => router.push(`/patients/${patientId}`)}
             onInvalid={analytics.recordInvalid}
             onSave={async (values) => {

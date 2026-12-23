@@ -1,5 +1,8 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
+import { db } from '@/app/db';
+import { doctorRota as doctorRotaTable } from '@/app/db/schema/doctor-rota';
 import { doctorRotaRepository } from './doctor-rota-repository';
 
 const tenantA = 'tenant-a-test';
@@ -197,5 +200,22 @@ describe('DoctorRota repository', () => {
     });
     expect(result.total).toBe(3);
     expect(result.data.map((rota) => rota.name)).toEqual(['Charlie']);
+  });
+
+  it('should find only the active rotas of the Tenant by ids', async () => {
+    const morning = await createRota(tenantA, 'Morning Rota');
+    const inactive = await createRota(tenantA, 'Evening Rota', '17:00', '21:00');
+    const foreign = await createRota(tenantB, 'Morning Rota');
+    await db
+      .update(doctorRotaTable)
+      .set({ isActive: false })
+      .where(eq(doctorRotaTable.id, inactive.id));
+
+    const rotas = await doctorRotaRepository.getActiveDoctorRotasByIds(
+      [morning.id, inactive.id, foreign.id],
+      tenantA
+    );
+    expect(rotas.map((rota) => rota.id)).toEqual([morning.id]);
+    await expect(doctorRotaRepository.getActiveDoctorRotasByIds([], tenantA)).resolves.toEqual([]);
   });
 });

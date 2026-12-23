@@ -659,6 +659,20 @@
       "when": 1797230996189,
       "tag": "0093_treatment_plan_assigned_visit",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797926756986,
+      "tag": "0094_doctor_custom_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797937266036,
+      "tag": "0095_patient_document",
+      "breakpoints": true
     }
   ]
 }

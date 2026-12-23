@@ -1,3 +1,4 @@
+import type { PatientDocumentMetadata } from '@/app/api/lib/modules/patient-document/schemas/patient-document-schema';
 import type { Patient } from '@/app/api/lib/modules/patient/schemas/patient-schema';
 import type { Paginated } from '@/app/api/lib/utils/types';
 
@@ -53,6 +54,11 @@ export type SavePatientRequest = {
   emergencyContactRelationship?: string;
   emergencyContactGender?: string;
   emergencyContactPhone?: string;
+};
+
+/** Registration may also attach documents already uploaded through POST /patients/documents. */
+export type RegisterPatientRequest = SavePatientRequest & {
+  documents?: PatientDocumentMetadata[];
 };
 
 export type SavePatientResponse = {

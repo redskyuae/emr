@@ -562,7 +562,7 @@ const pageMetaByHref: Record<string, AppPageMeta> = {
   },
   '/doctor-schedules': {
     title: 'Doctor Schedules',
-    subtitle: 'Doctor availability assignments built from Doctor Rotas.',
+    subtitle: 'Set the Regular Schedule once, then add a Custom Schedule on the days that change.',
   },
   '/therapist-schedules': {
     title: 'Therapist Schedules',

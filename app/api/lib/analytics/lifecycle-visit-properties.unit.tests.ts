@@ -45,6 +45,7 @@ function makeVisit(overrides: Partial<Visit> = {}): Visit {
       phone: '+971501234567',
       lastName: 'Khan',
       firstName: 'Aisha',
+      isLegacy: false,
     },
     doctor: { id: 12, name: 'Dr. Meera Nair' },
     visitType: { id: 1, name: 'OPD Consultation', code: 'OPD_CONSULTATION' },

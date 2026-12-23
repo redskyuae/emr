@@ -51,6 +51,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 
+import { PatientDocumentsCard } from '@/app/(protected)/patients/_components/patient-documents-card';
+import { DocumentListSkeleton } from '@/components/clinical/document-list';
 import { IdentityDocumentsTable, IdentityDocumentsTableSkeleton } from './identity-documents-table';
 import { ChartSkeleton, PatientChartSection } from './_chart/patient-chart-section';
 import { PatientTimelineSection, TimelineSkeleton } from './_timeline/patient-timeline-section';
@@ -119,11 +121,13 @@ function DetailFieldsSkeleton({ count }: { count: number }) {
 // Overview cards keep their real titles, grids and field counts.
 export function PatientDetailSkeleton({
   tab = 'overview',
+  canRead = true,
   canUpdate = true,
   canToggleActive = true,
   canDelete = false,
 }: {
   tab?: PatientTab;
+  canRead?: boolean;
   canUpdate?: boolean;
   canToggleActive?: boolean;
   canDelete?: boolean;
@@ -195,6 +199,21 @@ export function PatientDetailSkeleton({
               </CardContent>
             </Card>
 
+            {canRead ? (
+              <Card>
+                <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <CardTitle>Documents</CardTitle>
+                    <Skeleton className="h-4 w-80 max-w-full" />
+                  </div>
+                  {canUpdate ? <Skeleton className="h-8 w-40" /> : null}
+                </CardHeader>
+                <CardContent>
+                  <DocumentListSkeleton label="Loading Patient documents" />
+                </CardContent>
+              </Card>
+            ) : null}
+
             <Card>
               <CardHeader>
                 <CardTitle>Demographics</CardTitle>
@@ -255,6 +274,7 @@ export function PatientDetailImpl({ patientId }: { patientId: number }) {
     useState<Patient | null>(null);
   const [patientPendingDelete, setPatientPendingDelete] = useState<Patient | null>(null);
 
+  const { data: canRead } = useHasPermission('patient:read');
   const { data: canUpdate } = useHasPermission('patient:update');
   const { data: canDeactivate } = useHasPermission('patient:deactivate');
   const { data: canReactivate } = useHasPermission('patient:reactivate');
@@ -311,6 +331,7 @@ export function PatientDetailImpl({ patientId }: { patientId: number }) {
         skeleton={
           <PatientDetailSkeleton
             tab={tab}
+            canRead={Boolean(canRead)}
             canUpdate={Boolean(canUpdate)}
             canToggleActive={Boolean(canDeactivate || canReactivate)}
             canDelete={Boolean(canDelete)}
@@ -496,6 +517,8 @@ export function PatientDetailImpl({ patientId }: { patientId: number }) {
                     <IdentityDocumentsTable documents={patient.identityDocuments} />
                   </CardContent>
                 </Card>
+
+                {canRead ? <PatientDocumentsCard patientId={patient.id} /> : null}
 
                 <Card>
                   <CardHeader>

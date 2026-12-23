@@ -52,6 +52,8 @@ Clinical booking uses semantic color to distinguish functionality and resource s
 
 Identity accents colour a decorative icon beside a text label in list cells, never on their own: `--gender-male` (dark blue) and `--gender-female` (hot pink) for the gender glyphs, and `--phone` (green) for the phone glyph in the Patients table.
 
+`--legacy` (burnt orange) marks what came from the system used before the EMR: the legacy Visit number and the Legacy badge of a Legacy Patient. It says where a record came from, not its status, so it always sits with the word "Legacy". A Patient registered in the EMR gets a `--primary` "Created here" badge.
+
 These tokens have light and dark values in `app/globals.css`. Use restrained tinted backgrounds,
 borders, icons, and badges; reserve solid primary for the main action. Status text and an icon must
 accompany color. Selected resources use blue while their availability status remains labeled.

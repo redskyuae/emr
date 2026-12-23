@@ -17,6 +17,8 @@ type CheckInAnalyticsOptions = {
   createInvoice: boolean;
   /** The selected Patient when they are Provisional, which keeps Confirm Patient disabled. */
   provisionalPatientId: number | null;
+  /** The selected Patient when they have an Active Visit, which also disables Confirm Patient. */
+  activeVisitPatientId: number | null;
 };
 
 function statusOf(error: unknown) {
@@ -34,9 +36,11 @@ export function useCheckInAnalytics({
   confirmed,
   createInvoice,
   provisionalPatientId,
+  activeVisitPatientId,
 }: CheckInAnalyticsOptions) {
   const currentMode = checkInMode(mode);
   const lastProvisionalPatientId = useRef<number | null>(null);
+  const lastActiveVisitPatientId = useRef<number | null>(null);
 
   const workflow = useWorkflowAnalytics({
     onStart: () =>
@@ -73,6 +77,23 @@ export function useCheckInAnalytics({
   useEffect(() => {
     recordProvisionalBlock(provisionalPatientId);
   }, [provisionalPatientId]);
+
+  const recordActiveVisitBlock = useEffectEvent((patientId: number | null) => {
+    if (patientId === lastActiveVisitPatientId.current) return;
+
+    lastActiveVisitPatientId.current = patientId;
+
+    if (patientId !== null) {
+      captureAnalyticsEvent('check_in_blocked', {
+        block_kind: 'active_visit_exists',
+        check_in_mode: currentMode,
+      });
+    }
+  });
+
+  useEffect(() => {
+    recordActiveVisitBlock(activeVisitPatientId);
+  }, [activeVisitPatientId]);
 
   return {
     recordPatientConfirmed() {

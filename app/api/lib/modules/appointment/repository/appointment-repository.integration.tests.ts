@@ -36,6 +36,8 @@ import {
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { visitRepository } from '../../visit/repository/visit-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
+import { cycleDayOf } from '@/lib/doctor-roster';
+import { doctorCustomScheduleRepository } from '../../doctor-custom-schedule/repository/doctor-custom-schedule-repository';
 import type { ValidatedCreateAppointmentData } from '../schemas/appointment-schema';
 import { appointmentRepository } from './appointment-repository';
 
@@ -1982,5 +1984,104 @@ describe('Appointment repository', () => {
       expect(page.data).toHaveLength(1);
       expect(page.data[0]?.slots[0]?.slotTime).toBe('09:15');
     });
+  });
+
+  it('should only book rotas worked on the day of the cycle', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, doctorId, rotaId } = fixtures;
+    // 31 December 2099 is a Thursday: cycle day 3.
+    const setCycle = (cycleDay: number | null, cycleWeeks = 1) =>
+      Promise.all([
+        db.update(doctorScheduleRotaTable).set({ cycleDay }),
+        db.update(doctorScheduleTable).set({ cycleWeeks }),
+      ]);
+    const context = () =>
+      appointmentRepository.getSlotBookingContext(tenantId, doctorId, rotaId, '2099-12-31');
+
+    await setCycle(3);
+    await expect(context()).resolves.toMatchObject({ rotaName: 'Morning Rota' });
+    await setCycle(4);
+    await expect(context()).resolves.toBeUndefined();
+    const twoWeekDay = cycleDayOf('2099-12-31', 2);
+    await setCycle(twoWeekDay, 2);
+    await expect(context()).resolves.toMatchObject({ rotaName: 'Morning Rota' });
+    await setCycle((twoWeekDay + 7) % 14, 2);
+    await expect(context()).resolves.toBeUndefined();
+  });
+
+  it('should let a Custom Schedule decide what can be booked', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, doctorId, rotaId } = fixtures;
+    const [evening] = await db
+      .insert(doctorRotaTable)
+      .values({ tenantId, name: 'Evening Rota', fromTime: '17:00', toTime: '18:00' })
+      .returning({ id: doctorRotaTable.id });
+    const period = { tenantId, doctorId, fromDate: '2099-12-31', toDate: '2099-12-31' };
+    const context = (id: number, lock = false) =>
+      db.transaction((tx) =>
+        appointmentRepository.getSlotBookingContext(tenantId, doctorId, id, '2099-12-31', tx, lock)
+      );
+
+    await doctorCustomScheduleRepository.createDoctorCustomSchedule({
+      ...period,
+      type: 'HOURS',
+      rotaIds: [evening.id],
+    });
+    await expect(context(rotaId)).resolves.toBeUndefined();
+    await expect(context(evening.id, true)).resolves.toMatchObject({
+      rotaName: 'Evening Rota',
+      durationMinutes: 15,
+    });
+    await expect(
+      appointmentRepository.createAppointment(
+        appointmentData(fixtures, { doctorRotaId: evening.id, slotTimes: ['17:00', '17:15'] })
+      )
+    ).resolves.toMatchObject({ success: true });
+
+    await doctorCustomScheduleRepository.createDoctorCustomSchedule({
+      ...period,
+      type: 'LEAVE',
+      rotaIds: [],
+    });
+    await expect(context(evening.id)).resolves.toBeUndefined();
+    await expect(context(rotaId)).resolves.toBeUndefined();
+  });
+
+  it('should list the open Consultations of a Tenant, Doctor and period', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await appointmentRepository.createAppointment(appointmentData(fixtures));
+    const cancelled = await appointmentRepository.createAppointment(
+      appointmentData(fixtures, { slotTimes: ['09:30'] })
+    );
+    if (!booked.success || !cancelled.success) {
+      throw new Error('Expected the Appointments to be created');
+    }
+    await db
+      .update(appointmentTable)
+      .set({ appointmentStatusId: fixtures.cancelledStatus.id })
+      .where(eq(appointmentTable.id, cancelled.data.id));
+    const { tenantId, doctorId } = fixtures;
+
+    await expect(
+      appointmentRepository.getOpenConsultations({ tenantId, fromDate: '2099-12-31' })
+    ).resolves.toEqual([
+      {
+        id: booked.data.id,
+        doctorId,
+        slotDate: '2099-12-31',
+        startTime: '09:00',
+        endTime: '09:30',
+        patientName: 'Asha Rao',
+        bookingNumber: booked.data.bookingNumber,
+      },
+    ]);
+    for (const none of [
+      { tenantId: other.tenantId, fromDate: '2099-12-31' },
+      { tenantId, fromDate: '2099-12-31', doctorId: doctorId + 1000 },
+      { tenantId, fromDate: '2099-12-01', toDate: '2099-12-30' },
+    ]) {
+      await expect(appointmentRepository.getOpenConsultations(none)).resolves.toEqual([]);
+    }
   });
 });
