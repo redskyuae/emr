@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useState, type ReactNode } from 'react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
@@ -11,12 +13,17 @@ export function PendingDocumentsCard({
   description,
   uploadButton,
   onRemove,
+  disabled,
 }: {
   documents: DocumentFile[];
   description: string;
   uploadButton: ReactNode;
   onRemove: (document: DocumentFile) => void;
+  /** Set while the record is being saved, when a change here would no longer reach it. */
+  disabled: boolean;
 }) {
+  const [previewed, setPreviewed] = useState<DocumentFile | null>(null);
+
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
@@ -28,7 +35,13 @@ export function PendingDocumentsCard({
       </CardHeader>
       <CardContent aria-live="polite">
         {documents.length > 0 ? (
-          <DocumentList documents={documents} onRemove={onRemove} />
+          <DocumentList
+            disabled={disabled}
+            documents={documents}
+            previewed={previewed}
+            onRemove={onRemove}
+            onPreview={setPreviewed}
+          />
         ) : (
           <p className="text-muted-foreground text-sm">
             PDF or image files (PNG, JPEG, WEBP, GIF, TIFF), up to 4.5MB each.

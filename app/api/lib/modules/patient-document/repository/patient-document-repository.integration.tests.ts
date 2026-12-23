@@ -80,6 +80,20 @@ describe('Patient Document repository', () => {
     await expect(patientDocumentRepository.deleteDocument(id, tenantA)).resolves.toBeUndefined();
   });
 
+  it('should report a file in use until its last document is deleted', async () => {
+    const patientId = await createPatient();
+    const first = await addDocument(patientId, 'passport.pdf');
+    const second = await addDocument(patientId, 'passport.pdf');
+    const { fileUrl } = metadata('passport.pdf');
+
+    await patientDocumentRepository.deleteDocument(first.id, tenantA);
+    await expect(patientDocumentRepository.isFileInUse(fileUrl, tenantA)).resolves.toBe(true);
+    await expect(patientDocumentRepository.isFileInUse(fileUrl, tenantB)).resolves.toBe(false);
+
+    await patientDocumentRepository.deleteDocument(second.id, tenantA);
+    await expect(patientDocumentRepository.isFileInUse(fileUrl, tenantA)).resolves.toBe(false);
+  });
+
   it('should create a Patient together with the documents attached at registration', async () => {
     const patientId = await createPatient({
       documents: [metadata('passport.pdf'), metadata('insurance.pdf')],

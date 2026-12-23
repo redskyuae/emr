@@ -9,10 +9,12 @@ import { DocumentUploadButton } from '@/components/clinical/document-upload-butt
 export function VisitDocumentUploadButton({
   onUploaded,
   maxFiles,
+  disabled,
   label = 'Upload document',
 }: {
   onUploaded: (document: DocumentFile) => void | Promise<void>;
   maxFiles?: number;
+  disabled?: boolean;
   label?: string;
 }) {
   const uploadMutation = useUploadVisitDocument();
@@ -25,6 +27,7 @@ export function VisitDocumentUploadButton({
   return (
     <DocumentUploadButton
       label={label}
+      disabled={disabled}
       maxFiles={maxFiles}
       onUploaded={onUploaded}
       uploading={uploadMutation.isPending}

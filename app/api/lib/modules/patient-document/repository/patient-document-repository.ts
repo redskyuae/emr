@@ -50,6 +50,23 @@ async function findById(id: number, tenantId: string): Promise<PatientDocument |
   return row;
 }
 
+/** Whether a document that is not deleted still points at the file. */
+async function isFileInUse(fileUrl: string, tenantId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: patientDocumentTable.id })
+    .from(patientDocumentTable)
+    .where(
+      and(
+        eq(patientDocumentTable.fileUrl, fileUrl),
+        eq(patientDocumentTable.tenantId, tenantId),
+        eq(patientDocumentTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return row !== undefined;
+}
+
 async function addDocument(data: ValidatedAddPatientDocumentData): Promise<PatientDocument> {
   const [created] = await db
     .insert(patientDocumentTable)
@@ -112,6 +129,7 @@ export const patientDocumentRepository = {
   findById,
   insertMany,
   addDocument,
+  isFileInUse,
   listByPatient,
   deleteDocument,
 };

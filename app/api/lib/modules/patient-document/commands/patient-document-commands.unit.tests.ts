@@ -10,7 +10,11 @@ import { addPatientDocumentCommand } from './add-patient-document-command';
 import { deletePatientDocumentCommand } from './delete-patient-document-command';
 
 vi.mock('../repository/patient-document-repository', () => ({
-  patientDocumentRepository: { addDocument: vi.fn(), deleteDocument: vi.fn() },
+  patientDocumentRepository: {
+    addDocument: vi.fn(),
+    isFileInUse: vi.fn(),
+    deleteDocument: vi.fn(),
+  },
 }));
 vi.mock('../validator/add-patient-document-validator', () => ({
   validateAddPatientDocument: vi.fn(),
@@ -52,6 +56,7 @@ describe('Patient Document commands', () => {
       data: { tenantId: 'tenant-1', patientId: 7, documentId: 4 },
     });
     repo.addDocument.mockResolvedValue(document);
+    repo.isFileInUse.mockResolvedValue(false);
     repo.deleteDocument.mockResolvedValue(document);
   });
 
@@ -103,6 +108,17 @@ describe('Patient Document commands', () => {
       });
       expect(repo.deleteDocument).toHaveBeenCalledWith(4, 'tenant-1');
       expect(deleteBlob).toHaveBeenCalledWith(document.fileUrl);
+    });
+
+    it('should keep the file while another document uses it', async () => {
+      repo.isFileInUse.mockResolvedValue(true);
+
+      await expect(deletePatientDocumentCommand(7, 4, 'tenant-1')).resolves.toEqual({
+        success: true,
+        data: document,
+      });
+      expect(repo.isFileInUse).toHaveBeenCalledWith(document.fileUrl, 'tenant-1');
+      expect(deleteBlob).not.toHaveBeenCalled();
     });
   });
 });

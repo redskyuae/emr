@@ -147,6 +147,7 @@ describe('scheduleImpact', () => {
       before,
       after: { ...before, customSchedules: [leave] },
       dates: ['2026-12-10'],
+      period: { fromDate: '2026-12-10', toDate: '2026-12-10' },
       opening: openingHours([schedule]),
       doctorIds: [1],
       appointments: booked,
@@ -155,12 +156,27 @@ describe('scheduleImpact', () => {
     expect(impact.lessCover).toEqual([{ date: '2026-12-10', gaps: [{ from: 480, to: 1200 }] }]);
   });
 
+  it('should list Appointments after the last previewed date, but not after the period', () => {
+    const inPeriod = appointment('2026-12-20');
+    const impact = scheduleImpact({
+      before,
+      after: { schedules: [], customSchedules: [] },
+      dates: ['2026-12-10'],
+      period: { fromDate: '2026-12-10', toDate: '2026-12-20' },
+      opening: null,
+      doctorIds: [1],
+      appointments: [appointment('2026-12-09'), inPeriod, appointment('2026-12-21')],
+    });
+    expect(impact.toReschedule).toEqual([inPeriod]);
+  });
+
   it('should report nothing when nothing changes', () => {
     expect(
       scheduleImpact({
         before,
         after: before,
         dates: ['2026-12-10'],
+        period: { fromDate: '2026-12-10', toDate: '2026-12-10' },
         opening: null,
         doctorIds: [1],
         appointments: [appointment('2026-12-10')],

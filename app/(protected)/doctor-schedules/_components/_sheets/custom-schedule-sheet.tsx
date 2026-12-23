@@ -8,7 +8,6 @@ import { toast } from 'sonner';
 
 import type { DoctorCustomSchedule } from '@/app/api/lib/modules/doctor-custom-schedule/schemas/doctor-custom-schedule-schema';
 import { getApiErrorMessage, getApiErrors } from '@/app/queries/api-error';
-import { useDoctorScheduleAppointmentsQuery } from '@/app/queries/doctor-schedules/useDoctorScheduleAppointments';
 import { useSaveDoctorCustomSchedule } from '@/app/queries/doctor-schedules/useSaveDoctorCustomSchedule';
 import { useCreateDoctorRota } from '@/app/queries/rota-management/useCreateDoctorRota';
 import { Button } from '@/components/ui/button';
@@ -42,9 +41,9 @@ import {
   isSamePlan,
   scheduleImpact,
 } from '../../_utils/roster-view';
+import { sortServerErrors } from '../../_utils/server-errors';
 import { PlanPill } from '../plan-pill';
 import {
-  appointmentsNoteFor,
   DoctorField,
   FormError,
   RequiredInputField,
@@ -53,9 +52,21 @@ import {
   ServerErrors,
   type ScheduleSheetContext,
 } from '../schedule-form-parts';
+import { useBookedAppointments } from '../use-booked-appointments';
 import type { RotaOption } from '../week-pattern-fields';
 
 const MAX_PREVIEW_ROWS = 7;
+/** Which field an API error is about. Saving other hours can also fail on their new Doctor Rota. */
+const ERROR_FIELDS = [
+  ['doctorId', /^Doctor (ID|\d+)\b/],
+  ['toDate', /^To date\b|^A Custom Schedule can cover\b/],
+  ['fromDate', /^From date\b/],
+  ['reason', /^Reason\b/],
+  ['otherName', /^Doctor rota name\b/i],
+  ['otherToTime', /^Doctor rota to time\b/],
+  ['otherFromTime', /^Doctor rota (from time|already exists)\b/],
+  ['rotaIds', /\bDoctor rotas?\b/],
+] as const;
 const TYPES = [
   { value: 'HOURS', label: 'Different hours', icon: PiClockLight, className: 'text-primary' },
   { value: 'WEEK_OFF', label: 'Week off', icon: PiCoffeeLight, className: 'text-warning' },
@@ -218,10 +229,8 @@ function CustomScheduleForm({
         : []),
     ]),
   ].sort();
-  const appointmentsQuery = useDoctorScheduleAppointmentsQuery(
-    { fromDate: affectedDates[0], toDate: affectedDates.at(-1) },
-    { enabled: isReady && canSeeAppointments }
-  );
+  const period = { fromDate: affectedDates[0] ?? '', toDate: affectedDates.at(-1) ?? '' };
+  const booked = useBookedAppointments(period, { isReady, canSeeAppointments });
 
   async function getRotaIds(data: CustomScheduleFormValues) {
     if (!data.hasOtherHours) {
@@ -276,7 +285,9 @@ function CustomScheduleForm({
       );
       onSaved(data.fromDate);
     } catch (error) {
-      setServerErrors(getApiErrors(error));
+      const { general, byField } = sortServerErrors(getApiErrors(error), ERROR_FIELDS);
+      setServerErrors(general);
+      byField.forEach(({ field, message }) => form.setError(field, { type: 'server', message }));
       toast.error(getApiErrorMessage(error));
     }
   });
@@ -501,17 +512,15 @@ function CustomScheduleForm({
             ) : null}
             {isReady ? (
               <ScheduleImpact
-                appointmentsNote={appointmentsNoteFor(
-                  canSeeAppointments,
-                  appointmentsQuery.isError
-                )}
+                appointmentsNote={booked.note}
                 impact={scheduleImpact({
                   after,
+                  period,
                   before: roster,
                   dates: affectedDates,
                   opening: coverOpening,
                   doctorIds: scheduledDoctorIds,
-                  appointments: appointmentsQuery.data ?? [],
+                  appointments: booked.appointments,
                 })}
               />
             ) : null}
@@ -524,8 +533,19 @@ function CustomScheduleForm({
         </form>
       </ScrollArea>
       <SheetFooter className="flex-row flex-wrap border-t p-4">
-        <Button type="submit" size="lg" form="custom-schedule-form" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : editing ? 'Save changes' : 'Save Custom Schedule'}
+        <Button
+          size="lg"
+          type="submit"
+          form="custom-schedule-form"
+          disabled={isSubmitting || booked.isChecking}
+        >
+          {isSubmitting
+            ? 'Saving...'
+            : booked.isChecking
+              ? 'Checking Appointments...'
+              : editing
+                ? 'Save changes'
+                : 'Save Custom Schedule'}
         </Button>
         <Button size="lg" type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
           Cancel

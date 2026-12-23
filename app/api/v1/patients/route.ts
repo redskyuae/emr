@@ -1,14 +1,15 @@
 import { StatusCodes } from 'http-status-codes';
 import { type NextRequest, NextResponse } from 'next/server';
-import type { ListPatientsResponse, SavePatientResponse } from './types';
+import type { ListPatientsResponse, RegisterPatientRequest, SavePatientResponse } from './types';
 
+import { listPatientDocumentsQuery } from '@/app/api/lib/modules/patient-document/queries/list-patient-documents-query';
 import { createPatientCommand } from '@/app/api/lib/modules/patient/commands/create-patient-command';
 import { getPatientsQuery } from '@/app/api/lib/modules/patient/queries/get-patients-query';
 import type {
   PatientGender,
   PatientRegistrationStatus,
 } from '@/app/api/lib/modules/patient/schemas/patient-schema';
-import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
+import { requireTenantSession, type TenantSession } from '@/app/api/lib/utils/auth-helpers';
 import { recordAuditEvent } from '@/app/api/lib/audit/audit-recorder';
 import { parsePositiveInteger } from '@/app/api/lib/utils/parser';
 import { recordLifecycleEvent } from '@/app/api/lib/analytics/lifecycle-event-recorder';
@@ -50,6 +51,37 @@ function parseRegistrationStatusFilter(
   }
 
   return undefined;
+}
+
+/**
+ * Records the documents saved with a new Patient, one Audit Event each. Like every Audit Event, a
+ * failure here is logged and never fails the registration that has already happened.
+ */
+async function recordRegistrationDocuments(
+  tenantSession: TenantSession,
+  request: NextRequest,
+  patientId: number
+) {
+  try {
+    const result = await listPatientDocumentsQuery(patientId, tenantSession.tenantId);
+
+    if (!result.success) {
+      console.error('Audit Event was not recorded', 'patient-document.add', result.errors);
+      return;
+    }
+
+    for (const document of result.data) {
+      // The file name is recorded, never its contents or URL.
+      await recordAuditEvent(tenantSession, request, 'patient-document.add', {
+        patientId,
+        entityId: document.id,
+        entityLabel: document.fileName,
+        metadata: { contentType: document.contentType, fileSize: document.fileSize },
+      });
+    }
+  } catch (error) {
+    console.error('Audit Event was not recorded', 'patient-document.add', error);
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -158,6 +190,11 @@ export async function POST(request: NextRequest) {
       patientId: result.data.id,
       entityLabel: result.data.mrn,
     });
+
+    // The command has validated the payload by now.
+    if ((payload as RegisterPatientRequest).documents?.length) {
+      await recordRegistrationDocuments(tenantSession, request, result.data.id);
+    }
 
     if (result.data.registrationStatus === 'registered') {
       recordLifecycleEvent(tenantSession, request, 'patient_registered', () =>

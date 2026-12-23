@@ -419,6 +419,8 @@ export function CreateVisitPageImpl({
   });
 
   const submitting = checkInMutation.isPending || billingPending;
+  // Check-in sends the documents as they were when it was pressed, before its own checks finish.
+  const documentsLocked = form.formState.isSubmitting || Boolean(createdVisit);
   const assignedDoctorName =
     appointment?.doctor?.name ?? doctors.find((doctor) => String(doctor.id) === doctorId)?.name;
   const primaryLabel = submitting
@@ -541,6 +543,7 @@ export function CreateVisitPageImpl({
                 {canUploadDocuments && selectedPatientId !== null ? (
                   <PendingDocumentsCard
                     documents={documents}
+                    disabled={documentsLocked}
                     description="Referrals, scans and earlier reports. Saved with the Visit."
                     onRemove={(removed) =>
                       updateDocuments(selectedPatientId, (current) =>
@@ -549,6 +552,7 @@ export function CreateVisitPageImpl({
                     }
                     uploadButton={
                       <VisitDocumentUploadButton
+                        disabled={documentsLocked}
                         maxFiles={MAX_CHECK_IN_DOCUMENTS - documents.length}
                         onUploaded={(document) =>
                           updateDocuments(selectedPatientId, (current) => [...current, document])

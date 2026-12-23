@@ -198,13 +198,15 @@ export function barSlice({ from, to }: TimeRange, opening: TimeRange) {
 type BookedAppointment = { doctorId: number; slotDate: string; startTime: string; endTime: string };
 
 /**
- * What saving a change would do on some dates: the Appointments that fit their Doctor's hours now
- * and no longer would, and the days with less cover than now.
+ * What saving a change would do: the Appointments of the whole period that fit their Doctor's hours
+ * now and no longer would, and those of `dates` with less cover than now. `dates` may stop before
+ * the period does, because a preview is bounded and a Regular Schedule is not.
  */
 export function scheduleImpact<Appointment extends BookedAppointment>({
   dates,
   after,
   before,
+  period,
   opening,
   doctorIds,
   appointments,
@@ -212,6 +214,7 @@ export function scheduleImpact<Appointment extends BookedAppointment>({
   dates: string[];
   after: Roster;
   before: Roster;
+  period: { fromDate: string; toDate: string };
   opening: TimeRange | null;
   doctorIds: number[];
   appointments: Appointment[];
@@ -222,7 +225,6 @@ export function scheduleImpact<Appointment extends BookedAppointment>({
       startTime,
       endTime
     );
-  const affected = new Set(dates);
   const gapsOn = (roster: Roster, date: string) =>
     opening === null
       ? []
@@ -234,7 +236,10 @@ export function scheduleImpact<Appointment extends BookedAppointment>({
   return {
     toReschedule: appointments.filter(
       (appointment) =>
-        affected.has(appointment.slotDate) && fits(before, appointment) && !fits(after, appointment)
+        appointment.slotDate >= period.fromDate &&
+        appointment.slotDate <= period.toDate &&
+        fits(before, appointment) &&
+        !fits(after, appointment)
     ),
     lessCover: dates.flatMap((date) => {
       const gaps = gapsOn(after, date);

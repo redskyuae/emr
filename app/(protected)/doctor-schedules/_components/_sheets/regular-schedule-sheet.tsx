@@ -6,7 +6,6 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
 
 import { getApiErrorMessage, getApiErrors } from '@/app/queries/api-error';
-import { useDoctorScheduleAppointmentsQuery } from '@/app/queries/doctor-schedules/useDoctorScheduleAppointments';
 import { useSaveRegularDoctorSchedule } from '@/app/queries/doctor-schedules/useSaveRegularDoctorSchedule';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -40,8 +39,8 @@ import {
   isSamePlan,
   scheduleImpact,
 } from '../../_utils/roster-view';
+import { sortServerErrors } from '../../_utils/server-errors';
 import {
-  appointmentsNoteFor,
   DoctorField,
   FormError,
   RequiredInputField,
@@ -50,10 +49,19 @@ import {
   ServerErrors,
   type ScheduleSheetContext,
 } from '../schedule-form-parts';
+import { useBookedAppointments } from '../use-booked-appointments';
 import { WeekPatternFields, type RotaOption } from '../week-pattern-fields';
 
 const SLOT_DURATIONS = [5, 10, 15, 20, 25, 30, 40, 45, 60, 90, 120];
 const DEFAULT_SLOT_DURATION = '30';
+/** Which field an API error is about. */
+const ERROR_FIELDS = [
+  ['doctorId', /^Doctor (ID|\d+)\b/],
+  ['slotToDate', /^Slot to date\b/],
+  ['slotFromDate', /^Slot from date\b/],
+  ['slotDurationMinutes', /^Slot duration\b/],
+  ['pattern', /\bDoctor rotas?\b|^Choose hours\b|^Days\b|\bcycle day\b/i],
+] as const;
 
 type RegularScheduleSheetProps = ScheduleSheetContext & {
   open: boolean;
@@ -141,10 +149,9 @@ function RegularScheduleForm({
 
   const isReady = schema.safeParse(values).success;
   const dates = isReady ? datesBetween(values.slotFromDate, values.slotToDate) : [];
-  const appointmentsQuery = useDoctorScheduleAppointmentsQuery(
-    { fromDate: values.slotFromDate, toDate: dates.at(-1) },
-    { enabled: isReady && canSeeAppointments }
-  );
+  // The whole period is saved, so all of it is checked even where the preview stops earlier.
+  const period = { fromDate: values.slotFromDate, toDate: values.slotToDate };
+  const booked = useBookedAppointments(period, { isReady, canSeeAppointments });
   const draft: RosterSchedule = {
     doctorId,
     cycleWeeks: values.cycleWeeks,
@@ -192,7 +199,9 @@ function RegularScheduleForm({
       toast.success(`Regular Schedule saved for ${name} from ${formatDay(data.slotFromDate)}.`);
       onSaved(data.slotFromDate);
     } catch (error) {
-      setServerErrors(getApiErrors(error));
+      const { general, byField } = sortServerErrors(getApiErrors(error), ERROR_FIELDS);
+      setServerErrors(general);
+      byField.forEach(({ field, message }) => form.setError(field, { type: 'server', message }));
       toast.error(getApiErrorMessage(error));
     }
   });
@@ -287,6 +296,7 @@ function RegularScheduleForm({
                 aria-required={true}
                 disabled={isSubmitting}
                 id="regular-slot-duration"
+                aria-invalid={Boolean(errors.slotDurationMinutes)}
                 {...form.register('slotDurationMinutes')}
               >
                 {[...new Set([...SLOT_DURATIONS, Number(values.slotDurationMinutes)])]
@@ -297,6 +307,7 @@ function RegularScheduleForm({
                     </NativeSelectOption>
                   ))}
               </NativeSelect>
+              <FormError>{errors.slotDurationMinutes?.message}</FormError>
             </Field>
           </div>
           <Controller
@@ -347,16 +358,14 @@ function RegularScheduleForm({
                   </ul>
                 </div>
                 <ScheduleImpact
-                  appointmentsNote={appointmentsNoteFor(
-                    canSeeAppointments,
-                    appointmentsQuery.isError
-                  )}
+                  appointmentsNote={booked.note}
                   impact={scheduleImpact({
                     dates,
                     after,
+                    period,
                     before: roster,
                     opening: coverOpening,
-                    appointments: appointmentsQuery.data ?? [],
+                    appointments: booked.appointments,
                     doctorIds: [...new Set([...scheduledDoctorIds, doctorId])],
                   })}
                 />
@@ -366,8 +375,17 @@ function RegularScheduleForm({
         </form>
       </ScrollArea>
       <SheetFooter className="flex-row border-t p-4">
-        <Button type="submit" size="lg" form="regular-schedule-form" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : 'Save Regular Schedule'}
+        <Button
+          size="lg"
+          type="submit"
+          form="regular-schedule-form"
+          disabled={isSubmitting || booked.isChecking}
+        >
+          {isSubmitting
+            ? 'Saving...'
+            : booked.isChecking
+              ? 'Checking Appointments...'
+              : 'Save Regular Schedule'}
         </Button>
         <Button size="lg" type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
           Cancel

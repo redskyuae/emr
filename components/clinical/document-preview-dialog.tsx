@@ -19,6 +19,8 @@ import { usePdfObjectUrl } from './use-pdf-object-url';
 
 /** The stored-file details every Visit and Patient document carries. */
 export type DocumentFile = {
+  /** Absent until the document is saved. */
+  id?: number;
   fileName: string;
   fileUrl: string;
   fileSize: number;

@@ -1,3 +1,4 @@
+import { CiGrid41, CiRead, CiViewList } from 'react-icons/ci';
 import { PiPlusLight, PiRepeatLight } from 'react-icons/pi';
 
 import type { Doctor } from '@/app/api/lib/modules/doctor/schemas/doctor-schema';
@@ -29,13 +30,16 @@ export function DoctorSchedulesToolbar({
     <div className="flex flex-wrap items-center gap-3">
       <TabsList className="w-full sm:w-fit">
         <TabsTrigger value="roster" className="px-3 sm:px-4">
+          <CiGrid41 aria-hidden="true" />
           Roster
         </TabsTrigger>
         <TabsTrigger value="month" className="px-3 sm:px-4">
+          <CiViewList aria-hidden="true" />
           Month list
         </TabsTrigger>
         {canPreview ? (
           <TabsTrigger value="preview" className="px-3 sm:px-4">
+            <CiRead aria-hidden="true" />
             Booking preview
           </TabsTrigger>
         ) : null}

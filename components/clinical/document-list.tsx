@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import { CiTrash } from 'react-icons/ci';
 
 import { Button } from '@/components/ui/button';
@@ -30,22 +29,31 @@ export function DocumentListSkeleton({ label }: { label: string }) {
 
 /**
  * Attached files, each with a small preview that opens the full one, and a Remove action when
- * `onRemove` is given.
+ * `onRemove` is given. The caller holds which one is open: in the URL for saved documents
+ * (`useDocumentParam`), in state for those not saved yet.
  */
 export function DocumentList<TDocument extends DocumentFile>({
   documents,
   onRemove,
+  previewed,
+  onPreview,
+  disabled = false,
 }: {
   documents: TDocument[];
+  previewed: TDocument | null;
+  onPreview: (document: TDocument | null) => void;
+  /** Holds back Remove, e.g. while the documents are being saved. */
+  disabled?: boolean;
   onRemove?: (document: TDocument) => void;
 }) {
-  const [previewed, setPreviewed] = useState<TDocument | null>(null);
-
   return (
     <>
       <ul className={GRID_CLASS_NAME}>
         {documents.map((document) => (
-          <li key={document.fileUrl} className="overflow-hidden rounded-lg border text-sm">
+          <li
+            key={document.id ?? document.fileUrl}
+            className="overflow-hidden rounded-lg border text-sm"
+          >
             <div className="bg-muted/40 relative h-28 overflow-hidden">
               <div aria-hidden className="size-full">
                 <DocumentThumbnail file={document} />
@@ -56,7 +64,7 @@ export function DocumentList<TDocument extends DocumentFile>({
                 title="Open preview"
                 aria-label={`Preview ${document.fileName}`}
                 className="hover:bg-foreground/5 focus-visible:ring-ring absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                onClick={() => setPreviewed(document)}
+                onClick={() => onPreview(document)}
               />
             </div>
             <div className="flex items-center gap-1 border-t p-2">
@@ -71,6 +79,7 @@ export function DocumentList<TDocument extends DocumentFile>({
                   type="button"
                   variant="ghost"
                   size="icon"
+                  disabled={disabled}
                   className="text-muted-foreground hover:text-destructive size-7 shrink-0"
                   aria-label={`Remove ${document.fileName}`}
                   onClick={() => onRemove(document)}
@@ -82,7 +91,7 @@ export function DocumentList<TDocument extends DocumentFile>({
           </li>
         ))}
       </ul>
-      <DocumentPreviewDialog file={previewed} onClose={() => setPreviewed(null)} />
+      <DocumentPreviewDialog file={previewed} onClose={() => onPreview(null)} />
     </>
   );
 }

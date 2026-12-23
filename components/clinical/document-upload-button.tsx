@@ -24,6 +24,7 @@ export function DocumentUploadButton({
   uploading,
   onUploaded,
   maxFiles = Infinity,
+  disabled = false,
 }: {
   label: string;
   upload: (file: File) => Promise<DocumentFile>;
@@ -31,6 +32,7 @@ export function DocumentUploadButton({
   onUploaded: (document: DocumentFile) => void | Promise<void>;
   /** How many more files the caller can take. */
   maxFiles?: number;
+  disabled?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -75,7 +77,7 @@ export function DocumentUploadButton({
         type="button"
         variant="outline"
         size="sm"
-        disabled={uploading || maxFiles <= 0}
+        disabled={disabled || uploading || maxFiles <= 0}
         onClick={() => inputRef.current?.click()}
       >
         {uploading ? (

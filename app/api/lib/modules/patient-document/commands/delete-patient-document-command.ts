@@ -26,8 +26,11 @@ export async function deletePatientDocumentCommand(
     return { success: false, errors: ['Document not found'], status: StatusCodes.NOT_FOUND };
   }
 
-  // The row is gone as far as the app is concerned; free the underlying blob too.
-  await deletePatientDocumentBlob(deleted.fileUrl);
+  // The same upload can be saved more than once, for example when a request is retried, so the
+  // file goes only with the last document that uses it.
+  if (!(await patientDocumentRepository.isFileInUse(deleted.fileUrl, tenantId))) {
+    await deletePatientDocumentBlob(deleted.fileUrl);
+  }
 
   return { success: true, data: deleted };
 }

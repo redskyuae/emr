@@ -1,10 +1,8 @@
 'use client';
 
-import { useState } from 'react';
 import { PiFilesDuotone } from 'react-icons/pi';
 import { toast } from 'sonner';
 
-import type { VisitDocument } from '@/app/api/lib/modules/visit-document/schemas/visit-document-schema';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
 import { useAddVisitDocument } from '@/app/queries/visits/useAddVisitDocument';
@@ -12,6 +10,7 @@ import { useVisitDocumentsQuery } from '@/app/queries/visits/useVisitDocuments';
 import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { DocumentList, DocumentListSkeleton } from '@/components/clinical/document-list';
+import { useDocumentParam } from '@/components/clinical/use-document-param';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { VisitDocumentUploadButton } from '../../_components/visit-document-upload';
 import { DeleteVisitDocumentDialog } from './_modals/delete-visit-document-dialog';
@@ -24,9 +23,10 @@ export function VisitDocumentsCard({ visitId, active }: { visitId: number; activ
   const { data: canDelete } = useHasPermission('visit-document:delete');
   const showUpload = active && canUpload;
   const showDelete = active && canDelete;
-  const [pendingDelete, setPendingDelete] = useState<VisitDocument | null>(null);
 
   const documents = documentsQuery.data ?? [];
+  const [previewed, setPreviewed] = useDocumentParam('document', documents);
+  const [pendingDelete, setPendingDelete] = useDocumentParam('removeDocument', documents);
 
   async function handleUploaded(
     metadata: Parameters<typeof addMutation.mutateAsync>[0]['request']
@@ -71,6 +71,8 @@ export function VisitDocumentsCard({ visitId, active }: { visitId: number; activ
             ) : (
               <DocumentList
                 documents={documents}
+                previewed={previewed}
+                onPreview={setPreviewed}
                 onRemove={showDelete ? setPendingDelete : undefined}
               />
             )}

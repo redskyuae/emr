@@ -30,6 +30,9 @@ export function PatientRegistrationImpl() {
   const { data: canCreate } = useHasPermission('patient:create');
   const analytics = usePatientFormAnalytics(canCreate ? 'register' : null);
 
+  // The request holds the documents as they were on Save, and the page leaves once it succeeds.
+  const documentsLocked = registerPatient.isPending || registerPatient.isSuccess;
+
   if (!canCreate) {
     return (
       <div className="space-y-4">
@@ -60,12 +63,14 @@ export function PatientRegistrationImpl() {
       documents={
         <PendingDocumentsCard
           documents={documents}
+          disabled={documentsLocked}
           description="Identity scans, insurance cards and earlier reports. Saved with the Patient."
           onRemove={(removed) =>
             setDocuments((current) => current.filter((item) => item.fileUrl !== removed.fileUrl))
           }
           uploadButton={
             <PatientDocumentUploadButton
+              disabled={documentsLocked}
               maxFiles={MAX_REGISTRATION_DOCUMENTS - documents.length}
               onUploaded={(document) => setDocuments((current) => [...current, document])}
             />

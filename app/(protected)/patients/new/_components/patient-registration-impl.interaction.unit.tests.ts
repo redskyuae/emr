@@ -9,7 +9,12 @@ import { EMPTY_PATIENT_FORM_VALUES } from '@/app/(protected)/patients/_utils/pat
 
 import { PatientRegistrationImpl } from './patient-registration-impl';
 
-const mocks = vi.hoisted(() => ({ register: vi.fn(), upload: vi.fn(), uploading: false }));
+const mocks = vi.hoisted(() => ({
+  register: vi.fn(),
+  upload: vi.fn(),
+  saving: false,
+  uploading: false,
+}));
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -17,7 +22,11 @@ vi.mock('@/app/queries/identity-access/useCurrentUser', () => ({
   useHasPermission: () => ({ data: true }),
 }));
 vi.mock('@/app/queries/patients/useRegisterPatient', () => ({
-  useRegisterPatient: () => ({ isPending: false, mutateAsync: mocks.register }),
+  useRegisterPatient: () => ({
+    isPending: mocks.saving,
+    isSuccess: false,
+    mutateAsync: mocks.register,
+  }),
 }));
 vi.mock('@/app/queries/patients/useUploadPatientDocument', () => ({
   useIsUploadingPatientDocument: () => mocks.uploading,
@@ -71,6 +80,7 @@ async function addDocument() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  mocks.saving = false;
   mocks.uploading = false;
 });
 
@@ -100,6 +110,18 @@ describe('Patient Registration documents', () => {
     await waitFor(() =>
       expect(mocks.register).toHaveBeenCalledWith(expect.objectContaining({ documents: [] }))
     );
+  });
+
+  it('should not let documents change while the Patient is being saved', async () => {
+    const { rerender } = render(createElement(PatientRegistrationImpl));
+    await addDocument();
+
+    mocks.saving = true;
+    rerender(createElement(PatientRegistrationImpl));
+
+    for (const name of ['Upload document', 'Remove insurance.pdf']) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true);
+    }
   });
 
   it('should hold back saving while a document uploads', () => {

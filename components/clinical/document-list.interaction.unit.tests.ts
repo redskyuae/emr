@@ -2,7 +2,7 @@
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DocumentList } from './document-list';
@@ -22,6 +22,15 @@ const image: DocumentFile = {
 };
 const tiff: DocumentFile = { ...image, fileName: 'scan.tiff', contentType: 'image/tiff' };
 
+function List(props: {
+  documents: DocumentFile[];
+  disabled?: boolean;
+  onRemove?: (document: DocumentFile) => void;
+}) {
+  const [previewed, onPreview] = useState<DocumentFile | null>(null);
+  return createElement(DocumentList<DocumentFile>, { ...props, previewed, onPreview });
+}
+
 const fetchMock = vi.fn();
 const createObjectURL = vi.fn(() => 'blob:preview');
 const revokeObjectURL = vi.fn();
@@ -38,7 +47,7 @@ afterEach(() => {
 });
 
 function preview(document: DocumentFile) {
-  render(createElement(DocumentList, { documents: [document] }));
+  render(createElement(List, { documents: [document] }));
   return userEvent.click(screen.getByRole('button', { name: `Preview ${document.fileName}` }));
 }
 
@@ -46,7 +55,7 @@ describe('Document list', () => {
   it('should show a small preview of images and PDFs without being asked', async () => {
     fetchMock.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) });
 
-    const { container } = render(createElement(DocumentList, { documents: [image, pdf] }));
+    const { container } = render(createElement(List, { documents: [image, pdf] }));
 
     expect(container.querySelector('img')?.getAttribute('src')).toBe(image.fileUrl);
     const frame = await screen.findByTitle('First page of referral.pdf');
@@ -57,7 +66,7 @@ describe('Document list', () => {
   it('should show a file icon when there is no small preview to draw', async () => {
     fetchMock.mockResolvedValue({ ok: false });
 
-    const { container } = render(createElement(DocumentList, { documents: [tiff, pdf] }));
+    const { container } = render(createElement(List, { documents: [tiff, pdf] }));
 
     await waitFor(() => expect(container.querySelectorAll('svg')).toHaveLength(2));
     expect(container.querySelector('img, iframe')).toBeNull();
@@ -102,11 +111,16 @@ describe('Document list', () => {
 
   it('should offer Remove only when the caller handles it', async () => {
     const onRemove = vi.fn();
-    const { rerender } = render(createElement(DocumentList, { documents: [pdf] }));
+    const { rerender } = render(createElement(List, { documents: [pdf] }));
     expect(screen.queryByRole('button', { name: 'Remove referral.pdf' })).toBeNull();
 
-    rerender(createElement(DocumentList, { documents: [pdf], onRemove }));
+    rerender(createElement(List, { documents: [pdf], onRemove }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove referral.pdf' }));
     expect(onRemove).toHaveBeenCalledWith(pdf);
+
+    rerender(createElement(List, { documents: [pdf], onRemove, disabled: true }));
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Remove referral.pdf' }).disabled
+    ).toBe(true);
   });
 });

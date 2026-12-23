@@ -1,10 +1,8 @@
 'use client';
 
-import { useState } from 'react';
 import { PiFilesDuotone } from 'react-icons/pi';
 import { toast } from 'sonner';
 
-import type { PatientDocument } from '@/app/api/lib/modules/patient-document/schemas/patient-document-schema';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useHasPermission } from '@/app/queries/identity-access/useCurrentUser';
 import { useAddPatientDocument } from '@/app/queries/patients/useAddPatientDocument';
@@ -13,6 +11,7 @@ import { EmptyState } from '@/components/app/empty-state';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { DocumentList, DocumentListSkeleton } from '@/components/clinical/document-list';
 import type { DocumentFile } from '@/components/clinical/document-preview-dialog';
+import { useDocumentParam } from '@/components/clinical/use-document-param';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
 import { DeletePatientDocumentDialog } from './_modals/delete-patient-document-dialog';
@@ -26,8 +25,9 @@ export function PatientDocumentsCard({ patientId }: { patientId: number }) {
   const addMutation = useAddPatientDocument();
   const documentsQuery = usePatientDocumentsQuery(patientId);
   const { data: canUpdate } = useHasPermission('patient:update');
-  const [pendingDelete, setPendingDelete] = useState<PatientDocument | null>(null);
   const documents = documentsQuery.data ?? [];
+  const [previewed, setPreviewed] = useDocumentParam('document', documents);
+  const [pendingDelete, setPendingDelete] = useDocumentParam('removeDocument', documents);
 
   async function handleUploaded(request: DocumentFile) {
     await addMutation.mutateAsync({ patientId, request });
@@ -64,6 +64,8 @@ export function PatientDocumentsCard({ patientId }: { patientId: number }) {
             ) : (
               <DocumentList
                 documents={documents}
+                previewed={previewed}
+                onPreview={setPreviewed}
                 onRemove={canUpdate ? setPendingDelete : undefined}
               />
             )}

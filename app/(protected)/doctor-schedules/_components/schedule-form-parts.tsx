@@ -163,13 +163,3 @@ export function ScheduleImpact({
     </>
   );
 }
-
-export function appointmentsNoteFor(canSeeAppointments: boolean, isError: boolean) {
-  if (!canSeeAppointments) {
-    return 'You cannot see Appointments, so Patients already booked on these dates are not listed.';
-  }
-
-  return isError
-    ? 'Booked Appointments could not be checked. Look at the list on the roster after saving.'
-    : null;
-}
