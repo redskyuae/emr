@@ -129,10 +129,11 @@ export function VisitBillingFields({
     };
     const last = lastSuggestedContext.current;
     lastSuggestedContext.current = context;
-    if (last?.visit === context.visit && chargeItemId) {
-      // Same Visit: only a refreshed Treatment price brings a new suggestion, and never over a
-      // Charge Item or amount that staff entered.
-      if (last.treatmentPrice === context.treatmentPrice || changedByStaff.current) return;
+    if (last?.visit === context.visit) {
+      // Same Visit: never replace a Charge Item or amount that staff entered, and replace an
+      // untouched suggestion only when the Treatment price was refreshed.
+      if (changedByStaff.current) return;
+      if (chargeItemId && last.treatmentPrice === context.treatmentPrice) return;
     }
     changedByStaff.current = false;
 

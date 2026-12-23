@@ -21,7 +21,7 @@ function codeText(cell: Cell): string {
   const format = cell.numFmt?.split(';')[0] ?? 'General';
   const isNumber = typeof (cell.result ?? cell.value) === 'number';
 
-  if (!isNumber || /^(General|@|#|[#,]*0(\.0+)?)$/i.test(format)) return text;
+  if (!isNumber || /^(General|@)$/i.test(format)) return text;
 
   const parts = format.match(/"[^"]*"|\\.|0|[-/ ]|./g) ?? [];
   const isLiteral = (part: string) => part.length > 1 || /[-/ ]/.test(part);

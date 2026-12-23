@@ -43,6 +43,9 @@ describe('readSpreadsheet', () => {
       [99213, '0', '99213'],
       [{ formula: '6*2', result: 12 }, '0000', '0012'],
       [12, '??/??', '#FORMAT!'],
+      [12, '0.00', '#FORMAT!'],
+      [12, '#,##0', '#FORMAT!'],
+      [12.5, '0', '#FORMAT!'],
       [{ error: '#N/A' }, undefined, '#N/A'],
     ];
     sheet.addRow(['Name', 'Code', 'Category', 'Price']);

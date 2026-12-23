@@ -81,6 +81,27 @@ describe('ImportChargeItemsDialog', () => {
     expect(screen.getByRole('button', { name: 'Import 1 Charge Item' })).toBeTruthy();
   });
 
+  it.each([
+    ['the second check fails', () => Response.json({ errors: ['Down'] }, { status: 500 })],
+    ['the second check finds nothing new', null],
+  ])('should number the refusal by spreadsheet row when %s', async (_case, secondCheck) => {
+    let refused = false;
+    openWithFile(['A', 'BAD', 'C'], (request) => {
+      if (!request.dryRun) {
+        refused = true;
+        return Response.json({ errors: ['Row 2: Problem with C'] }, { status: 400 });
+      }
+      if (refused && secondCheck) return secondCheck();
+      return checkedRows(request, (code) => (code === 'BAD' ? ['Problem with BAD'] : []));
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 Charge Items' }));
+
+    // The second row sent is the file's row 4.
+    expect(await screen.findByText('Row 4: Problem with C')).toBeTruthy();
+    expect(screen.queryByText(/Row 2:/)).toBeNull();
+  });
+
   it('should let staff reach every problem beyond the first 200 rows', async () => {
     const codes = Array.from({ length: 201 }, (_, index) => `C${index}`);
     openWithFile(codes, (request) =>

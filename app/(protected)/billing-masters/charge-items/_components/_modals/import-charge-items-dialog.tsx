@@ -115,13 +115,20 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
       );
       onClose();
     } catch (error) {
-      setErrors(await recheckRows(checked, error));
+      // The refusal numbers the rows that were sent; staff know them by their row in the file.
+      const refusal = getApiErrors(error).map((message) =>
+        message.replace(/^Row (\d+):/, (text, position) => {
+          const row = readyRows[Number(position) - 1];
+          return row ? `Row ${checked.fileRows[row.index].rowNumber}:` : text;
+        })
+      );
+      setErrors(await recheckRows(checked, refusal));
     }
   }
 
-  // Someone may have used a name or code since the check. The refusal numbers only the rows that were
-  // sent, so the whole file is checked again and the preview shows the problem on its own row.
-  async function recheckRows(file: CheckedFile, importError: unknown) {
+  // Someone may have used a name or code since the check, so the whole file is checked again and the
+  // preview shows each new problem on its own row. Without any, the refusal itself is shown.
+  async function recheckRows(file: CheckedFile, refusal: string[]) {
     try {
       const { data } = await importMutation.mutateAsync({
         dryRun: true,
@@ -132,9 +139,9 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
 
       return problems > problemRows.length
         ? ['Some rows are no longer ready. Their problems are listed first below.']
-        : getApiErrors(importError);
+        : refusal;
     } catch {
-      return getApiErrors(importError);
+      return refusal;
     }
   }
 

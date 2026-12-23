@@ -294,6 +294,18 @@ describe('Visit Billing', () => {
       expect(amount().value).toBe('300');
     });
 
+    it('should keep an amount entered before any Charge Item was suggested', async () => {
+      const user = userEvent.setup();
+      const props = { chargeItems: [], treatmentId: 7 };
+      const view = render(createElement(Form, props));
+      await user.click(screen.getByRole('button', { name: 'Change to PROC' }));
+      await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+      await user.type(amount(), '300');
+      view.rerender(createElement(Form, { ...props, treatmentChargeItem: steam }));
+
+      expect(amount().value).toBe('300');
+    });
+
     it('should suggest again when another Treatment is booked', async () => {
       const { user, refresh } = await openWithSuggestion();
       await user.clear(amount());
