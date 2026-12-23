@@ -70,16 +70,33 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
   const importing = importMutation.isPending && !checking;
 
   async function checkRows(fileRows: ChargeItemFileRow[]): Promise<ChargeItemImportRow[]> {
-    const { data } = await importMutation.mutateAsync({
-      dryRun: true,
-      rows: fileRows.map((row) => row.values),
-    });
+    // Rows with a cell the spreadsheet could not work out are never imported, so they are not sent:
+    // their name and code would make a good row further down look like a duplicate.
+    const sentRows = fileRows.flatMap((row, index) =>
+      row.cellErrors.length === 0 ? [{ index, values: row.values }] : []
+    );
+    const results = fileRows.map(({ values, cellErrors }, index): ChargeItemImportRow => ({
+      index,
+      name: typeof values.name === 'string' ? values.name : null,
+      code: typeof values.code === 'string' ? values.code : null,
+      errors: cellErrors,
+      category: null,
+      unitPrice: null,
+      treatmentCount: 0,
+    }));
 
-    // A cell the spreadsheet could not work out explains the row better than what the API makes of it.
-    return data.rows.map((row) => {
-      const { cellErrors } = fileRows[row.index];
-      return cellErrors.length > 0 ? { ...row, errors: cellErrors, treatmentCount: 0 } : row;
-    });
+    if (sentRows.length > 0) {
+      const { data } = await importMutation.mutateAsync({
+        dryRun: true,
+        rows: sentRows.map((row) => row.values),
+      });
+      for (const row of data.rows) {
+        const { index } = sentRows[row.index];
+        results[index] = { ...row, index };
+      }
+    }
+
+    return results;
   }
 
   async function checkFile(file: File | undefined) {

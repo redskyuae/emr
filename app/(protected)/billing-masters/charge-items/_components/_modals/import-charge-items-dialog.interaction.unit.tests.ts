@@ -120,6 +120,35 @@ describe('ImportChargeItemsDialog', () => {
     expect(requests[1].rows.map((row) => row.code)).toEqual(['A', 'B']);
   });
 
+  it('should not check rows with a spreadsheet error, so they cannot block a good row', async () => {
+    const requests = openWithFile(
+      [],
+      (request) =>
+        request.dryRun
+          ? checkedRows(request, (code) => (code === 'B' ? ['Problem with B'] : []))
+          : Response.json({ data: { rows: [], dryRun: false, created: 1, linkedTreatments: 0 } }),
+      ['Item A,A,Other,#REF!', 'Item A,A,Other,10', 'Item B,B,Other,10']
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 Charge Item' }));
+
+    expect(requests[0].rows.map((row) => row.code)).toEqual(['A', 'B']);
+    const fileRowOf = (problem: string) =>
+      screen.getByText(problem).closest('tr')?.cells[0].textContent;
+    expect(fileRowOf('Price shows #REF! in the file.')).toBe('2');
+    expect(fileRowOf('Problem with B')).toBe('4');
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].rows).toEqual([requests[0].rows[0]]);
+  });
+
+  it('should show the problems without a check when every row has a spreadsheet error', async () => {
+    const requests = openWithFile([], () => Response.json({}), ['Item C,C,Other,#DIV/0!']);
+
+    expect(await screen.findByText('Price shows #DIV/0! in the file.')).toBeTruthy();
+    expect(screen.getByText('Item C')).toBeTruthy();
+    expect(requests).toHaveLength(0);
+  });
+
   it('should let staff reach every problem beyond the first 200 rows', async () => {
     const codes = Array.from({ length: 201 }, (_, index) => `C${index}`);
     openWithFile(codes, (request) =>
