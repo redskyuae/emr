@@ -30,8 +30,10 @@ function valueText(value: CellValue): string {
 // cannot reproduce is reported as an error cell, never imported as another code.
 function codeText(code: number, numberFormat: string | undefined): string {
   const text = String(code);
-  const format = numberFormat?.split(';')[0] ?? 'General';
+  const [format, ...otherSections] = (numberFormat ?? 'General').split(';');
 
+  // The first section of a format is certain to apply only to numbers above zero.
+  if (code <= 0 && otherSections.length > 0) return '#FORMAT!';
   if (/^(General|@)$/i.test(format)) return text;
 
   const parts = format.match(/"[^"]*"|\\.|0|[-/ ]|./g) ?? [];
@@ -50,6 +52,26 @@ function codeText(code: number, numberFormat: string | undefined): string {
     .join('');
 }
 
+// A formula cell that holds text, and the empty text saved as its result.
+const EMPTY_TEXT_RESULT =
+  /(<c\b[^>]*\bt="str"[^>]*>\s*<f\b(?:[^>]*\/>|[^>]*>[^<]*<\/f>)\s*)<v\b(?:[^>]*\/>|[^>]*><\/v>)/g;
+
+// exceljs drops a result that is empty text, which then looks like a formula nobody worked out. A
+// space in its place is kept, and is as blank as empty text to the import.
+async function keepEmptyResults(workbook: ArrayBuffer): Promise<ArrayBuffer> {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(workbook);
+
+  await Promise.all(
+    zip.file(/^xl\/worksheets\/[^/]+\.xml$/).map(async (sheet) => {
+      const xml = await sheet.async('string');
+      zip.file(sheet.name, xml.replace(EMPTY_TEXT_RESULT, '$1<v> </v>'));
+    })
+  );
+
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
 /** The cells of a CSV file, or of the first sheet of an Excel workbook, as text. */
 export async function readSpreadsheet(file: File): Promise<string[][]> {
   if (!/\.xlsx$/i.test(file.name)) {
@@ -58,27 +80,17 @@ export async function readSpreadsheet(file: File): Promise<string[][]> {
 
   const { Workbook } = await import('exceljs');
   const workbook = new Workbook();
-  await workbook.xlsx.load(await file.arrayBuffer());
+  await workbook.xlsx.load(await keepEmptyResults(await file.arrayBuffer()));
   const table: string[][] = [];
 
   const sheet = workbook.worksheets[0];
-
-  // exceljs reads a formula that returns empty text and one without a stored result the same way.
-  // Excel stores results when it saves, so without any the file was most likely never calculated. If
-  // its formulas all return empty text, asking staff is still safer than a wrong Active or price.
-  let isCalculated = false;
-  sheet?.eachRow((row) =>
-    row.eachCell((cell) => {
-      isCalculated ||= isFormula(cell) && cellValue(cell) !== undefined;
-    })
-  );
 
   sheet?.eachRow({ includeEmpty: true }, (row) => {
     const cells: string[] = [];
     row.eachCell((cell, column) => {
       const value = cellValue(cell);
       cells[column - 1] =
-        isFormula(cell) && value === undefined && !isCalculated ? MISSING_RESULT : valueText(value);
+        isFormula(cell) && value === undefined ? MISSING_RESULT : valueText(value);
     });
     // Cells without a value are skipped above.
     table.push(Array.from(cells, (text) => text ?? ''));

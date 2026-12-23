@@ -1,4 +1,5 @@
 import { Workbook } from 'exceljs';
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 
 import { readSpreadsheet } from './read-spreadsheet';
@@ -31,34 +32,35 @@ describe('readSpreadsheet', () => {
     expect(table[2]).toEqual(['Oil massage', '250', '2026-07-01']);
   });
 
-  it('should read formulas that return false, zero or empty text', async () => {
+  it('should tell formulas that returned empty text from formulas without a result', async () => {
     const workbook = new Workbook();
     const sheet = workbook.addWorksheet('Prices');
-    sheet.addRow(['Name', 'Code', 'Category', 'Price', 'Active']);
+    sheet.addRow(['Name', 'Code', 'Price', 'Active', 'Description', 'Effective date', 'Category']);
     sheet.addRow([
       'Oil',
       { formula: '1-1', result: 0 },
-      { formula: '""', result: '' },
       { formula: '5-5', result: 0 },
       { formula: '1=2', result: false },
+      { formula: 'B9' },
+      { formula: 'C9' },
+      { formula: 'D9' },
     ]);
-    const file = new File([await workbook.xlsx.writeBuffer()], 'prices.xlsx');
+    // exceljs cannot write an empty result, so these are written the way Excel does. The last one is
+    // how other tools write a formula they did not work out.
+    const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+    const path = 'xl/worksheets/sheet1.xml';
+    const xml = await zip.file(path)!.async('string');
+    const saved = xml
+      .replace(/<c r="E2"[^>]*><f>B9<\/f><\/c>/, '<c r="E2" t="str"><f>B9</f><v></v></c>')
+      .replace(/<c r="F2"[^>]*><f>C9<\/f><\/c>/, '<c r="F2" s="0" t="str"><f>C9</f><v/></c>')
+      .replace(/<c r="G2"[^>]*><f>D9<\/f><\/c>/, '<c r="G2"><f>D9</f><v></v></c>');
+    expect(saved.match(/<v><\/v>|<v\/>/g)).toHaveLength(3);
+    zip.file(path, saved);
+    const file = new File([await zip.generateAsync({ type: 'arraybuffer' })], 'prices.xlsx');
 
     const [, row] = await readSpreadsheet(file);
 
-    expect(row).toEqual(['Oil', '0', '', '0', 'false']);
-  });
-
-  it('should mark formulas in a file that was never calculated', async () => {
-    const workbook = new Workbook();
-    const sheet = workbook.addWorksheet('Prices');
-    sheet.addRow(['Name', 'Code', 'Category', 'Price', 'Active']);
-    sheet.addRow(['Oil', { formula: 'A9' }, 'Other', 20, { formula: '1=2' }]);
-    const file = new File([await workbook.xlsx.writeBuffer()], 'prices.xlsx');
-
-    const [, row] = await readSpreadsheet(file);
-
-    expect(row).toEqual(['Oil', '#FORMULA!', 'Other', '20', '#FORMULA!']);
+    expect(row.map((text) => text.trim())).toEqual(['Oil', '0', '0', 'false', '', '', '#FORMULA!']);
   });
 
   it('should keep codes as Excel shows them and pass on error cells', async () => {
@@ -76,6 +78,10 @@ describe('readSpreadsheet', () => {
       [12, '0.00', '#FORMAT!'],
       [12, '#,##0', '#FORMAT!'],
       [12.5, '0', '#FORMAT!'],
+      [12, '0;0;"00000"', '12'],
+      [0, '0;0;"00000"', '#FORMAT!'],
+      [-5, 'General;"X"', '#FORMAT!'],
+      [0, '0000', '0000'],
       [{ error: '#N/A' }, undefined, '#N/A'],
     ];
     sheet.addRow(['Name', 'Code', 'Category', 'Price']);
