@@ -1,15 +1,30 @@
-import { hasDoctorRole } from '@/app/lib/auth-route-guards';
+import { hasDoctorRole, isTenantAdmin } from '@/app/lib/auth-route-guards';
 import { doctorRepository } from '../doctor/repository/doctor-repository';
+import { tenantRepository } from '../tenant/repository/tenant-repository';
 import { userRoleRepository } from '../user-role/repository/user-role-repository';
 import { appointmentRepository } from './repository/appointment-repository';
 import type { Appointment } from './schemas/appointment-schema';
 
 /**
  * Which Appointments a user may read: a user with the Doctor Role only those of the Doctor linked
- * to them (`doctorId` is null, and so there are none, when no Doctor is); anyone else every one.
+ * to them (`doctorId` is null, and so there are none, when no Doctor is); anyone else, and a
+ * Tenant Admin who is also a Doctor, every one.
  */
 export type AppointmentDoctorScope =
   { restricted: false } | { restricted: true; doctorId: number | null };
+
+/** Whether the user has Tenant Admin authority, and so every option on every Appointment. */
+export async function hasAppointmentAdminAuthority(
+  userId: string,
+  tenantId: string
+): Promise<boolean> {
+  const [roles, membership] = await Promise.all([
+    userRoleRepository.getAssignedRolesByUser(userId, tenantId),
+    tenantRepository.findTenantMembership(tenantId, userId),
+  ]);
+
+  return membership ? isTenantAdmin({ roles, membership }) : false;
+}
 
 export async function resolveAppointmentDoctorScope(
   userId: string,
@@ -18,6 +33,7 @@ export async function resolveAppointmentDoctorScope(
   const roles = await userRoleRepository.getAssignedRolesByUser(userId, tenantId);
 
   if (!hasDoctorRole(roles)) return { restricted: false };
+  if (await hasAppointmentAdminAuthority(userId, tenantId)) return { restricted: false };
 
   const doctor = await doctorRepository.findByUserId(tenantId, userId);
 

@@ -8,6 +8,7 @@ import { useDebouncedValue } from '@tanstack/react-pacer';
 import { CiCalendar, CiCalendarDate, CiCircleAlert, CiViewColumn } from 'react-icons/ci';
 import { PiArrowsClockwiseLight, PiPlusLight } from 'react-icons/pi';
 
+import { isTenantAdmin } from '@/app/lib/auth-route-guards';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useAppointmentStatusesQuery } from '@/app/queries/appointment-masters/statuses/useAppointmentStatuses';
 import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
@@ -28,7 +29,7 @@ import {
   todayDisplayDate,
   tomorrowDisplayDate,
 } from '../_utils/appointment-date';
-import { canSetAppointmentTreatment } from '../_utils/appointment-treatment';
+import { canSetAppointmentTreatment, type TreatmentEditor } from '../_utils/appointment-treatment';
 import { getPaginationCorrection } from '../_utils/appointment-pagination';
 import { AppointmentDaySection } from './appointment-day-section';
 import { AppointmentsTabToolbar } from './appointments-tab-toolbar';
@@ -68,7 +69,7 @@ export function AppointmentsPageImpl() {
   );
   const [appointmentParam, setAppointmentParam] = useQueryState('appointment');
   const [cancelParam, setCancelParam] = useQueryState('cancel');
-  // The Appointment whose Treatment its Doctor is adding or changing.
+  // The Appointment whose Treatment is being added or changed.
   const [treatmentParam, setTreatmentParam] = useQueryState('treatment');
   // `therapist-day` while the Therapist Day Schedule download is open (ADR 0010).
   const [exportParam, setExportParam] = useQueryState('export');
@@ -83,9 +84,13 @@ export function AppointmentsPageImpl() {
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
     : undefined;
-  // The Doctor linked to the user, if any, who may set the Treatment of their own Appointments.
+  // A Tenant Admin has every option on every Appointment, even when they are also a Doctor.
+  const isAdmin = currentUser ? isTenantAdmin(currentUser) : false;
   const linkedDoctor = currentUser?.user.doctorProfile;
-  const linkedDoctorId = linkedDoctor?.isActive ? linkedDoctor.id : null;
+  const treatmentEditor: TreatmentEditor = {
+    isAdmin,
+    doctorId: linkedDoctor?.isActive ? linkedDoctor.id : null,
+  };
   const openTreatment =
     currentUser?.permissions.includes('patient-treatment-plan:assign') &&
     currentUser.permissions.includes('treatment:read')
@@ -98,8 +103,9 @@ export function AppointmentsPageImpl() {
   // A Doctor sees only their own Appointments, as the API enforces, so there is no Doctor filter
   // for them; the lists wait for the Current User rather than showing the wrong filter first.
   const { data: doctorScope } = useDoctorScope();
-  const isDoctor = doctorScope?.isDoctor ?? false;
-  const ownDoctorId = doctorScope?.isDoctor ? (doctorScope.doctorId ?? undefined) : undefined;
+  const isDoctor = !isAdmin && (doctorScope?.isDoctor ?? false);
+  const ownDoctorId =
+    !isAdmin && doctorScope?.isDoctor ? (doctorScope.doctorId ?? undefined) : undefined;
   const isUnlinkedDoctor = isDoctor && ownDoctorId === undefined;
   const canList = doctorScope !== undefined && !isUnlinkedDoctor;
 
@@ -386,7 +392,7 @@ export function AppointmentsPageImpl() {
               onPageChange={(page) => void setTodayPage(page)}
               onOpen={openDetails}
               onSetTreatment={openTreatment}
-              ownDoctorId={linkedDoctorId}
+              treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
             />
@@ -448,7 +454,7 @@ export function AppointmentsPageImpl() {
               onPageChange={(page) => void setUpcomingPage(page)}
               onOpen={openDetails}
               onSetTreatment={openTreatment}
-              ownDoctorId={linkedDoctorId}
+              treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
             />
@@ -516,7 +522,7 @@ export function AppointmentsPageImpl() {
 
       <AppointmentDetailSheet
         appointmentId={selectedAppointmentId}
-        ownDoctorId={linkedDoctorId}
+        treatmentEditor={treatmentEditor}
         onSetTreatment={openTreatment}
         showTherapistNotes={activeView === 'therapist-day'}
         onClose={() => void setAppointmentParam(null)}
@@ -528,7 +534,7 @@ export function AppointmentsPageImpl() {
           onClose={() => void setExportParam(null)}
         />
       ) : null}
-      {treatmentAppointment && canSetAppointmentTreatment(treatmentAppointment, linkedDoctorId) ? (
+      {treatmentAppointment && canSetAppointmentTreatment(treatmentAppointment, treatmentEditor) ? (
         <SetTreatmentDialog
           key={treatmentAppointment.id}
           appointment={treatmentAppointment}

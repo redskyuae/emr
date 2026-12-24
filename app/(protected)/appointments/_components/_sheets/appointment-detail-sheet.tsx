@@ -21,7 +21,11 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toDisplayDate } from '../../_utils/appointment-date';
-import { canSetAppointmentTreatment, setTreatmentLabel } from '../../_utils/appointment-treatment';
+import {
+  canSetAppointmentTreatment,
+  setTreatmentLabel,
+  type TreatmentEditor,
+} from '../../_utils/appointment-treatment';
 import { DetailField } from '../detail-field';
 import { TherapistNotesField, TherapistNotesFieldSkeleton } from '../therapist-notes-field';
 
@@ -54,14 +58,14 @@ function AppointmentDetailSkeleton({ showTherapistNotes }: { showTherapistNotes:
 
 export function AppointmentDetailSheet({
   appointmentId,
-  ownDoctorId,
+  treatmentEditor,
   showTherapistNotes,
   onSetTreatment,
   onClose,
 }: {
   appointmentId: number | null;
-  /** The Doctor linked to the user, who sets the Treatment of their own Appointments only. */
-  ownDoctorId: number | null;
+  /** Decides, with the Appointment, whether its Treatment can be set. */
+  treatmentEditor: TreatmentEditor;
   /** Omitted without the Permissions to assign a Treatment. */
   onSetTreatment?: (appointment: Appointment) => void;
   showTherapistNotes: boolean;
@@ -157,7 +161,7 @@ export function AppointmentDetailSheet({
 
                 <DetailField label="Remarks" value={appointment.remarks} />
 
-                {onSetTreatment && canSetAppointmentTreatment(appointment, ownDoctorId) ? (
+                {onSetTreatment && canSetAppointmentTreatment(appointment, treatmentEditor) ? (
                   <Button
                     type="button"
                     variant="outline"

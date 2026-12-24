@@ -2151,6 +2151,19 @@ describe('Appointment repository setAppointmentTreatment', () => {
     expect(await activeReservations(fixtures.tenantId)).toEqual([]);
   });
 
+  it('should let a change without a Doctor, a Tenant Admin, through', async () => {
+    const fixtures = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+
+    expect(
+      await appointmentRepository.setAppointmentTreatment({
+        ...treatmentChange(fixtures, booked.id, fixtures.treatmentId),
+        doctorId: undefined,
+        bookingPath: 'CONSULTATION',
+      })
+    ).toMatchObject({ success: true, data: { treatment: { id: fixtures.treatmentId } } });
+  });
+
   it('should move a Procedure to a new Plan and stop the unused one it replaces', async () => {
     const fixtures = await createFixtures();
     const oldPlan = await createExistingPlan(fixtures);

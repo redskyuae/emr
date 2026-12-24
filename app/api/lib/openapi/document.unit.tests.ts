@@ -610,7 +610,7 @@ describe('OpenAPI Appointment Treatment contract', () => {
       expect.arrayContaining(['200', '400', '401', '403', '404', '409', '500'])
     );
     expect(JSON.stringify(operation.responses['403'])).toContain(
-      'Only the Doctor of this Appointment can change its Treatment.'
+      'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.'
     );
     expect(openApiDocument.components.schemas.SetAppointmentTreatmentRequest.required).toEqual([
       'treatmentId',

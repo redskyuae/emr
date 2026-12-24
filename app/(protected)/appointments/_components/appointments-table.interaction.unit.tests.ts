@@ -58,7 +58,7 @@ async function openActions(overrides: Partial<ComponentProps<typeof Appointments
       onPageChange: () => {},
       onOpen: () => {},
       onCancel: () => {},
-      ownDoctorId: null,
+      treatmentEditor: { isAdmin: false, doctorId: null },
       canReschedule: true,
       ...overrides,
     })
@@ -136,7 +136,7 @@ describe('Appointment list columns', () => {
 describe('Appointment list Treatment action', () => {
   it("should let the Appointment's Doctor add a Treatment", async () => {
     const onSetTreatment = vi.fn();
-    await openActions({ onSetTreatment, ownDoctorId: 11 });
+    await openActions({ onSetTreatment, treatmentEditor: { isAdmin: false, doctorId: 11 } });
 
     await userEvent.click(screen.getByRole('menuitem', { name: 'Add Treatment' }));
 
@@ -146,7 +146,7 @@ describe('Appointment list Treatment action', () => {
   it('should offer to change the Treatment the receptionist chose', async () => {
     const treatment = { id: 9, code: 'ABH', name: 'Abhyanga' };
     await openActions({
-      ownDoctorId: 11,
+      treatmentEditor: { isAdmin: false, doctorId: 11 },
       onSetTreatment: () => {},
       appointments: [{ ...appointment, treatment }],
     });
@@ -154,10 +154,32 @@ describe('Appointment list Treatment action', () => {
     expect(screen.getByRole('menuitem', { name: 'Change Treatment' })).toBeTruthy();
   });
 
+  it('should give a Tenant Admin every action on any Appointment', async () => {
+    await openActions({
+      onSetTreatment: () => {},
+      treatmentEditor: { isAdmin: true, doctorId: null },
+    });
+
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'View Details',
+      'Add Treatment',
+      'Reschedule',
+      'Cancel Appointment',
+      'Open Patient',
+      'Create Visit',
+    ]);
+  });
+
   it.each([
-    ['another Doctor', { ownDoctorId: 12, onSetTreatment: () => {} }],
-    ['a user who is not a Doctor', { ownDoctorId: null, onSetTreatment: () => {} }],
-    ['a Doctor without the Permissions', { ownDoctorId: 11 }],
+    [
+      'another Doctor',
+      { treatmentEditor: { isAdmin: false, doctorId: 12 }, onSetTreatment: () => {} },
+    ],
+    [
+      'a user who is not a Doctor',
+      { treatmentEditor: { isAdmin: false, doctorId: null }, onSetTreatment: () => {} },
+    ],
+    ['a Doctor without the Permissions', { treatmentEditor: { isAdmin: false, doctorId: 11 } }],
   ])('should hide it from %s', async (_who, overrides) => {
     await openActions(overrides);
 

@@ -1,18 +1,24 @@
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 
+/** Who the user is when it comes to setting a Treatment. */
+export type TreatmentEditor = {
+  isAdmin: boolean;
+  /** The active Doctor linked to the user, if any. */
+  doctorId: number | null;
+};
+
 /**
- * Whether this Doctor may add or change the Appointment's Treatment: it is booked with them and
- * the Patient has not checked in yet. The API enforces the same rule.
+ * Whether the user may add or change the Appointment's Treatment: they are its Doctor or a Tenant
+ * Admin, and the Patient has not checked in yet. The API enforces the same rule.
  */
 export function canSetAppointmentTreatment(
   appointment: Pick<Appointment, 'doctor' | 'appointmentStatus'>,
-  ownDoctorId: number | null
+  { isAdmin, doctorId }: TreatmentEditor
 ) {
   const { category } = appointment.appointmentStatus;
 
   return (
-    ownDoctorId !== null &&
-    appointment.doctor?.id === ownDoctorId &&
+    (isAdmin || (doctorId !== null && appointment.doctor?.id === doctorId)) &&
     (category === 'scheduled' || category === 'confirmed')
   );
 }

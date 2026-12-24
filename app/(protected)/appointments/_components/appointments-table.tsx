@@ -22,7 +22,11 @@ import {
 import { cn } from '@/lib/utils';
 import { canCancelAppointment } from '../_utils/appointment-cancellation';
 import { appointmentStatusVariant } from '../_utils/appointment-status';
-import { canSetAppointmentTreatment, setTreatmentLabel } from '../_utils/appointment-treatment';
+import {
+  canSetAppointmentTreatment,
+  setTreatmentLabel,
+  type TreatmentEditor,
+} from '../_utils/appointment-treatment';
 import { appointmentTypeLabel } from '../_utils/appointment-type-label';
 
 function formatSlotRange(appointment: Appointment) {
@@ -55,7 +59,7 @@ export function AppointmentsTable({
   onOpen,
   onCancel,
   onSetTreatment,
-  ownDoctorId,
+  treatmentEditor,
   canReschedule,
   label = 'Appointments',
 }: {
@@ -70,8 +74,8 @@ export function AppointmentsTable({
   onOpen: (appointment: Appointment) => void;
   /** Omitted without the Permissions to assign a Treatment, which hides Add / Change Treatment. */
   onSetTreatment?: (appointment: Appointment) => void;
-  /** The Doctor linked to the user, who sets the Treatment of their own Appointments only. */
-  ownDoctorId: number | null;
+  /** Decides, with the Appointment, whether its Treatment can be set. */
+  treatmentEditor: TreatmentEditor;
   /** Omitted without `appointment:cancel`, which hides Cancel Appointment. */
   onCancel?: (appointment: Appointment) => void;
   /** The user holds `appointment:reschedule`; without it Reschedule is hidden. */
@@ -164,7 +168,8 @@ export function AppointmentsTable({
                           <PiEyeLight className="size-4" />
                           View Details
                         </DropdownMenuItem>
-                        {onSetTreatment && canSetAppointmentTreatment(appointment, ownDoctorId) ? (
+                        {onSetTreatment &&
+                        canSetAppointmentTreatment(appointment, treatmentEditor) ? (
                           <DropdownMenuItem onSelect={() => onSetTreatment(appointment)}>
                             <PiSparkleLight className="size-4" />
                             {setTreatmentLabel(appointment)}

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { doctorRepository } from '../doctor/repository/doctor-repository';
+import { tenantRepository } from '../tenant/repository/tenant-repository';
 import { userRoleRepository } from '../user-role/repository/user-role-repository';
 import {
   isAppointmentInDoctorScope,
@@ -10,6 +11,9 @@ import { appointmentRepository } from './repository/appointment-repository';
 
 vi.mock('../doctor/repository/doctor-repository', () => ({
   doctorRepository: { findByUserId: vi.fn() },
+}));
+vi.mock('../tenant/repository/tenant-repository', () => ({
+  tenantRepository: { findTenantMembership: vi.fn() },
 }));
 vi.mock('../user-role/repository/user-role-repository', () => ({
   userRoleRepository: { getAssignedRolesByUser: vi.fn() },
@@ -25,6 +29,7 @@ const ownAppointment = { id: 5, doctor: { id: 11, name: 'Dr Kumar' } };
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(tenantRepository.findTenantMembership).mockResolvedValue({ role: 'member' } as never);
 });
 
 describe('resolveAppointmentDoctorScope', () => {
@@ -46,6 +51,19 @@ describe('resolveAppointmentDoctorScope', () => {
       doctorId: 11,
     });
     expect(doctors.findByUserId).toHaveBeenCalledWith('tenant-1', 'user-1');
+  });
+
+  it.each([
+    ['the Tenant Owner', 'owner', ['DOCTOR']],
+    ['a user with the Tenant Admin Role', 'member', ['DOCTOR', 'TENANT_ADMIN']],
+  ])('should not restrict %s who is also a Doctor', async (_who, role, codes) => {
+    vi.mocked(tenantRepository.findTenantMembership).mockResolvedValue({ role } as never);
+    userRoles.getAssignedRolesByUser.mockResolvedValue(codes.map((code) => ({ code })) as never);
+
+    expect(await resolveAppointmentDoctorScope('user-1', 'tenant-1')).toEqual({
+      restricted: false,
+    });
+    expect(doctors.findByUserId).not.toHaveBeenCalled();
   });
 
   it('should leave a user with the Doctor Role and no linked Doctor without Appointments', async () => {

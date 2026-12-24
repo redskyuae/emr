@@ -5,6 +5,7 @@ import { doctorRepository } from '../../doctor/repository/doctor-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { therapistRepository } from '../../therapist/repository/therapist-repository';
 import { treatmentRepository } from '../../treatment/repository/treatment-repository';
+import { hasAppointmentAdminAuthority } from '../appointment-doctor-scope';
 import { appointmentRepository } from '../repository/appointment-repository';
 import { validateSetAppointmentTreatment } from './set-appointment-treatment-validator';
 
@@ -20,6 +21,7 @@ vi.mock('../../therapist/repository/therapist-repository', () => ({
 vi.mock('../../treatment/repository/treatment-repository', () => ({
   treatmentRepository: { getTreatmentById: vi.fn(), getTreatmentSessionById: vi.fn() },
 }));
+vi.mock('../appointment-doctor-scope', () => ({ hasAppointmentAdminAuthority: vi.fn() }));
 vi.mock('../repository/appointment-repository', () => ({
   appointmentRepository: { getAppointmentById: vi.fn() },
 }));
@@ -62,6 +64,7 @@ function validate(payload: unknown = { treatmentId: 41 }) {
 describe('validateSetAppointmentTreatment', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(hasAppointmentAdminAuthority).mockResolvedValue(false);
     appointments.getAppointmentById.mockResolvedValue(consultation as never);
     doctors.findByUserId.mockResolvedValue({ id: 3, isActive: true } as never);
     treatments.getTreatmentById.mockResolvedValue(shirodhara as never);
@@ -96,9 +99,24 @@ describe('validateSetAppointmentTreatment', () => {
     expect(await validate()).toEqual({
       success: false,
       status: StatusCodes.FORBIDDEN,
-      errors: ['Only the Doctor of this Appointment can change its Treatment.'],
+      errors: ['Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.'],
     });
     expect(treatments.getTreatmentById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another Doctor's Appointment", consultation],
+    ['an Appointment without a Doctor', { ...consultation, doctor: null }],
+  ])('should let a Tenant Admin who is not a Doctor change %s', async (_which, appointment) => {
+    vi.mocked(hasAppointmentAdminAuthority).mockResolvedValue(true);
+    doctors.findByUserId.mockResolvedValue(undefined);
+    appointments.getAppointmentById.mockResolvedValue(appointment as never);
+
+    expect(await validate()).toEqual({
+      success: true,
+      data: { ...base, doctorId: undefined, bookingPath: 'CONSULTATION' },
+    });
+    expect(hasAppointmentAdminAuthority).toHaveBeenCalledWith('user-1', 'tenant-1');
   });
 
   it('should refuse an Appointment that is already checked in', async () => {

@@ -1744,7 +1744,7 @@ async function cancelAppointment(
 }
 
 /**
- * Sets the Treatment of a Doctor's own Appointment. A Consultation only records it. A Procedure
+ * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only records it. A Procedure
  * delivers a Session, so its reservation moves to the new Treatment's Plan: the given Session of
  * a current Plan, or the first of a new one. The Plan it replaces is stopped when nothing else
  * uses it. The booked time, Room and Therapist do not change.
@@ -1782,7 +1782,9 @@ async function setAppointmentTreatment(
     if (!current || current.bookingPath !== data.bookingPath) {
       return { success: false, outcome: 'not-found' };
     }
-    if (current.doctorId !== data.doctorId) return { success: false, outcome: 'not-own' };
+    if (data.doctorId !== undefined && current.doctorId !== data.doctorId) {
+      return { success: false, outcome: 'not-own' };
+    }
     if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
       return { success: false, outcome: 'ineligible' };
     }

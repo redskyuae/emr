@@ -6468,7 +6468,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'List Appointments',
         description:
-          "Lists Appointments in the active Tenant. Use fromDate for an inclusive future schedule. With no slotDate, fromDate, or patientId filter, the list defaults to today's schedule in the Tenant Time Zone and is ordered by earliest reserved DoctorSlot; Patient-specific history suppresses that default. A user with the Doctor Role gets only the Appointments of the Doctor linked to them, whatever doctorId is asked for (another doctorId, or no linked Doctor, returns an empty list).",
+          "Lists Appointments in the active Tenant. Use fromDate for an inclusive future schedule. With no slotDate, fromDate, or patientId filter, the list defaults to today's schedule in the Tenant Time Zone and is ordered by earliest reserved DoctorSlot; Patient-specific history suppresses that default. A user with the Doctor Role, unless also a Tenant Admin, gets only the Appointments of the Doctor linked to them, whatever doctorId is asked for (another doctorId, or no linked Doctor, returns an empty list).",
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6705,7 +6705,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Download an Appointment schedule',
         description:
-          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied. A user with the Doctor Role gets only the Appointments of the Doctor linked to them. Requires `appointment:export`.',
+          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied. A user with the Doctor Role, unless also a Tenant Admin, gets only the Appointments of the Doctor linked to them. Requires `appointment:export`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6809,7 +6809,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Download a Therapist Day Schedule',
         description:
-          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. A user with the Doctor Role gets only the Appointments of the Doctor linked to them. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
+          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. A user with the Doctor Role, unless also a Tenant Admin, gets only the Appointments of the Doctor linked to them. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6977,7 +6977,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Look up an Appointment by Booking Number',
         description:
-          'Resolves one Appointment in the active Tenant from its human-facing Booking Number, compared case-insensitively. Intended for the Visit Check-in desk, which reads the Booking Number off the Patient rather than an internal identifier. For a user with the Doctor Role, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found.',
+          'Resolves one Appointment in the active Tenant from its human-facing Booking Number, compared case-insensitively. Intended for the Visit Check-in desk, which reads the Booking Number off the Patient rather than an internal identifier. For a user with the Doctor Role who is not a Tenant Admin, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -10365,7 +10365,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Get Appointment',
         description:
-          'Returns one Appointment in the active Tenant with its embedded Patient, Doctor, AppointmentMode, AppointmentType, AppointmentReason, AppointmentStatus, cancellation history, and reserved slots. Backs the Appointment detail Sheet that Booking entries on the Patient Timeline deep-link into. For a user with the Doctor Role, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found. The tenantId is resolved from the active authenticated Session.',
+          'Returns one Appointment in the active Tenant with its embedded Patient, Doctor, AppointmentMode, AppointmentType, AppointmentReason, AppointmentStatus, cancellation history, and reserved slots. Backs the Appointment detail Sheet that Booking entries on the Patient Timeline deep-link into. For a user with the Doctor Role who is not a Tenant Admin, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found. The tenantId is resolved from the active authenticated Session.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         responses: {
@@ -10497,7 +10497,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Set Appointment Treatment',
         description:
-          "Adds a Treatment to a Scheduled or Confirmed Appointment in the active Tenant, or replaces the one it has. Only the Doctor the Appointment is booked with may do so, whatever other Permissions the user holds. A Consultation only records the Treatment. A Procedure keeps its date, time, Room and Therapist, and books the next free Session of the Patient's current Patient Treatment Plan for the Treatment, or the first Session of a new Plan; the Plan it replaces is stopped when nothing else in it was started, completed or booked. tenantId and the Doctor are resolved from the authenticated Session, never from the request. Requires `appointment:read` and `patient-treatment-plan:assign`.",
+          "Adds a Treatment to a Scheduled or Confirmed Appointment in the active Tenant, or replaces the one it has. Only the Doctor the Appointment is booked with, or a Tenant Admin, may do so. A Consultation only records the Treatment. A Procedure keeps its date, time, Room and Therapist, and books the next free Session of the Patient's current Patient Treatment Plan for the Treatment, or the first Session of a new Plan; the Plan it replaces is stopped when nothing else in it was started, completed or booked. tenantId and the Doctor are resolved from the authenticated Session, never from the request. Requires `appointment:read` and `patient-treatment-plan:assign`.",
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: {
@@ -10560,7 +10560,7 @@ export const openApiDocument = {
           '401': responseRef('Unauthorized'),
           '403': {
             description:
-              'No active Tenant, the user lacks `appointment:read` or `patient-treatment-plan:assign`, or the user is not the Doctor of the Appointment.',
+              'No active Tenant, the user lacks `appointment:read` or `patient-treatment-plan:assign`, or the user is neither the Doctor of the Appointment nor a Tenant Admin.',
             content: {
               'application/json': {
                 schema: schemaRef('ForbiddenError'),
@@ -10572,8 +10572,11 @@ export const openApiDocument = {
                   anotherDoctor: {
                     summary: "Another Doctor's Appointment",
                     value: {
-                      message: 'Only the Doctor of this Appointment can change its Treatment.',
-                      errors: ['Only the Doctor of this Appointment can change its Treatment.'],
+                      message:
+                        'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.',
+                      errors: [
+                        'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.',
+                      ],
                     },
                   },
                 },

@@ -400,8 +400,11 @@ export type SetAppointmentTreatmentInput = z.infer<typeof setAppointmentTreatmen
 export type ValidatedSetAppointmentTreatmentData = {
   id: number;
   tenantId: string;
-  /** The Doctor making the change, who must still be the Appointment's own when it is written. */
-  doctorId: number;
+  /**
+   * The Doctor making the change, who must still be the Appointment's own when it is written;
+   * absent for a Tenant Admin, who may change any Appointment.
+   */
+  doctorId?: number;
   treatmentId: number;
   bookingPath: BookingPath;
   totalSessions?: number;

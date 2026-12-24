@@ -6,6 +6,7 @@ import { doctorRepository } from '../../doctor/repository/doctor-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { therapistRepository } from '../../therapist/repository/therapist-repository';
 import { treatmentRepository } from '../../treatment/repository/treatment-repository';
+import { hasAppointmentAdminAuthority } from '../appointment-doctor-scope';
 import { appointmentRepository } from '../repository/appointment-repository';
 import {
   appointmentIdSchema,
@@ -16,7 +17,7 @@ import {
 import { validateTreatmentBooking } from './treatment-booking-rules';
 
 export const NOT_OWN_APPOINTMENT_ERROR =
-  'Only the Doctor of this Appointment can change its Treatment.';
+  'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.';
 export const TREATMENT_NOT_CHANGEABLE_ERROR =
   'Only Scheduled or Confirmed Appointments can have their Treatment changed.';
 
@@ -25,7 +26,7 @@ function conflict(error: string): ValidationResult<never> {
 }
 
 /**
- * Checks the signed-in user is the Doctor of the Appointment and the Treatment can be booked on
+ * Checks the signed-in user is the Doctor of the Appointment, or a Tenant Admin, and the Treatment can be booked on
  * it. A Procedure also needs a Session to deliver: the next free one of a current Plan of the
  * Treatment when the Patient has one, or else the first of a new Plan.
  */
@@ -51,9 +52,10 @@ export async function validateSetAppointmentTreatment(
 
   const validTenantId = tenantIdResult.data;
   const { treatmentId, totalSessions } = payloadResult.data;
-  const [appointment, doctor] = await Promise.all([
+  const [appointment, doctor, isAdmin] = await Promise.all([
     appointmentRepository.getAppointmentById(idResult.data, validTenantId),
     doctorRepository.findByUserId(validTenantId, userId),
+    hasAppointmentAdminAuthority(userId, validTenantId),
   ]);
 
   if (!appointment) {
@@ -64,7 +66,7 @@ export async function validateSetAppointmentTreatment(
     };
   }
 
-  if (!doctor?.isActive || appointment.doctor?.id !== doctor.id) {
+  if (!isAdmin && (!doctor?.isActive || appointment.doctor?.id !== doctor.id)) {
     return { success: false, status: StatusCodes.FORBIDDEN, errors: [NOT_OWN_APPOINTMENT_ERROR] };
   }
 
@@ -87,7 +89,7 @@ export async function validateSetAppointmentTreatment(
 
   const data = {
     treatmentId,
-    doctorId: doctor.id,
+    doctorId: isAdmin ? undefined : doctor?.id,
     id: idResult.data,
     tenantId: validTenantId,
     bookingPath: appointment.bookingPath,

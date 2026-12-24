@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { TreatmentEditor } from '../_utils/appointment-treatment';
 import { AppointmentsTable, AppointmentsTableSkeleton } from './appointments-table';
 
 const EMPTY_COPY = {
@@ -46,7 +47,7 @@ type AppointmentDaySectionProps = {
   onOpen: (appointment: Appointment) => void;
   /** Omitted without the Permissions to assign a Treatment. */
   onSetTreatment?: (appointment: Appointment) => void;
-  ownDoctorId: number | null;
+  treatmentEditor: TreatmentEditor;
   /** Omitted without `appointment:cancel`. */
   onCancel?: (appointment: Appointment) => void;
   canReschedule: boolean;
@@ -70,7 +71,7 @@ export function AppointmentDaySection({
   onPageChange,
   onOpen,
   onSetTreatment,
-  ownDoctorId,
+  treatmentEditor,
   onCancel,
   canReschedule,
 }: AppointmentDaySectionProps) {
@@ -110,7 +111,7 @@ export function AppointmentDaySection({
             onPageChange={onPageChange}
             onOpen={onOpen}
             onSetTreatment={onSetTreatment}
-            ownDoctorId={ownDoctorId}
+            treatmentEditor={treatmentEditor}
             onCancel={onCancel}
             canReschedule={canReschedule}
           />

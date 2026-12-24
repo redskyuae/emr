@@ -9,7 +9,7 @@ import {
   validateSetAppointmentTreatment,
 } from '../validator/set-appointment-treatment-validator';
 
-/** Adds or changes the Treatment of an Appointment, for the Doctor it is booked with. */
+/** Adds or changes the Treatment of an Appointment, for the Doctor it is booked with or a Tenant Admin. */
 export async function setAppointmentTreatmentCommand(
   id: unknown,
   payload: unknown,

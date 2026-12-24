@@ -69,8 +69,10 @@ vi.mock('./_modals/set-treatment-dialog', () => ({
 
 const PERMISSIONS = ['appointment:read', 'treatment:read', 'patient-treatment-plan:assign'];
 
-function user(doctorProfile: { id: number; isActive: boolean } | null) {
+function user(doctorProfile: { id: number; isActive: boolean } | null, role = 'member') {
   return {
+    roles: [],
+    membership: { role },
     permissions: PERMISSIONS,
     user: { doctorProfile },
     tenant: { timeZone: 'Asia/Kolkata' },
@@ -128,7 +130,10 @@ describe('Appointments page for a Doctor', () => {
     );
     expect(mocks.doctors).toHaveBeenLastCalledWith(expect.anything(), { enabled: false });
     expect(mocks.section).toHaveBeenLastCalledWith(
-      expect.objectContaining({ isFiltered: false, ownDoctorId: 11 })
+      expect.objectContaining({
+        isFiltered: false,
+        treatmentEditor: { isAdmin: false, doctorId: 11 },
+      })
     );
   });
 
@@ -153,6 +158,30 @@ describe('Appointments page for a Doctor', () => {
     mocks.appointment = { ...own, doctor: { id: 12 } };
     renderPage('?treatment=42');
     expect(mocks.dialog).not.toHaveBeenCalled();
+  });
+});
+
+describe('Appointments page for a Tenant Admin', () => {
+  it('should offer the Treatment of any Appointment', () => {
+    const other = { id: 42, doctor: { id: 12 }, appointmentStatus: { category: 'scheduled' } };
+    mocks.currentUser = user(null, 'owner');
+    mocks.appointment = other;
+
+    renderPage('?treatment=42');
+
+    expect(mocks.dialog).toHaveBeenLastCalledWith(expect.objectContaining({ appointment: other }));
+  });
+
+  it('should list every Doctor, with the filter, even when the admin is also a Doctor', () => {
+    mocks.currentUser = user({ id: 11, isActive: true }, 'owner');
+    mocks.doctorScope = { isDoctor: true, doctorId: 11 };
+
+    renderPage('?doctor=4');
+
+    expect(openList()).toEqual([expect.objectContaining({ doctorId: 4 })]);
+    expect(mocks.toolbar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onDoctorChange: expect.any(Function) })
+    );
   });
 });
 

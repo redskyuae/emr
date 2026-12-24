@@ -1,8 +1,8 @@
 # A Doctor's Appointments are scoped by the API
 
-A user with the Doctor Role reads only the Appointments of the Doctor linked to them. The rule is applied on the server, in every read of Appointments (list, details, Booking Number lookup, both exports and the Therapist Day schedule), through `resolveAppointmentDoctorScope`. An Appointment outside it answers 404, the same as one that does not exist. A Doctor Role with no linked Doctor reads none.
+A user with the Doctor Role reads only the Appointments of the Doctor linked to them. The rule is applied on the server, in every read of Appointments (list, details, Booking Number lookup, both exports and the Therapist Day schedule), through `resolveAppointmentDoctorScope`. An Appointment outside it answers 404, the same as one that does not exist. A Doctor Role with no linked Doctor reads none. A Tenant Admin (the Tenant Owner, an `admin` membership, or the Tenant Admin Role) reads every Appointment, even when they also hold the Doctor Role.
 
-Only the Doctor an Appointment is booked with may add or change its Treatment, and only until check-in (`PUT /api/v1/appointments/{id}/treatment`). This holds for every user: a Tenant Admin who is not that Doctor is refused too.
+Only the Doctor an Appointment is booked with, or a Tenant Admin, may add or change its Treatment, and only until check-in (`PUT /api/v1/appointments/{id}/treatment`). Admins were first refused as well; the hospital asked for them to have every option on every Appointment.
 
 ## Why not only in the UI, as for Visits
 
