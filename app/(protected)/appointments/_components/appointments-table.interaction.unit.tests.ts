@@ -100,6 +100,40 @@ describe('Appointment list permission-gated actions', () => {
   });
 });
 
+describe('Appointment list Edit and Delete actions', () => {
+  it('should pass on the chosen Appointment', async () => {
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
+    await openActions({ onEdit, onDelete });
+
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Edit Appointment' }));
+    expect(onEdit).toHaveBeenCalledWith(appointment);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for APT-1042' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete Appointment' }));
+    expect(onDelete).toHaveBeenCalledWith(appointment);
+  });
+
+  it('should hide both without the Permissions', async () => {
+    await openActions();
+
+    expect(screen.queryByRole('menuitem', { name: /Edit|Delete/ })).toBeNull();
+  });
+
+  it('should disable both once the Patient has checked in', async () => {
+    const appointmentStatus = { ...appointment.appointmentStatus, category: 'checked_in' as const };
+    await openActions({
+      onEdit: () => {},
+      onDelete: () => {},
+      appointments: [{ ...appointment, appointmentStatus }],
+    });
+
+    for (const name of ['Edit Appointment', 'Delete Appointment']) {
+      expect(screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
+    }
+  });
+});
+
 describe('Appointment list columns', () => {
   it('should show the Treatment and no Mode', async () => {
     const treatment = { id: 9, code: 'ABH', name: 'Abhyanga' };
@@ -156,17 +190,21 @@ describe('Appointment list Treatment action', () => {
 
   it('should give a Tenant Admin every action on any Appointment', async () => {
     await openActions({
+      onEdit: () => {},
+      onDelete: () => {},
       onSetTreatment: () => {},
       treatmentEditor: { isAdmin: true, doctorId: null },
     });
 
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       'View Details',
+      'Edit Appointment',
       'Add Treatment',
       'Reschedule',
       'Cancel Appointment',
       'Open Patient',
       'Create Visit',
+      'Delete Appointment',
     ]);
   });
 

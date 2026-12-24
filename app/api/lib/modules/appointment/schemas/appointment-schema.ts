@@ -316,6 +316,28 @@ export const setAppointmentTreatmentSchema = z
   })
   .strict();
 
+// Only the details that neither Appointment Rescheduling nor Appointment Treatment changes. Which
+// of them apply depends on the Booking Path of the Appointment, so the validator checks that.
+export const updateAppointmentSchema = z
+  .object({
+    remarks: z
+      .string()
+      .trim()
+      .max(1000, 'Remarks must be at most 1000 characters')
+      .transform((remarks) => (remarks === '' ? null : remarks))
+      .nullable()
+      .optional(),
+    roomId: positiveIdSchema('Room ID').optional(),
+    doctorId: positiveIdSchema('Doctor ID').nullable().optional(),
+    therapistId: positiveIdSchema('Therapist ID').optional(),
+    appointmentTypeId: positiveIdSchema('Appointment type ID').optional(),
+    appointmentReasonId: positiveIdSchema('Appointment reason ID').optional(),
+  })
+  .strict()
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
+    message: 'At least one field is required',
+  });
+
 export const createAppointmentSchema = z
   .discriminatedUnion('bookingPath', [
     createConsultationAppointmentSchema,
@@ -410,6 +432,12 @@ export type ValidatedSetAppointmentTreatmentData = {
   totalSessions?: number;
   /** A Session of a current Plan of the Treatment to book instead of starting a new Plan. */
   planSession?: { planId: number; sessionId: number };
+};
+export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;
+export type ValidatedUpdateAppointmentData = UpdateAppointmentInput & {
+  id: number;
+  tenantId: string;
+  timeZone: string;
 };
 export type ValidatedCancelAppointmentData = CancelAppointmentInput & {
   id: number;

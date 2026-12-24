@@ -45,7 +45,7 @@ async function getAssignedNames(roleId: number, tenant: string) {
 }
 
 describe('0084 Doctor default permissions migration', () => {
-  // 0085 adds the feature Permissions that today's onboarding also gives a Doctor.
+  // 0085 and 0098 add the later Permissions that today's onboarding also gives a Doctor.
   it('should give existing Doctor roles the onboarding defaults idempotently', async () => {
     await permissionRepository.seedPermissionCatalogue();
     const existing = await seedRoles(tenantId);
@@ -54,6 +54,7 @@ describe('0084 Doctor default permissions migration', () => {
       '0084_seed_doctor_default_permissions.sql',
       '0084_seed_doctor_default_permissions.sql',
       '0085_seed_feature_permissions.sql',
+      '0098_appointment_edit_delete_permissions.sql',
     ]) {
       await executeMigration(fileName);
     }

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { CiCalendarDate, CiCircleRemove, CiPhone, CiUser } from 'react-icons/ci';
+import { CiCalendarDate, CiCircleRemove, CiEdit, CiPhone, CiTrash, CiUser } from 'react-icons/ci';
 import { PiDotsThreeLight, PiEyeLight, PiPlusLight, PiSparkleLight } from 'react-icons/pi';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
@@ -20,6 +20,7 @@ import {
   tableHeadRowClass,
 } from '@/components/ui/table-styles';
 import { cn } from '@/lib/utils';
+import { canDeleteAppointment, canEditAppointment } from '../_utils/appointment-actions';
 import { canCancelAppointment } from '../_utils/appointment-cancellation';
 import { appointmentStatusVariant } from '../_utils/appointment-status';
 import {
@@ -57,6 +58,8 @@ export function AppointmentsTable({
   isFetching,
   onPageChange,
   onOpen,
+  onEdit,
+  onDelete,
   onCancel,
   onSetTreatment,
   treatmentEditor,
@@ -72,6 +75,10 @@ export function AppointmentsTable({
   onPageChange: (page: number) => void;
   /** Shows the Appointment's details. */
   onOpen: (appointment: Appointment) => void;
+  /** Omitted without `appointment:update`, which hides Edit Appointment. */
+  onEdit?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`, which hides Delete Appointment. */
+  onDelete?: (appointment: Appointment) => void;
   /** Omitted without the Permissions to assign a Treatment, which hides Add / Change Treatment. */
   onSetTreatment?: (appointment: Appointment) => void;
   /** Decides, with the Appointment, whether its Treatment can be set. */
@@ -179,6 +186,15 @@ export function AppointmentsTable({
                           <PiEyeLight className="size-4" />
                           View Details
                         </DropdownMenuItem>
+                        {onEdit ? (
+                          <DropdownMenuItem
+                            disabled={!canEditAppointment(appointment.appointmentStatus.category)}
+                            onSelect={() => onEdit(appointment)}
+                          >
+                            <CiEdit className="size-4" />
+                            Edit Appointment
+                          </DropdownMenuItem>
+                        ) : null}
                         {onSetTreatment &&
                         canSetAppointmentTreatment(appointment, treatmentEditor) ? (
                           <DropdownMenuItem onSelect={() => onSetTreatment(appointment)}>
@@ -221,6 +237,16 @@ export function AppointmentsTable({
                             Create Visit
                           </Link>
                         </DropdownMenuItem>
+                        {onDelete ? (
+                          <DropdownMenuItem
+                            disabled={!canDeleteAppointment(appointment.appointmentStatus.category)}
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => onDelete(appointment)}
+                          >
+                            <CiTrash className="size-4" />
+                            Delete Appointment
+                          </DropdownMenuItem>
+                        ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </td>

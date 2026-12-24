@@ -10392,6 +10392,178 @@ export const openApiDocument = {
           '500': responseRef('InternalServerError'),
         },
       },
+      patch: {
+        tags: ['Appointment'],
+        summary: 'Edit Appointment',
+        description:
+          'Edits the booking details of a Scheduled or Confirmed Appointment in the active Tenant and keeps its status. Send only the fields to change. A Consultation takes the AppointmentType, AppointmentReason and remarks; a Procedure takes the Doctor (null for none), Room, Therapist and remarks. A new Room or Therapist must be free for the booked time, and a Therapist can be replaced only until the Appointment has passed. The schedule is changed by rescheduling and the Treatment by `PUT /api/v1/appointments/{id}/treatment`. For a user with the Doctor Role who is not a Tenant Admin, an Appointment outside their own is not found. tenantId is resolved from the authenticated Session, never from the request. Requires `appointment:update`, and `appointment:reassign-therapist` to change the Therapist.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Appointment')],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: schemaRef('UpdateAppointmentRequest'),
+              examples: {
+                consultation: {
+                  summary: 'Correct the reason and remarks of a Consultation',
+                  value: { appointmentReasonId: 4, remarks: 'Bring earlier lab reports' },
+                },
+                procedure: {
+                  summary: 'Move a Procedure to another Room without a Doctor',
+                  value: { roomId: 12, doctorId: null },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Appointment updated.',
+            content: jsonContent(dataEnvelopeSchema('Appointment'), {
+              data: { ...appointmentExample, remarks: 'Bring earlier lab reports' },
+            }),
+          },
+          '400': {
+            description:
+              'The request is invalid, changes nothing, or has a field of the other Booking Path.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  invalidJson: {
+                    summary: 'Invalid JSON',
+                    value: { message: 'Request body must be valid JSON' },
+                  },
+                  empty: {
+                    summary: 'No field to change',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['At least one field is required'],
+                    },
+                  },
+                  otherBookingPath: {
+                    summary: 'A Room on a Consultation',
+                    value: {
+                      message: 'Validation failed',
+                      errors: [
+                        'Doctor, Room and Therapist can be edited only on a Procedure Appointment.',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': {
+            description:
+              'No active Tenant, the user lacks `appointment:update`, or changes the Therapist without `appointment:reassign-therapist`.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ForbiddenError'),
+                examples: {
+                  missingPermission: {
+                    summary: 'Missing Permission',
+                    value: { message: 'Forbidden' },
+                  },
+                  therapistReassignment: {
+                    summary: 'Therapist changed without the Permission',
+                    value: {
+                      message:
+                        'You do not have permission to change the Therapist of an Appointment.',
+                      errors: [
+                        'You do not have permission to change the Therapist of an Appointment.',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '404': {
+            description: 'No such Appointment exists in the active Tenant.',
+            content: jsonContent(schemaRef('NotFoundError'), {
+              message: 'Appointment not found',
+              errors: ['Appointment 101 was not found.'],
+            }),
+          },
+          '409': {
+            description:
+              'The Appointment is past check-in or cancelled, a reference is invalid or inactive, or the Room or Therapist is booked for the time.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  ineligibleStatus: {
+                    value: {
+                      message: 'Only Scheduled or Confirmed Appointments can be edited.',
+                      errors: ['Only Scheduled or Confirmed Appointments can be edited.'],
+                    },
+                  },
+                  roomBooked: {
+                    value: {
+                      message: 'The selected Room is already booked for this time.',
+                      errors: ['The selected Room is already booked for this time.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
+        },
+      },
+      delete: {
+        tags: ['Appointment'],
+        summary: 'Delete Appointment',
+        description:
+          'Removes a Scheduled, Confirmed, Cancelled or No-show Appointment booked by mistake in the active Tenant, and frees its DoctorSlots and Patient Treatment Plan Session. Its Booking Number is never reused. An Appointment that was checked in or has a Visit stays; to keep a record of one that will not take place, cancel it instead. For a user with the Doctor Role who is not a Tenant Admin, an Appointment outside their own is not found. tenantId is resolved from the authenticated Session, never from the request. Requires `appointment:delete`.',
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Appointment')],
+        responses: {
+          '204': { description: 'Appointment deleted.' },
+          '400': {
+            description: 'The Appointment identifier was not a positive integer.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Validation failed',
+              errors: ['Appointment ID must be positive'],
+            }),
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:delete'),
+          '404': {
+            description: 'No such Appointment exists in the active Tenant.',
+            content: jsonContent(schemaRef('NotFoundError'), {
+              message: 'Appointment not found',
+              errors: ['Appointment 101 was not found.'],
+            }),
+          },
+          '409': {
+            description: 'The Appointment was checked in or has a Visit.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  checkedIn: {
+                    value: {
+                      message: 'Checked In and Completed Appointments cannot be deleted.',
+                      errors: ['Checked In and Completed Appointments cannot be deleted.'],
+                    },
+                  },
+                  hasVisit: {
+                    value: {
+                      message: 'An Appointment with a Visit cannot be deleted.',
+                      errors: ['An Appointment with a Visit cannot be deleted.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
+        },
+      },
     },
     '/api/v1/appointments/{id}/reschedule': {
       post: {
@@ -15244,6 +15416,28 @@ export const openApiDocument = {
             CONSULTATION: '#/components/schemas/RescheduleConsultationAppointmentRequest',
             PROCEDURE: '#/components/schemas/RescheduleProcedureAppointmentRequest',
           },
+        },
+      },
+      UpdateAppointmentRequest: {
+        type: 'object',
+        minProperties: 1,
+        additionalProperties: false,
+        description: 'Only the fields to change; which apply depends on the Booking Path.',
+        properties: {
+          remarks: {
+            type: ['string', 'null'],
+            maxLength: 1000,
+            description: 'Blank or null clears the remarks.',
+          },
+          roomId: { type: 'integer', minimum: 1, description: 'Procedure only.' },
+          doctorId: {
+            type: ['integer', 'null'],
+            minimum: 1,
+            description: 'Procedure only; null removes the Doctor.',
+          },
+          therapistId: { type: 'integer', minimum: 1, description: 'Procedure only.' },
+          appointmentTypeId: { type: 'integer', minimum: 1, description: 'Consultation only.' },
+          appointmentReasonId: { type: 'integer', minimum: 1, description: 'Consultation only.' },
         },
       },
       SetAppointmentTreatmentRequest: {

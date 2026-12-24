@@ -45,6 +45,10 @@ type AppointmentDaySectionProps = {
   isFetching: boolean;
   onPageChange: (page: number) => void;
   onOpen: (appointment: Appointment) => void;
+  /** Omitted without `appointment:update`. */
+  onEdit?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`. */
+  onDelete?: (appointment: Appointment) => void;
   /** Omitted without the Permissions to assign a Treatment. */
   onSetTreatment?: (appointment: Appointment) => void;
   treatmentEditor: TreatmentEditor;
@@ -70,6 +74,8 @@ export function AppointmentDaySection({
   isFetching,
   onPageChange,
   onOpen,
+  onEdit,
+  onDelete,
   onSetTreatment,
   treatmentEditor,
   onCancel,
@@ -110,6 +116,8 @@ export function AppointmentDaySection({
             isFetching={isFetching}
             onPageChange={onPageChange}
             onOpen={onOpen}
+            onEdit={onEdit}
+            onDelete={onDelete}
             onSetTreatment={onSetTreatment}
             treatmentEditor={treatmentEditor}
             onCancel={onCancel}

@@ -617,3 +617,28 @@ describe('OpenAPI Appointment Treatment contract', () => {
     ]);
   });
 });
+
+describe('OpenAPI Appointment edit and delete contract', () => {
+  it('should document the Permissions and every way each is refused', () => {
+    const { patch, delete: remove } = openApiDocument.paths['/api/v1/appointments/{id}'];
+
+    expect(patch.description).toContain('Requires `appointment:update`');
+    expect(Object.keys(patch.responses)).toEqual(
+      expect.arrayContaining(['200', '400', '401', '403', '404', '409', '500'])
+    );
+    expect(remove.description).toContain('Requires `appointment:delete`');
+    expect(Object.keys(remove.responses)).toEqual(
+      expect.arrayContaining(['204', '400', '401', '403', '404', '409', '500'])
+    );
+    expect(
+      Object.keys(openApiDocument.components.schemas.UpdateAppointmentRequest.properties).sort()
+    ).toEqual([
+      'appointmentReasonId',
+      'appointmentTypeId',
+      'doctorId',
+      'remarks',
+      'roomId',
+      'therapistId',
+    ]);
+  });
+});

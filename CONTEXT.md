@@ -266,6 +266,14 @@ Replacing the Therapist assigned to a future Scheduled or Confirmed Procedure Ap
 
 The Treatment an Appointment is booked for. A Procedure always has one, delivered as a Patient Treatment Plan Session; a Consultation may have one, which carries over to its Visit at check-in. The Doctor of the Appointment or a Tenant Admin, and no one else, may add or change it while the Appointment is Scheduled or Confirmed. See `docs/adr/0057-a-doctors-appointments-are-scoped-by-the-api.md`.
 
+## Appointment Edit
+
+Correcting the booking details of a Scheduled or Confirmed Appointment without changing its status: the AppointmentType, AppointmentReason and remarks of a Consultation, or the Doctor, Room, Therapist and remarks of a Procedure. Changing the Therapist is Therapist Reassignment and needs its own Permission. The scheduled period changes only through Appointment Rescheduling, and the Treatment only as Appointment Treatment.
+
+## Appointment Deletion
+
+Removing an Appointment booked by mistake, so that it no longer shows anywhere and its Appointment Slot Reservations and Patient Treatment Plan Session are free. A Checked-in or Completed Appointment, or one with a Visit, cannot be deleted. Distinct from Appointment Cancellation, which keeps the Appointment and why it did not take place.
+
 ## Appointment Cancellation
 
 The irreversible scheduling transition of a Scheduled or Confirmed Appointment to Cancelled while retaining its Booking Number and original scheduling details, recording when and why it was cancelled, and releasing its Appointment Slot Reservations. Once a Patient has Checked In, cancellation belongs to the Visit rather than the Appointment; Completed, Cancelled, and No-show Appointments cannot be cancelled.

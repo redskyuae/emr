@@ -687,6 +687,13 @@
       "when": 1798093280021,
       "tag": "0097_source_sync_status",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798097159077,
+      "tag": "0098_appointment_edit_delete_permissions",
+      "breakpoints": true
     }
   ]
 }

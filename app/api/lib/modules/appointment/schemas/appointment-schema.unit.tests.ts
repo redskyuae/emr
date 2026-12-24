@@ -8,6 +8,7 @@ import {
   rescheduleAppointmentSchema,
   therapistDayScheduleSchema,
   setAppointmentTreatmentSchema,
+  updateAppointmentSchema,
 } from './appointment-schema';
 
 const validPayload = {
@@ -569,4 +570,38 @@ describe('setAppointmentTreatmentSchema', () => {
       false
     );
   });
+});
+
+describe('updateAppointmentSchema', () => {
+  it('should clear blank Remarks and accept no Doctor', () => {
+    expect(updateAppointmentSchema.parse({ remarks: '  ', doctorId: null })).toEqual({
+      remarks: null,
+      doctorId: null,
+    });
+    expect(updateAppointmentSchema.parse({ remarks: ' Note ' })).toEqual({ remarks: 'Note' });
+  });
+
+  it('should limit Remarks to 1000 characters', () => {
+    expect(updateAppointmentSchema.safeParse({ remarks: 'a'.repeat(1000) }).success).toBe(true);
+    expect(updateAppointmentSchema.safeParse({ remarks: 'a'.repeat(1001) }).success).toBe(false);
+  });
+
+  it.each([
+    [{}, 'At least one field is required'],
+    [{ roomId: 0 }, 'Room ID must be positive'],
+    [{ therapistId: 1.5 }, 'Therapist ID must be an integer'],
+  ])('should reject %j', (payload, message) => {
+    const result = updateAppointmentSchema.safeParse(payload);
+
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([message]);
+  });
+
+  it.each(['slotDate', 'treatmentId', 'tenantId', 'patientId'])(
+    'should not accept %s, which an edit cannot change',
+    (field) => {
+      expect(updateAppointmentSchema.safeParse({ remarks: 'Note', [field]: 1 }).success).toBe(
+        false
+      );
+    }
+  );
 });

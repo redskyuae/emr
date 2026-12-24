@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   currentUser: {} as unknown,
   doctorScope: undefined as unknown,
   dialog: vi.fn(),
+  editSheet: vi.fn(),
+  deleteDialog: vi.fn(),
   doctors: vi.fn(),
   section: vi.fn(),
   toolbar: vi.fn(),
@@ -60,6 +62,18 @@ vi.mock('./appointment-day-section', () => ({
   },
 }));
 vi.mock('./_sheets/appointment-detail-sheet', () => ({ AppointmentDetailSheet: () => null }));
+vi.mock('./_sheets/edit-appointment-sheet', () => ({
+  EditAppointmentSheet: (props: unknown) => {
+    mocks.editSheet(props);
+    return null;
+  },
+}));
+vi.mock('./_modals/delete-appointment-dialog', () => ({
+  DeleteAppointmentDialog: (props: unknown) => {
+    mocks.deleteDialog(props);
+    return null;
+  },
+}));
 vi.mock('./_modals/set-treatment-dialog', () => ({
   SetTreatmentDialog: (props: unknown) => {
     mocks.dialog(props);
@@ -182,6 +196,47 @@ describe('Appointments page for a Tenant Admin', () => {
     expect(mocks.toolbar).toHaveBeenLastCalledWith(
       expect.objectContaining({ onDoctorChange: expect.any(Function) })
     );
+  });
+});
+
+describe('Appointments page Edit and Delete', () => {
+  const scheduled = { id: 42, doctor: null, appointmentStatus: { category: 'scheduled' } };
+
+  function allow(...permissions: string[]) {
+    mocks.currentUser = { ...user(null), permissions: ['appointment:read', ...permissions] };
+  }
+
+  it('should open each from the link with its Permission', () => {
+    allow('appointment:update', 'appointment:delete');
+    mocks.appointment = scheduled;
+
+    renderPage('?edit=42');
+    expect(mocks.editSheet).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appointment: scheduled, canReassignTherapist: false })
+    );
+    expect(mocks.deleteDialog).not.toHaveBeenCalled();
+
+    cleanup();
+    renderPage('?delete=42');
+    expect(mocks.deleteDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appointment: scheduled })
+    );
+  });
+
+  it('should open neither without the Permission, nor once checked in', () => {
+    mocks.appointment = scheduled;
+    renderPage('?edit=42&delete=42');
+    expect(mocks.section).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onEdit: undefined, onDelete: undefined })
+    );
+
+    cleanup();
+    allow('appointment:update', 'appointment:delete');
+    mocks.appointment = { ...scheduled, appointmentStatus: { category: 'checked_in' } };
+    renderPage('?edit=42&delete=42');
+
+    expect(mocks.editSheet).not.toHaveBeenCalled();
+    expect(mocks.deleteDialog).not.toHaveBeenCalled();
   });
 });
 

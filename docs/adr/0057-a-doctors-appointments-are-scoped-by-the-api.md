@@ -11,6 +11,7 @@ Only the Doctor an Appointment is booked with, or a Tenant Admin, may add or cha
 ## Consequences
 
 - A Doctor keeps access by id to an Appointment whose Visit is theirs, even when it was booked with another Doctor or with none; the Visit screens read it.
+- Editing and deleting an Appointment (`PATCH` and `DELETE /api/v1/appointments/{id}`) apply the same scope, so a Doctor cannot change an Appointment they cannot read.
 - The Appointment Dashboard, and the Appointments offered in Create Visit, show a Doctor only their own.
 - The Patient Timeline still lists Bookings with every Doctor: it is the Patient's history, behind its own Permission. Opening one that is not the Doctor's answers 404.
 - A Consultation only records its Treatment, which check-in copies to the Visit. A Procedure delivers a Session, so its reservation moves with the Treatment: to the next free Session of a current Patient Treatment Plan of that Treatment, or to a new Plan. The replaced Plan is stopped when it was created by a booking and nothing else in it was started, completed or booked.

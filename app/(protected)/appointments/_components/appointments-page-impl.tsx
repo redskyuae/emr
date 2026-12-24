@@ -29,6 +29,7 @@ import {
   todayDisplayDate,
   tomorrowDisplayDate,
 } from '../_utils/appointment-date';
+import { canDeleteAppointment, canEditAppointment } from '../_utils/appointment-actions';
 import { canSetAppointmentTreatment, type TreatmentEditor } from '../_utils/appointment-treatment';
 import { getPaginationCorrection } from '../_utils/appointment-pagination';
 import { AppointmentDaySection } from './appointment-day-section';
@@ -37,9 +38,11 @@ import { SourceSyncBadge } from './source-sync-badge';
 import { TherapistDayBoard } from './therapist-day-board';
 import { TherapistDayToolbar } from './therapist-day-toolbar';
 import { CancelAppointmentDialog } from './_modals/cancel-appointment-dialog';
+import { DeleteAppointmentDialog } from './_modals/delete-appointment-dialog';
 import { SetTreatmentDialog } from './_modals/set-treatment-dialog';
 import { TherapistDayExportDialog } from './_modals/therapist-day-export-dialog';
 import { AppointmentDetailSheet } from './_sheets/appointment-detail-sheet';
+import { EditAppointmentSheet } from './_sheets/edit-appointment-sheet';
 
 const PAGE_SIZE = 5;
 const TODAY_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
@@ -52,6 +55,11 @@ type AppointmentView = (typeof VIEWS)[number];
 
 function toAppointmentView(value: string | null): AppointmentView {
   return VIEWS.find((view) => view === value) ?? 'today';
+}
+
+/** The Appointment id in a URL parameter, or null when it holds none. */
+function toAppointmentId(value: string | null) {
+  return value && /^\d+$/.test(value) ? Number(value) : null;
 }
 
 export function AppointmentsPageImpl() {
@@ -68,6 +76,8 @@ export function AppointmentsPageImpl() {
     parseAsInteger.withDefault(1)
   );
   const [appointmentParam, setAppointmentParam] = useQueryState('appointment');
+  const [editParam, setEditParam] = useQueryState('edit');
+  const [deleteParam, setDeleteParam] = useQueryState('delete');
   const [cancelParam, setCancelParam] = useQueryState('cancel');
   // The Appointment whose Treatment is being added or changed.
   const [treatmentParam, setTreatmentParam] = useQueryState('treatment');
@@ -81,6 +91,12 @@ export function AppointmentsPageImpl() {
   const canCancel = currentUser?.permissions.includes('appointment:cancel') ?? false;
   const canReschedule = currentUser?.permissions.includes('appointment:reschedule') ?? false;
   const canExport = currentUser?.permissions.includes('appointment:export') ?? false;
+  const openEdit = currentUser?.permissions.includes('appointment:update')
+    ? (appointment: { id: number }) => void setEditParam(String(appointment.id))
+    : undefined;
+  const openDelete = currentUser?.permissions.includes('appointment:delete')
+    ? (appointment: { id: number }) => void setDeleteParam(String(appointment.id))
+    : undefined;
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
     : undefined;
@@ -126,8 +142,7 @@ export function AppointmentsPageImpl() {
   const doctorId = ownDoctorId ?? filterDoctorId;
   const therapistId = therapistParam ? Number(therapistParam) : undefined;
   const appointmentStatusId = statusParam ? Number(statusParam) : undefined;
-  const selectedAppointmentId =
-    appointmentParam && /^\d+$/.test(appointmentParam) ? Number(appointmentParam) : null;
+  const selectedAppointmentId = toAppointmentId(appointmentParam);
 
   const sharedFilters = {
     doctorId,
@@ -188,15 +203,20 @@ export function AppointmentsPageImpl() {
     query: activeView === 'today' ? todayAppointmentsQuery : upcomingAppointmentsQuery,
     resultCount: (activeView === 'today' ? todayMeta : upcomingMeta)?.total,
   });
-  const cancellingAppointmentId =
-    cancelParam && /^\d+$/.test(cancelParam) ? Number(cancelParam) : null;
+  const cancellingAppointmentId = toAppointmentId(cancelParam);
   const cancellingAppointment = canCancel
     ? (appointments.find((appointment) => appointment.id === cancellingAppointmentId) ?? null)
     : null;
 
-  const treatmentAppointmentId =
-    openTreatment && treatmentParam && /^\d+$/.test(treatmentParam) ? Number(treatmentParam) : null;
-  const { data: treatmentAppointment } = useAppointmentQuery(treatmentAppointmentId);
+  const { data: treatmentAppointment } = useAppointmentQuery(
+    openTreatment ? toAppointmentId(treatmentParam) : null
+  );
+  const { data: editedAppointment } = useAppointmentQuery(
+    openEdit ? toAppointmentId(editParam) : null
+  );
+  const { data: deletedAppointment } = useAppointmentQuery(
+    openDelete ? toAppointmentId(deleteParam) : null
+  );
 
   useEffect(() => {
     const correction = getPaginationCorrection({
@@ -391,6 +411,8 @@ export function AppointmentsPageImpl() {
               canCreate={canCreate}
               onPageChange={(page) => void setTodayPage(page)}
               onOpen={openDetails}
+              onEdit={openEdit}
+              onDelete={openDelete}
               onSetTreatment={openTreatment}
               treatmentEditor={treatmentEditor}
               onCancel={openCancel}
@@ -453,6 +475,8 @@ export function AppointmentsPageImpl() {
               canCreate={canCreate}
               onPageChange={(page) => void setUpcomingPage(page)}
               onOpen={openDetails}
+              onEdit={openEdit}
+              onDelete={openDelete}
               onSetTreatment={openTreatment}
               treatmentEditor={treatmentEditor}
               onCancel={openCancel}
@@ -539,6 +563,23 @@ export function AppointmentsPageImpl() {
           key={treatmentAppointment.id}
           appointment={treatmentAppointment}
           onClose={() => void setTreatmentParam(null)}
+        />
+      ) : null}
+      {editedAppointment && canEditAppointment(editedAppointment.appointmentStatus.category) ? (
+        <EditAppointmentSheet
+          key={editedAppointment.id}
+          appointment={editedAppointment}
+          canReassignTherapist={
+            currentUser?.permissions.includes('appointment:reassign-therapist') ?? false
+          }
+          onClose={() => void setEditParam(null)}
+        />
+      ) : null}
+      {deletedAppointment && canDeleteAppointment(deletedAppointment.appointmentStatus.category) ? (
+        <DeleteAppointmentDialog
+          key={deletedAppointment.id}
+          appointment={deletedAppointment}
+          onClose={() => void setDeleteParam(null)}
         />
       ) : null}
       {cancellingAppointment ? (

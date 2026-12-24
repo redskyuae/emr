@@ -67,6 +67,7 @@ import type {
   ValidatedCancelAppointmentData,
   ValidatedRescheduleAppointmentData,
   ValidatedSetAppointmentTreatmentData,
+  ValidatedUpdateAppointmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
 import {
@@ -1039,6 +1040,21 @@ export type CancelAppointmentRepositoryResult =
       outcome: 'not-found' | 'ineligible' | 'invalid-reason' | 'cancelled-status-not-configured';
     };
 
+export type UpdateAppointmentRepositoryResult =
+  | { success: true; data: Appointment }
+  | {
+      success: false;
+      outcome:
+        | 'not-found'
+        | 'ineligible'
+        | 'therapist-past'
+        | 'room-unavailable'
+        | 'invalid-reference'
+        | 'therapist-unavailable';
+    };
+
+type DeleteAppointmentRepositoryOutcome = 'deleted' | 'not-found' | 'ineligible' | 'has-visit';
+
 export type SetAppointmentTreatmentRepositoryResult =
   | { success: true; data: Appointment }
   | {
@@ -1744,10 +1760,10 @@ async function cancelAppointment(
 }
 
 /**
- * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only records it. A Procedure
- * delivers a Session, so its reservation moves to the new Treatment's Plan: the given Session of
- * a current Plan, or the first of a new one. The Plan it replaces is stopped when nothing else
- * uses it. The booked time, Room and Therapist do not change.
+ * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only
+ * records it. A Procedure delivers a Session, so its reservation moves to the new Treatment's
+ * Plan: the given Session of a current Plan, or the first of a new one. The Plan it replaces is
+ * stopped when nothing else uses it. The booked time, Room and Therapist do not change.
  */
 async function setAppointmentTreatment(
   data: ValidatedSetAppointmentTreatmentData
@@ -1871,8 +1887,241 @@ async function setAppointmentTreatment(
   });
 }
 
+/** Whether each newly assigned Doctor, Room and Therapist can still be assigned, locking them. */
+async function lockAssignableResources(
+  tx: Transaction,
+  {
+    roomId,
+    doctorId,
+    tenantId,
+    therapistId,
+  }: {
+    roomId?: number;
+    doctorId?: number | null;
+    tenantId: string;
+    therapistId?: number;
+  }
+) {
+  if (doctorId != null) {
+    const [doctor] = await tx
+      .select({ id: doctorTable.id })
+      .from(doctorTable)
+      .where(
+        and(
+          eq(doctorTable.id, doctorId),
+          eq(doctorTable.tenantId, tenantId),
+          eq(doctorTable.isActive, true),
+          eq(doctorTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!doctor) return false;
+  }
+
+  if (therapistId !== undefined) {
+    const [therapist] = await tx
+      .select({ id: therapistTable.id })
+      .from(therapistTable)
+      .where(
+        and(
+          eq(therapistTable.id, therapistId),
+          eq(therapistTable.tenantId, tenantId),
+          eq(therapistTable.isActive, true),
+          eq(therapistTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!therapist) return false;
+  }
+
+  if (roomId !== undefined) {
+    const [room] = await tx
+      .select({ id: roomTable.id })
+      .from(roomTable)
+      .where(
+        and(
+          eq(roomTable.id, roomId),
+          eq(roomTable.tenantId, tenantId),
+          eq(roomTable.status, 'AVAILABLE'),
+          eq(roomTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!room) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Edits the details of an Appointment that neither rescheduling nor setting its Treatment
+ * changes, and so keeps its status. A new Room or Therapist must be free for the booked time.
+ */
+async function updateAppointment(
+  data: ValidatedUpdateAppointmentData
+): Promise<UpdateAppointmentRepositoryResult> {
+  const { id, tenantId, timeZone, ...changes } = data;
+
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        roomId: appointmentTable.roomId,
+        endTime: appointmentTable.endTime,
+        doctorId: appointmentTable.doctorId,
+        slotDate: appointmentTable.slotDate,
+        startTime: appointmentTable.startTime,
+        therapistId: appointmentTable.therapistId,
+        statusCategory: appointmentStatusTable.category,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, id),
+          eq(appointmentTable.tenantId, tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current) return { success: false, outcome: 'not-found' };
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+
+    const { slotDate, startTime, endTime } = current;
+    const roomId = changes.roomId === current.roomId ? undefined : changes.roomId;
+    const doctorId = changes.doctorId === current.doctorId ? undefined : changes.doctorId;
+    const therapistId =
+      changes.therapistId === current.therapistId ? undefined : changes.therapistId;
+
+    if (!(await lockAssignableResources(tx, { roomId, doctorId, tenantId, therapistId }))) {
+      return { success: false, outcome: 'invalid-reference' };
+    }
+
+    if ((roomId !== undefined || therapistId !== undefined) && startTime && endTime) {
+      if (
+        therapistId !== undefined &&
+        !isCurrentOrFutureProcedureTime(slotDate, startTime, timeZone)
+      ) {
+        return { success: false, outcome: 'therapist-past' };
+      }
+
+      await lockProcedureResources(tx, { tenantId, slotDate, therapistId, roomId: roomId ?? null });
+      const unavailable = await getUnavailableProcedureResources(
+        { tenantId, slotDate, startTime, endTime },
+        tx,
+        id
+      );
+
+      if (roomId !== undefined && unavailable.roomIds.includes(roomId)) {
+        return { success: false, outcome: 'room-unavailable' };
+      }
+      if (therapistId !== undefined && unavailable.therapistIds.includes(therapistId)) {
+        return { success: false, outcome: 'therapist-unavailable' };
+      }
+    }
+
+    await tx
+      .update(appointmentTable)
+      .set({ ...changes, modifiedOn: new Date() })
+      .where(and(eq(appointmentTable.id, id), eq(appointmentTable.tenantId, tenantId)));
+
+    const updated = await getAppointmentById(id, tenantId, tx);
+    if (!updated) throw new Error('Updated Appointment could not be read');
+
+    return { success: true, data: updated };
+  });
+}
+
+/**
+ * Removes an Appointment, freeing its Doctor Slots and its Patient Treatment Plan Session. The
+ * Plan itself stays, as it does on cancellation, so the Session can be booked again.
+ */
+async function deleteAppointment(
+  id: number,
+  tenantId: string
+): Promise<DeleteAppointmentRepositoryOutcome> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        statusCategory: appointmentStatusTable.category,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, id),
+          eq(appointmentTable.tenantId, tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current) return 'not-found';
+    if (current.statusCategory === 'CHECKED_IN' || current.statusCategory === 'COMPLETED') {
+      return 'ineligible';
+    }
+
+    // A cancelled Visit still refers to its Appointment, whose status is Cancelled by then.
+    const [visit] = await tx
+      .select({ id: visitTable.id })
+      .from(visitTable)
+      .where(
+        and(
+          eq(visitTable.appointmentId, id),
+          eq(visitTable.tenantId, tenantId),
+          eq(visitTable.isDeleted, false)
+        )
+      )
+      .limit(1);
+
+    if (visit) return 'has-visit';
+
+    const deletedOn = new Date();
+    const removal = { deletedOn, isDeleted: true, modifiedOn: deletedOn };
+
+    await patientTreatmentPlanRepository.releaseReservationForAppointment(id, tenantId, tx);
+    await tx
+      .update(appointmentSlotReservationTable)
+      .set(removal)
+      .where(
+        and(
+          eq(appointmentSlotReservationTable.appointmentId, id),
+          eq(appointmentSlotReservationTable.tenantId, tenantId),
+          eq(appointmentSlotReservationTable.isDeleted, false)
+        )
+      );
+    await tx
+      .update(appointmentTable)
+      .set(removal)
+      .where(and(eq(appointmentTable.id, id), eq(appointmentTable.tenantId, tenantId)));
+
+    return 'deleted';
+  });
+}
+
 export const appointmentRepository = {
   cancelAppointment,
+  deleteAppointment,
+  updateAppointment,
   getAppointments,
   createAppointment,
   rescheduleAppointment,
