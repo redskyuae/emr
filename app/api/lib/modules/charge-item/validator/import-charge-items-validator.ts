@@ -17,7 +17,7 @@ import {
   duplicateError,
 } from './charge-item-uniqueness-validator';
 
-export type ValidatedChargeItemImport = {
+type ValidatedChargeItemImport = {
   dryRun: boolean;
   rows: ChargeItemImportRow[];
   items: CreateChargeItemInput[];

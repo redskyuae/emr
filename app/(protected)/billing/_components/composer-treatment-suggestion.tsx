@@ -46,7 +46,7 @@ export function ComposerTreatmentSuggestion({
   }
 
   return (
-    <div className="bg-accent/50 flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+    <div className="bg-card flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
       <p className="text-sm">
         <span className="text-muted-foreground block text-xs">
           Price for {treatment.name} on this Visit
