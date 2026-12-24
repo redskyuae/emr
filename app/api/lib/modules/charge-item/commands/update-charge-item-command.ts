@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 
 import type { CommandResult } from '@/app/api/lib/utils/types';
+import { TreatmentLinkConflictError } from '../errors/treatment-link-conflict-error';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 import type { ChargeItem } from '../schemas/charge-item-schema';
 import { validateUpdateChargeItem } from '../validator/update-charge-item-validator';
@@ -39,6 +40,10 @@ export async function updateChargeItemCommand(
 
     return { success: true, data: updatedChargeItem };
   } catch (error) {
+    if (error instanceof TreatmentLinkConflictError) {
+      return { success: false, errors: [error.message], status: StatusCodes.CONFLICT };
+    }
+
     const constraintErrors = getChargeItemUniqueConstraintErrors(error, chargeItemData);
 
     if (constraintErrors.length > 0) {

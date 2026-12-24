@@ -6,7 +6,6 @@ import {
   isFreeFollowUpCharge,
   listVisitChargeItems,
   suggestedVisitChargeKind,
-  visitChargePrice,
   VISIT_CHARGE_OPTIONS,
 } from './visit-charge-options';
 
@@ -70,19 +69,17 @@ describe('Visit Charge Item choices', () => {
     ).toBeNull();
   });
 
-  it('offers all coded levels explicitly and uses the cash price after the effective date', () => {
+  it('should offer all coded levels explicitly after their effective date', () => {
     const levels = [
       {
         ...item(1, '99212', 'Established Patient Level Two'),
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
         effectiveDate: '2026-01-01',
-        cashPrice: 90,
       },
       {
         ...item(2, '99213', 'Established Patient Level Three'),
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
         effectiveDate: '2027-01-01',
-        cashPrice: 120,
       },
     ] as ChargeItem[];
     expect(
@@ -91,7 +88,6 @@ describe('Visit Charge Item choices', () => {
       )
     ).toEqual(['99212']);
     expect(listVisitChargeItems(levels, 'ESTABLISHED_CONSULTATION', '2027-10-26')).toHaveLength(2);
-    expect(visitChargePrice(levels[0])).toBe(90);
   });
 
   it('waives only a recent follow-up for a flagged established service', () => {

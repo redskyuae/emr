@@ -22,6 +22,21 @@ import { cn } from '@/lib/utils';
 import { formatUnitPrice, getChargeItemCategoryLabel } from '../_utils/charge-item-category';
 import { getChargeItemCodeTypeDetails } from '../_utils/charge-item-code-type';
 
+function TreatmentNames({ treatments }: { treatments: ChargeItem['treatments'] }) {
+  if (treatments.length === 0) return <>—</>;
+
+  return (
+    <>
+      <span className="block truncate" title={treatments[0].name}>
+        {treatments[0].name}
+      </span>
+      {treatments.length > 1 ? (
+        <span className="text-muted-foreground block text-xs">+{treatments.length - 1} more</span>
+      ) : null}
+    </>
+  );
+}
+
 export function ChargeItemTable({
   chargeItems,
   canEdit,
@@ -44,9 +59,8 @@ export function ChargeItemTable({
               <th className={tableHeadCellClass}>Service Name</th>
               <th className={tableHeadCellClass}>Code</th>
               <th className={tableHeadCellClass}>Category</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Standard</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Cash</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Insurance</th>
+              <th className={cn(tableHeadCellClass, 'text-right')}>Price</th>
+              <th className={tableHeadCellClass}>Treatments</th>
               <th className={tableHeadCellClass}>Effective</th>
               <th className={tableHeadCellClass}>Free follow-up</th>
               <th className={tableHeadCellClass}>Status</th>
@@ -84,13 +98,8 @@ export function ChargeItemTable({
                 <td className={cn(tableCellClass, 'text-right tabular-nums')}>
                   {formatUnitPrice(chargeItem.unitPrice)}
                 </td>
-                <td className={cn(tableCellClass, 'text-right tabular-nums')}>
-                  {chargeItem.cashPrice === null ? '—' : formatUnitPrice(chargeItem.cashPrice)}
-                </td>
-                <td className={cn(tableCellClass, 'text-right tabular-nums')}>
-                  {chargeItem.insuranceContractPrice === null
-                    ? '—'
-                    : formatUnitPrice(chargeItem.insuranceContractPrice)}
+                <td className={cn(tableCellClass, 'max-w-56')}>
+                  <TreatmentNames treatments={chargeItem.treatments} />
                 </td>
                 <td className={cn(tableCellClass, 'font-mono text-xs')}>
                   {chargeItem.effectiveDate ?? '—'}
@@ -167,9 +176,8 @@ export function ChargeItemTableSkeleton({
                 <th className={tableHeadCellClass}>Service Name</th>
                 <th className={tableHeadCellClass}>Code</th>
                 <th className={tableHeadCellClass}>Category</th>
-                <th className={cn(tableHeadCellClass, 'text-right')}>Standard</th>
-                <th className={cn(tableHeadCellClass, 'text-right')}>Cash</th>
-                <th className={cn(tableHeadCellClass, 'text-right')}>Insurance</th>
+                <th className={cn(tableHeadCellClass, 'text-right')}>Price</th>
+                <th className={tableHeadCellClass}>Treatments</th>
                 <th className={tableHeadCellClass}>Effective</th>
                 <th className={tableHeadCellClass}>Free follow-up</th>
                 <th className={tableHeadCellClass}>Status</th>
@@ -195,11 +203,8 @@ export function ChargeItemTableSkeleton({
                   <td className={cn(tableCellClass, 'text-right')}>
                     <Skeleton className="ml-auto h-4 w-16" />
                   </td>
-                  <td className={cn(tableCellClass, 'text-right')}>
-                    <Skeleton className="ml-auto h-4 w-16" />
-                  </td>
-                  <td className={cn(tableCellClass, 'text-right')}>
-                    <Skeleton className="ml-auto h-4 w-16" />
+                  <td className={tableCellClass}>
+                    <Skeleton className="h-4 w-28" />
                   </td>
                   <td className={tableCellClass}>
                     <Skeleton className="h-4 w-20" />

@@ -43,6 +43,8 @@ export async function GET(request: NextRequest) {
       request.nextUrl.searchParams.get('search')?.trim() ||
       undefined;
     const category = request.nextUrl.searchParams.get('category') ?? undefined;
+    const treatmentId = request.nextUrl.searchParams.get('treatmentId') ?? undefined;
+    const forVisit = request.nextUrl.searchParams.get('forVisit') === 'true';
     const isActive = parseIsActive(request.nextUrl.searchParams.get('isActive'));
 
     const safePage = Math.max(1, Math.floor(page));
@@ -55,6 +57,8 @@ export async function GET(request: NextRequest) {
       query,
       category,
       isActive,
+      forVisit,
+      treatmentId,
     });
 
     if (!queryResult.success) {

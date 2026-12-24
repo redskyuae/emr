@@ -1,6 +1,7 @@
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
 import { createChargeItemSchema, type CreateChargeItemInput } from '../schemas/charge-item-schema';
+import { validateChargeItemTreatments } from './charge-item-treatments-validator';
 import { validateChargeItemUniqueness } from './charge-item-uniqueness-validator';
 
 export async function validateCreateChargeItem(
@@ -24,6 +25,15 @@ export async function validateCreateChargeItem(
       errors: uniquenessResult.errors,
       status: uniquenessResult.status,
     };
+  }
+
+  const treatmentsResult = await validateChargeItemTreatments({
+    tenantId,
+    treatmentIds: result.data.treatmentIds ?? [],
+  });
+
+  if (!treatmentsResult.success) {
+    return treatmentsResult;
   }
 
   return { success: true, data: result.data };

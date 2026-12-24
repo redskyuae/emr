@@ -17,7 +17,10 @@ export const chargeItemFormSchema = z
       .trim()
       .min(1, 'Name is required.')
       .max(150, 'Name must be at most 150 characters.')
-      .regex(/^(?=.*\p{L})[\p{L}\p{N} ,&'()\p{Pd}/-]+$/u, 'Name contains unsupported characters.'),
+      .regex(
+        /^(?=.*\p{L})[\p{L}\p{N} +,&'()\p{Pd}/_.:;{}[\]-]+$/u,
+        'Name contains unsupported characters.'
+      ),
     code: z
       .string()
       .trim()
@@ -36,21 +39,11 @@ export const chargeItemFormSchema = z
       .min(1, 'Unit price is required.')
       .refine((value) => !Number.isNaN(Number(value)), 'Unit price must be a number.')
       .refine((value) => Number(value) >= 0, 'Unit price must be zero or more.'),
-    cashPrice: z
-      .string()
-      .refine(
-        (value) => value === '' || (Number.isFinite(Number(value)) && Number(value) >= 0),
-        'Cash price must be zero or more.'
-      ),
-    insuranceContractPrice: z
-      .string()
-      .refine(
-        (value) => value === '' || (Number.isFinite(Number(value)) && Number(value) >= 0),
-        'Insurance contract price must be zero or more.'
-      ),
     effectiveDate: z.union([z.iso.date(), z.literal('')]),
     freeFollowUpEligible: z.boolean(),
     visitChargeKind: z.union([z.enum(VISIT_CHARGE_KINDS), z.literal('')]),
+    // The Treatments this item prices. Only sent for a Procedure.
+    treatments: z.array(z.object({ id: z.number(), name: z.string(), code: z.string() })),
     description: z
       .string()
       .trim()
@@ -107,3 +100,20 @@ export const chargeItemFormSchema = z
   });
 
 export type ChargeItemFormValues = z.infer<typeof chargeItemFormSchema>;
+
+/**
+ * The Treatment links to send. Links nobody changed are left out, which keeps the stored ones, so a
+ * price edit cannot undo a link that was added or removed since the form opened.
+ */
+export function treatmentIdsToSave(
+  { category, treatments }: Pick<ChargeItemFormValues, 'category' | 'treatments'>,
+  saved: ReadonlyArray<{ id: number }> = []
+): number[] | undefined {
+  if (category !== 'PROCEDURE') return [];
+
+  const ids = treatments.map((treatment) => treatment.id);
+  const savedIds = new Set(saved.map((treatment) => treatment.id));
+  const unchanged = ids.length === savedIds.size && ids.every((id) => savedIds.has(id));
+
+  return unchanged ? undefined : ids;
+}

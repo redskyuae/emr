@@ -4,8 +4,8 @@ import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 
-const CHARGE_ITEM_NAME_EXISTS = 'Charge item name {value} already exists.';
-const CHARGE_ITEM_CODE_EXISTS = 'Charge item code {value} already exists.';
+export const CHARGE_ITEM_NAME_EXISTS = 'Charge item name {value} already exists.';
+export const CHARGE_ITEM_CODE_EXISTS = 'Charge item code {value} already exists.';
 
 type ChargeItemUniquenessInput = {
   name: string;
@@ -14,7 +14,7 @@ type ChargeItemUniquenessInput = {
   excludeId?: number;
 };
 
-function duplicateError(template: string, value: string) {
+export function duplicateError(template: string, value: string) {
   return template.replace('{value}', value);
 }
 

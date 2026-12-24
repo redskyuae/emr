@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useDebouncedValue } from '@tanstack/react-pacer';
 import { useForm, useWatch } from 'react-hook-form';
 import { CiCircleAlert } from 'react-icons/ci';
 import {
@@ -84,7 +85,6 @@ const DEFAULT_VALUES: CreateVisitFormValues = {
   paymentClassification: 'SELF_PAY',
   insurer: '',
   policyReference: '',
-  chargeKind: '',
   chargeItemId: '',
   chargeAmount: '',
   amountReceived: '0',
@@ -141,7 +141,18 @@ export function CreateVisitPageImpl({
   const doctorsQuery = useDoctorsQuery({ page: 1, limit: 100, status: 'active' });
   const visitTypesQuery = useVisitTypesQuery({ limit: 100 });
   const admitSourcesQuery = useAdmitSourcesQuery({ limit: 100 });
-  const chargeItemsQuery = useChargeItemsQuery({ page: 1, limit: 999, isActive: true });
+  const [chargeItemSearch, setChargeItemSearch] = useState('');
+  const [debouncedChargeItemSearch] = useDebouncedValue(chargeItemSearch, { wait: 300 });
+  const chargeItemsQuery = useChargeItemsQuery({
+    page: 1,
+    limit: 999,
+    isActive: true,
+    forVisit: true,
+  });
+  const chargeItemSearchQuery = useChargeItemsQuery(
+    { page: 1, limit: 30, isActive: true, query: debouncedChargeItemSearch },
+    { enabled: debouncedChargeItemSearch !== '' }
+  );
   const currentUserQuery = useCurrentUserQuery();
   const { data: canCreate } = useHasPermission('visit:create');
   const { data: canUploadDocuments } = useHasPermission('visit-document:upload');
@@ -187,6 +198,13 @@ export function CreateVisitPageImpl({
     mode === 'appointment'
       ? (appointments.find((item) => String(item.id) === appointmentId) ?? null)
       : null;
+  const treatmentId = appointment?.treatment?.id;
+  const treatmentChargeItemQuery = useChargeItemsQuery(
+    { page: 1, limit: 1, isActive: true, treatmentId },
+    { enabled: treatmentId !== undefined }
+  );
+  const chargeItemsLoading = chargeItemsQuery.isLoading || treatmentChargeItemQuery.isLoading;
+  const chargeItemsError = chargeItemsQuery.isError || treatmentChargeItemQuery.isError;
   useAppointmentVisitPrefill({
     form,
     selectedAppointmentId: appointmentId,
@@ -329,8 +347,8 @@ export function CreateVisitPageImpl({
       values.createInvoice &&
       (!canBill ||
         (values.paymentTiming === 'NOW' && !canRecordPayment) ||
-        chargeItemsQuery.isLoading ||
-        chargeItemsQuery.isError)
+        chargeItemsLoading ||
+        chargeItemsError)
     ) {
       setServerErrors([
         'Billing is not available at Check-in. Create the Visit without an Invoice or retry loading Charge Items.',
@@ -572,9 +590,26 @@ export function CreateVisitPageImpl({
                   patientType={patientTypeQuery.data?.patientType ?? null}
                   visitDate={referenceDate}
                   hasRecentDoctorVisit={Boolean(recentDoctorVisitQuery.data)}
-                  loading={chargeItemsQuery.isLoading}
-                  error={chargeItemsQuery.isError}
-                  onRetry={() => void chargeItemsQuery.refetch()}
+                  treatmentId={treatmentId ?? null}
+                  treatmentChargeItem={
+                    treatmentId === undefined
+                      ? null
+                      : (treatmentChargeItemQuery.data?.data[0] ?? null)
+                  }
+                  chargeItemSearch={{
+                    results: chargeItemSearchQuery.data?.data ?? [],
+                    error: chargeItemSearchQuery.isError,
+                    searching:
+                      chargeItemSearch !== debouncedChargeItemSearch ||
+                      chargeItemSearchQuery.isFetching,
+                    onSearch: setChargeItemSearch,
+                  }}
+                  loading={chargeItemsLoading}
+                  error={chargeItemsError}
+                  onRetry={() => {
+                    void chargeItemsQuery.refetch();
+                    if (treatmentId !== undefined) void treatmentChargeItemQuery.refetch();
+                  }}
                 />
               </div>
             ) : (

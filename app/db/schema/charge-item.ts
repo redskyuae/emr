@@ -47,6 +47,8 @@ export const chargeItem = pgTable(
       .default('LOCAL'),
     category: varchar({ length: 20, enum: CHARGE_ITEM_CATEGORIES }).notNull().default('OTHER'),
     unitPrice: numeric('unit_price', { precision: 12, scale: 2, mode: 'number' }).notNull(),
+    // Retired: a Charge Item has one price, unitPrice (ADR 0057). Both columns are kept so
+    // earlier values are not lost, but nothing reads or writes them.
     cashPrice: numeric('cash_price', { precision: 12, scale: 2, mode: 'number' }),
     insuranceContractPrice: numeric('insurance_contract_price', {
       precision: 12,

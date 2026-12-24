@@ -8473,11 +8473,10 @@ export const openApiDocument = {
         codeType: 'CPT',
         category: 'CONSULTATION',
         unitPrice: 150,
-        cashPrice: 150,
-        insuranceContractPrice: 120,
         freeFollowUpEligible: false,
         effectiveDate: '2026-01-01',
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
+        treatmentIds: [],
         description: 'Configured outpatient consultation service',
         isActive: true,
       },
@@ -8487,7 +8486,8 @@ export const openApiDocument = {
         ...authenticatedErrorResponses,
         '400': chargeItemValidationResponse,
         '409': {
-          description: 'The Charge Item name or code already exists in the Tenant.',
+          description:
+            'The Charge Item name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
           content: jsonContent(schemaRef('ValidationError'), {
             message: 'Charge item code CONS already exists.',
             errors: ['Charge item code CONS already exists.'],
@@ -8509,8 +8509,135 @@ export const openApiDocument = {
           description: 'Filter by active flag. Omit for all Charge Items.',
           schema: { type: 'boolean' },
         },
+        {
+          name: 'treatmentId',
+          in: 'query',
+          required: false,
+          description: 'Only the Charge Item that prices this Treatment.',
+          schema: { type: 'integer', minimum: 1 },
+        },
+        {
+          name: 'forVisit',
+          in: 'query',
+          required: false,
+          description:
+            'Set to true for only the Charge Items Check-in offers without a search: Consultations and Treatment Sessions.',
+          schema: { type: 'boolean' },
+        },
       ],
     }),
+    '/api/v1/charge-items/import': {
+      post: {
+        tags: ['Charge Item'],
+        summary: 'Import Charge Items',
+        description:
+          'Creates many Charge Items at once, or none if any row has an error. Send dryRun first to see every row error and duplicate without saving. Existing Charge Items are never changed. An imported Procedure is linked to the Treatments that share its code and have no Charge Item yet. Requires charge-item:create. tenantId is resolved from the authenticated Session, never from the request.',
+        security: [{ cookieAuth: [] }],
+        requestBody: requestBody('ImportChargeItemsRequest', {
+          dryRun: true,
+          rows: [
+            { name: 'Abhyanga + Swedana', code: 'PK-ABH', category: 'PROCEDURE', unitPrice: 250 },
+            {
+              name: 'General Consultation',
+              code: 'CONS',
+              category: 'CONSULTATION',
+              unitPrice: 200,
+            },
+          ],
+        }),
+        responses: {
+          '200': {
+            description: 'Dry run: the result of checking each row. Nothing was saved.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: { data: schemaRef('ChargeItemImportResult') },
+              },
+              {
+                data: {
+                  dryRun: true,
+                  created: 0,
+                  linkedTreatments: 0,
+                  rows: [
+                    {
+                      index: 0,
+                      name: 'Abhyanga + Swedana',
+                      code: 'PK-ABH',
+                      errors: [],
+                      category: 'PROCEDURE',
+                      unitPrice: 250,
+                      treatmentCount: 2,
+                    },
+                    {
+                      index: 1,
+                      name: 'General Consultation',
+                      code: 'CONS',
+                      errors: ['Charge item code CONS already exists.'],
+                      category: 'CONSULTATION',
+                      unitPrice: 200,
+                      treatmentCount: 0,
+                    },
+                  ],
+                },
+              }
+            ),
+          },
+          '201': {
+            description: 'Every row was created.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: { data: schemaRef('ChargeItemImportResult') },
+              },
+              {
+                data: {
+                  dryRun: false,
+                  created: 1,
+                  linkedTreatments: 2,
+                  rows: [
+                    {
+                      index: 0,
+                      name: 'Abhyanga + Swedana',
+                      code: 'PK-ABH',
+                      errors: [],
+                      category: 'PROCEDURE',
+                      unitPrice: 250,
+                      treatmentCount: 2,
+                    },
+                  ],
+                },
+              }
+            ),
+          },
+          ...authenticatedErrorResponses,
+          '400': validationOrInvalidJsonResponse(
+            'A row has an error, the row count is out of range, or the body is not valid JSON. Nothing was saved.',
+            {
+              rowError: {
+                summary: 'A row cannot be imported',
+                value: {
+                  message: 'Validation failed',
+                  errors: ['Row 2: Charge item code CONS already exists.'],
+                },
+              },
+            }
+          ),
+          '409': {
+            description:
+              'After the rows were checked, a name or code was taken, or a code came to match more Treatments than one Charge Item can price. Nothing was saved.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message:
+                'A Charge Item with one of these names or codes was just added. Check the file again.',
+              errors: [
+                'A Charge Item with one of these names or codes was just added. Check the file again.',
+              ],
+            }),
+          },
+        },
+      },
+    },
     '/api/v1/charge-items/{id}': itemOperations({
       tag: 'Charge Item',
       entity: 'Charge Item',
@@ -8522,11 +8649,10 @@ export const openApiDocument = {
         codeType: 'CPT',
         category: 'CONSULTATION',
         unitPrice: 150,
-        cashPrice: 150,
-        insuranceContractPrice: 120,
         freeFollowUpEligible: false,
         effectiveDate: '2026-01-01',
         visitChargeKind: 'ESTABLISHED_CONSULTATION',
+        treatmentIds: [],
         description: 'Configured outpatient consultation service',
         isActive: true,
       },
@@ -8536,7 +8662,8 @@ export const openApiDocument = {
         ...authenticatedErrorResponses,
         '400': chargeItemValidationResponse,
         '409': {
-          description: 'The new name or code already exists in the Tenant.',
+          description:
+            'The new name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
           content: jsonContent(schemaRef('ValidationError'), {
             message: 'Charge item name General Consultation already exists.',
             errors: ['Charge item name General Consultation already exists.'],
@@ -13650,7 +13777,11 @@ export const openApiDocument = {
         type: 'object',
         required: ['name', 'code', 'category', 'unitPrice'],
         properties: {
-          name: simpleMasterNameProperty(150),
+          name: {
+            ...simpleMasterNameProperty(150),
+            description:
+              "Charge Item name. Must contain a letter, and may also contain numbers, spaces and + , & ' ( ) - / _ . : ; { } [ ].",
+          },
           code: simpleMasterCodeProperty(
             'Charge Item code. The API normalizes this value to uppercase. A CPT code must be 4 digits followed by a digit, F, T, or U (e.g. 99213); an HCPCS code must be a letter A-V followed by 4 digits (e.g. J1100). SERVICE and LOCAL codes use letters, numbers, hyphens, and underscores.',
             20
@@ -13665,18 +13796,8 @@ export const openApiDocument = {
           unitPrice: {
             type: 'number',
             minimum: 0,
-            description: 'Standard price in the Tenant currency, rounded to two decimals.',
-          },
-          cashPrice: {
-            type: ['number', 'null'],
-            minimum: 0,
-            description: 'Patient-paid price. If absent, Standard Price applies.',
-          },
-          insuranceContractPrice: {
-            type: ['number', 'null'],
-            minimum: 0,
             description:
-              'Direct insurer contract price. Not used for patient-paid reimbursement or current Visit billing.',
+              'The one price of the Charge Item in the Tenant currency, rounded to two decimals. New Invoice Lines default to it.',
           },
           freeFollowUpEligible: {
             type: 'boolean',
@@ -13700,6 +13821,13 @@ export const openApiDocument = {
             ],
             description:
               'Explicit Visit service group. CPT level must be chosen from the documented service.',
+          },
+          treatmentIds: {
+            type: 'array',
+            maxItems: 2000,
+            items: { type: 'integer', minimum: 1 },
+            description:
+              'Treatments this Charge Item prices; Procedure category only. The list replaces the stored links. On update, omit it to keep them. A Treatment has at most one Charge Item.',
           },
           description: {
             type: ['string', 'null'],
@@ -13727,11 +13855,10 @@ export const openApiDocument = {
               'codeType',
               'category',
               'unitPrice',
-              'cashPrice',
-              'insuranceContractPrice',
               'freeFollowUpEligible',
               'effectiveDate',
               'visitChargeKind',
+              'treatments',
               'isActive',
               'description',
               'createdOn',
@@ -13744,12 +13871,90 @@ export const openApiDocument = {
                 minLength: 1,
                 description: 'Tenant identifier resolved from the active authenticated Session.',
               },
+              treatments: {
+                type: 'array',
+                description: 'The Treatments this Charge Item prices.',
+                items: {
+                  type: 'object',
+                  required: ['id', 'name', 'code'],
+                  properties: {
+                    id: { type: 'integer', minimum: 1 },
+                    name: { type: 'string' },
+                    code: { type: 'string' },
+                  },
+                },
+              },
               description: { type: ['string', 'null'], maxLength: 500 },
               createdOn: { type: 'string', format: 'date-time' },
               modifiedOn: { type: 'string', format: 'date-time' },
             },
           },
         ],
+      },
+      ImportChargeItemsRequest: {
+        type: 'object',
+        required: ['rows'],
+        properties: {
+          dryRun: {
+            type: 'boolean',
+            default: false,
+            description: 'Check the rows and save nothing.',
+          },
+          rows: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 2000,
+            description:
+              'One object per Charge Item, with the fields of CreateChargeItemRequest except treatmentIds.',
+            items: { type: 'object', additionalProperties: true },
+          },
+        },
+      },
+      ChargeItemImportResult: {
+        type: 'object',
+        required: ['rows', 'dryRun', 'created', 'linkedTreatments'],
+        properties: {
+          dryRun: { type: 'boolean' },
+          created: { type: 'integer', minimum: 0, description: 'Zero in a dry run.' },
+          linkedTreatments: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Treatments linked because they share the code of an imported Procedure.',
+          },
+          rows: {
+            type: 'array',
+            description: 'One result per submitted row, in order.',
+            items: {
+              type: 'object',
+              required: [
+                'index',
+                'name',
+                'code',
+                'errors',
+                'category',
+                'unitPrice',
+                'treatmentCount',
+              ],
+              properties: {
+                index: { type: 'integer', minimum: 0 },
+                name: { type: ['string', 'null'] },
+                code: { type: ['string', 'null'] },
+                category: { oneOf: [schemaRef('ChargeItemCategory'), { type: 'null' }] },
+                unitPrice: { type: ['number', 'null'] },
+                treatmentCount: {
+                  type: 'integer',
+                  minimum: 0,
+                  description: 'Treatments without a price that share this code.',
+                },
+                errors: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Why the row cannot be imported. Empty when it can.',
+                },
+              },
+            },
+          },
+        },
       },
       InvoiceStatus: {
         type: 'string',
@@ -13975,8 +14180,7 @@ export const openApiDocument = {
           unitPrice: {
             type: 'number',
             minimum: 0,
-            description:
-              'Optional price override. Defaults to Cash Price, or Standard Price when Cash Price is absent.',
+            description: 'Optional price override. Defaults to the price of the Charge Item.',
           },
         },
       },

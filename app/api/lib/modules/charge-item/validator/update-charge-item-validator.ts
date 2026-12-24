@@ -5,10 +5,12 @@ import { formatValidationErrors } from '@/app/api/lib/utils/utils';
 import { chargeItemRepository } from '../repository/charge-item-repository';
 import {
   chargeItemIdSchema,
+  TREATMENTS_NEED_PROCEDURE,
   getChargeItemCodeFormatError,
   updateChargeItemSchema,
   type UpdateChargeItemInput,
 } from '../schemas/charge-item-schema';
+import { validateChargeItemTreatments } from './charge-item-treatments-validator';
 import { validateChargeItemUniqueness } from './charge-item-uniqueness-validator';
 
 export type UpdateChargeItemParams = {
@@ -56,6 +58,15 @@ export async function validateUpdateChargeItem(
     return { success: false, errors: [codeFormatError] };
   }
 
+  // Omitted treatmentIds keep the stored links, which only a Procedure may have.
+  if (
+    payloadResult.data.treatmentIds === undefined &&
+    payloadResult.data.category !== 'PROCEDURE' &&
+    existingChargeItem.treatments.length > 0
+  ) {
+    return { success: false, errors: [TREATMENTS_NEED_PROCEDURE] };
+  }
+
   const uniquenessResult = await validateChargeItemUniqueness({
     ...payloadResult.data,
     tenantId,
@@ -68,6 +79,16 @@ export async function validateUpdateChargeItem(
       errors: uniquenessResult.errors,
       status: uniquenessResult.status,
     };
+  }
+
+  const treatmentsResult = await validateChargeItemTreatments({
+    tenantId,
+    treatmentIds: payloadResult.data.treatmentIds ?? [],
+    chargeItemId: idResult.data,
+  });
+
+  if (!treatmentsResult.success) {
+    return treatmentsResult;
   }
 
   return {

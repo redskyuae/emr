@@ -314,7 +314,7 @@ A same-day ordering number assigned when a Patient checks in for a Visit. A Queu
 
 ## Treatment
 
-A Tenant-scoped Master that names a clinical protocol or programme a Patient may receive, such as Abhyanga + Swedana. A Treatment carries planned Session templates, duration, and resource requirements used when booking a Procedure Appointment. Distinct from Charge Item, which is the priced catalogue entry, and from VisitType, which classifies the Visit itself.
+A Tenant-scoped Master that names a clinical protocol or programme a Patient may receive, such as Abhyanga + Swedana. A Treatment carries planned Session templates, duration, and resource requirements used when booking a Procedure Appointment. Distinct from Charge Item, which is the priced catalogue entry (a Treatment has at most one), and from VisitType, which classifies the Visit itself.
 
 ## Treatment Session
 
@@ -478,7 +478,7 @@ The list of Admissions, defaulting to Active Admissions, used by ward staff to s
 
 ## Charge Item
 
-A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries a Standard Price, optional Cash Price and Insurance Contract Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Patient-paid Invoice Lines default to Cash Price when configured, otherwise Standard Price. Insurance Contract Price is stored for future direct insurer billing and is not used for Patient reimbursement.
+A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0057).
 
 ## Charge Item Category
 
