@@ -35,6 +35,7 @@ export function emptySourceSyncStats() {
     visits: emptyCounts(),
     treatments: emptyCounts(),
     treatmentSessions: emptyCounts(),
+    consultations: emptyCounts(),
     // Parked records applied because what they waited for arrived.
     released: emptyCounts(),
   };
@@ -46,6 +47,7 @@ const STATS_KEY = {
   visits: 'visits',
   treatments: 'treatments',
   'treatment-sessions': 'treatmentSessions',
+  consultations: 'consultations',
 } as const;
 
 /** What processing a delivery needs: the Tenant, the batch filter, and where to log and count. */
@@ -171,7 +173,9 @@ async function processBatch(
     level: settlement === 'ack' ? 'info' : 'error',
     settlement,
     outcomes,
-    ...(batch.type === 'patients' || batch.type === 'treatments' ? { released } : {}),
+    ...(batch.type === 'patients' || batch.type === 'visits' || batch.type === 'treatments'
+      ? { released }
+      : {}),
   });
 
   return settlements;

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   check,
   doublePrecision,
+  index,
   integer,
   pgTable,
   text,
@@ -40,6 +41,9 @@ export const patientVitalSign = pgTable(
     painScore: integer('pain_score'),
     notes: text(),
     recordedByUserId: varchar('recorded_by_user_id', { length: 255 }).notNull(),
+    // The Source Consultation these Vital Signs came from; they are replaced as a set each time
+    // it syncs. Null for Vital Signs recorded here.
+    sourceConsultationId: integer('source_consultation_id'),
     isDeleted,
     createdOn,
     modifiedOn,
@@ -49,6 +53,10 @@ export const patientVitalSign = pgTable(
     singleClinicalParentCheck: check(
       'patient_vital_sign_single_parent_check',
       sql`not (${table.visitId} is not null and ${table.admissionId} is not null)`
+    ),
+    tenantSourceConsultationIdx: index('patient_vital_sign_tenant_source_consultation_idx').on(
+      table.tenantId,
+      table.sourceConsultationId
     ),
   })
 );

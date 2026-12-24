@@ -6,13 +6,24 @@ export function hasNoNul(value: string | null | undefined) {
 }
 
 /**
+ * Whether text is well-formed UTF-16: a lone surrogate (half of a character, such as \ud800)
+ * cannot be encoded as UTF-8, and PostgreSQL refuses it in JSONB, so a parked record holding one
+ * would fail to park on every delivery.
+ */
+export function isWellFormedText(value: string | null | undefined) {
+  return value?.isWellFormed() ?? true;
+}
+
+/**
  * Optional Source System text: trimmed, with blank or missing values read as null. Text with a
- * NUL character is refused here, so it fails validation instead of every write retrying it.
+ * NUL character or a lone surrogate is refused here, so it fails validation instead of every
+ * write retrying it.
  */
 export function optionalText(field: string) {
   return z
     .string({ error: `${field} must be text.` })
     .refine(hasNoNul, `${field} must not contain a NUL character.`)
+    .refine(isWellFormedText, `${field} must not contain a broken character.`)
     .nullable()
     .optional()
     .transform((value) => {
@@ -151,7 +162,8 @@ export function isBlockedByRemoval(removal: { sourceVersion: number }, stamp: So
 }
 
 /** The kinds of Source System record that sync, as `source_sync_removal` names them. */
-export type SourceRecordType = 'patient' | 'visit' | 'treatment' | 'treatment-session';
+export type SourceRecordType =
+  'patient' | 'visit' | 'treatment' | 'treatment-session' | 'consultation';
 
 /**
  * Whether a change is no newer than what the EMR already holds: a lower sourceVersion, or the
@@ -174,7 +186,13 @@ export function isStaleChange(
   return stored.isDeleted || stamp.sourceHash === stored.sourceHash;
 }
 
-const SOURCE_SYNC_TYPES = ['patients', 'visits', 'treatments', 'treatment-sessions'] as const;
+const SOURCE_SYNC_TYPES = [
+  'patients',
+  'visits',
+  'treatments',
+  'treatment-sessions',
+  'consultations',
+] as const;
 
 const batchSchema = z.object(
   {
@@ -195,7 +213,7 @@ export const sourceSyncBatchSchema = z
   .object(
     {
       type: z.enum(SOURCE_SYNC_TYPES, {
-        error: 'type must be patients, visits, treatments or treatment-sessions.',
+        error: 'type must be patients, visits, treatments, treatment-sessions or consultations.',
       }),
       client: optionalText('client'),
       body: z.string({ error: 'body must be a JSON string.' }),

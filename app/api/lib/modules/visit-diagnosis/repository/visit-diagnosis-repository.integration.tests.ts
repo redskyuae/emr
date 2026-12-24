@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
@@ -207,6 +208,40 @@ describe('VisitDiagnosis repository', () => {
     const allRows = await db.select().from(visitDiagnosisTable);
     expect(allRows).toHaveLength(2);
     expect(allRows.every(({ isDeleted, deletedOn }) => isDeleted && deletedOn)).toBe(true);
+  });
+
+  it('should keep the Source Consultation of a diagnosis only while it is saved as it was', async () => {
+    const visitId = await seedVisit(tenantA);
+    const codes = await seedCodes(tenantA);
+    await db.insert(visitDiagnosisTable).values([
+      {
+        ...icd(codes.rheumatoid.id, 'PRINCIPAL', 'Since childhood'),
+        visitId,
+        tenantId: tenantA,
+        sortOrder: 1,
+        sourceConsultationId: 14988,
+      },
+      {
+        ...icd(codes.lowBackPain.id, 'SECONDARY', 'Acute'),
+        visitId,
+        tenantId: tenantA,
+        sortOrder: 2,
+        sourceConsultationId: 14988,
+      },
+    ]);
+
+    await visitDiagnosisRepository.replaceVisitDiagnoses(tenantA, visitId, [
+      ayurveda(codes.amavata.id, 'PRINCIPAL'),
+      icd(codes.rheumatoid.id, 'PRINCIPAL', 'Since childhood'),
+      icd(codes.lowBackPain.id, 'SECONDARY', 'Chronic'),
+    ]);
+
+    const rows = await db
+      .select()
+      .from(visitDiagnosisTable)
+      .where(eq(visitDiagnosisTable.isDeleted, false))
+      .orderBy(asc(visitDiagnosisTable.sortOrder));
+    expect(rows.map((row) => row.sourceConsultationId)).toEqual([null, 14988, null]);
   });
 
   it('should roll back the whole replace when the new list breaks the Principal index', async () => {

@@ -1,0 +1,271 @@
+{
+  "sourceId": 14988,
+  "sourceVersion": 48213,
+  "hash": "9f2c000000000000000000000000000000000000000000000000000000000000",
+  "operation": "upsert",
+  "data": {
+    "visitSourceId": 15074,
+    "patientSourceId": 9001,
+    "mrn": "TCMTEST-01",
+    "endedAt": "2026-11-24T10:30:00",
+    "assessmentCompletedAt": "2026-11-24T09:00:00",
+    "visitEndedAt": "2026-11-24T10:30:00",
+    "diagnosisRemarks": "text",
+    "impression": "Lumbar strain.",
+    "plan": "Rest, physiotherapy.",
+    "vitalSigns": [
+      {
+        "setId": 1,
+        "takenAt": "2026-11-24T09:00:00",
+        "name": "Pulse",
+        "value": "78",
+        "unit": "bpm"
+      }
+    ],
+    "painAssessments": [
+      {
+        "enteredAt": "2026-11-24T09:00:00",
+        "score": 7
+      }
+    ],
+    "illnesses": [
+      {
+        "chiefComplaint": "text",
+        "location": "text",
+        "quality": "text",
+        "severity": "text",
+        "duration": "text",
+        "associatedSymptom": "text",
+        "timing": "text",
+        "context": "text",
+        "modifyingFactor": "text",
+        "isCurrent": false
+      }
+    ],
+    "diagnoses": [
+      {
+        "code": "text",
+        "description": "text",
+        "narrative": "text",
+        "isPrimary": false
+      }
+    ],
+    "procedureNotes": [
+      {
+        "id": 1,
+        "text": "text"
+      }
+    ],
+    "reviewOfSystems": {
+      "constitutional": {
+        "status": "text",
+        "notes": null
+      },
+      "eyes": {
+        "status": "text",
+        "notes": null
+      },
+      "enmt": {
+        "status": "text",
+        "notes": null
+      },
+      "cardio": {
+        "status": "text",
+        "notes": null
+      },
+      "resp": {
+        "status": "text",
+        "notes": "text"
+      },
+      "gastro": {
+        "status": "text",
+        "notes": "text"
+      },
+      "genitoMale": {
+        "status": "text",
+        "notes": "text"
+      },
+      "genitoFemale": {
+        "status": "text",
+        "notes": null
+      },
+      "musculo": {
+        "status": "text",
+        "notes": "text"
+      },
+      "skin": {
+        "status": "text",
+        "notes": "text"
+      },
+      "neuro": {
+        "status": "text",
+        "notes": null
+      },
+      "psychiatric": {
+        "status": "text",
+        "notes": null
+      },
+      "endocrine": {
+        "status": "text",
+        "notes": null
+      },
+      "hematologic": {
+        "status": "text",
+        "notes": null
+      },
+      "allergic": {
+        "status": "text",
+        "notes": "text"
+      }
+    },
+    "pfsh": {
+      "medical": {
+        "priorIllnessStatus": "text",
+        "priorIllness": "text",
+        "priorOperationStatus": "text",
+        "currentMedicationStatus": "text",
+        "medicineAllergy": "text",
+        "foodAllergy": "text",
+        "otherAllergyStatus": "text",
+        "otherAllergy": "text",
+        "immunizationStatus": "text",
+        "feedingStatus": "text"
+      },
+      "family": {
+        "healthStatusOfFamilyMember": {
+          "answer": "No",
+          "notes": null
+        },
+        "specificDiseasesRelatedProblem": {
+          "answer": "No",
+          "notes": null
+        },
+        "diseasesOfFamilyMember": {
+          "answer": "No",
+          "notes": null
+        }
+      },
+      "social": {
+        "maritalOrLiving": "text",
+        "currentEmployment": "text",
+        "employmentStatus": "text",
+        "occupationalHistory": "text",
+        "useOfDrugOrAlcohol": "text",
+        "alcoholDrinkingStatus": "text",
+        "levelOfEducation": "text",
+        "otherRelevantSocial": "text"
+      }
+    },
+    "physicalExam": {
+      "constitutional": {
+        "status": "text",
+        "notes": "text"
+      },
+      "eyes": {
+        "status": "text",
+        "notes": "text"
+      },
+      "enmt": {
+        "status": "text",
+        "notes": "text"
+      },
+      "cardio": {
+        "status": "text",
+        "notes": null
+      },
+      "resp": {
+        "status": "text",
+        "notes": "text"
+      },
+      "gastro": {
+        "status": "text",
+        "notes": null
+      },
+      "genitoMale": {
+        "status": "text",
+        "notes": null
+      },
+      "genitoFemale": {
+        "status": "text",
+        "notes": null
+      },
+      "neck": {
+        "status": "text",
+        "notes": "text"
+      },
+      "chest": {
+        "status": "text",
+        "notes": "text"
+      },
+      "lymphatic": {
+        "status": "text",
+        "notes": null
+      },
+      "musculo": {
+        "status": "text",
+        "notes": "text"
+      },
+      "skin": {
+        "status": "text",
+        "notes": "text"
+      },
+      "neuro": {
+        "status": "text",
+        "notes": null
+      },
+      "psychiatry": {
+        "status": "text",
+        "notes": null
+      },
+      "ayurveda": {
+        "dietOther": null,
+        "vikritiOther": null,
+        "prakritiParikshaOther": null,
+        "aharaDietHabits": null,
+        "viharaLifestyle": null,
+        "sleepPatterns": null,
+        "bowelHabits": null,
+        "addictions": null,
+        "prakriti": "text",
+        "vikriti": "text",
+        "saraTissueQuality": "text",
+        "samhananaBodyBuild": "text",
+        "pramanaMeasurement": "text",
+        "satmyaSuitability": "text",
+        "satvaMentalStrength": "text",
+        "aharaShaktiAppetite": "text",
+        "vyayamaShaktiExerciseCapacity": "text",
+        "vayaAge": "text",
+        "lmp": null,
+        "contraception": null,
+        "obstetricHistory": null,
+        "nadiPulse": "text",
+        "malaStool": "text",
+        "mutraUrine": "text",
+        "jihvaTongue": "text",
+        "shabdaVoice": "text",
+        "sparshaSkin": "text",
+        "drikEyes": "text",
+        "akrutiBodyBuild": "text",
+        "menstrualCycleStatus": "text",
+        "vataStatus": "text",
+        "pittaStatus": "text",
+        "kaphaStatus": "text",
+        "vikritiVataStatus": "text",
+        "vikritiPittaStatus": "text",
+        "vikritiKaphaStatus": "text",
+        "dualStatus": "text",
+        "tridoshicStatus": "text"
+      }
+    },
+    "endVisit": {
+      "presentingComplaint": "text",
+      "examinationFinding": "text",
+      "recommendation": "text",
+      "sickLeave": false,
+      "sickLeaveFrom": null,
+      "sickLeaveTo": null,
+      "hasSignature": true
+    }
+  }
+}

@@ -10,6 +10,11 @@ import type { VisitDiagnosis, VisitDiagnosisEntry } from '../schemas/visit-diagn
 
 const icdMappingTable = alias(diagnosisCodeTable, 'icd_mapping');
 
+type StoredDiagnosis = Pick<
+  VisitDiagnosisEntry,
+  'notes' | 'codeSystem' | 'diagnosisType' | 'diagnosisCodeId' | 'ayurvedaDiagnosisCodeId'
+>;
+
 type DiagnosisCodeReference = { id: number; code: string; isDeleted: boolean };
 
 // Recorded codes are joined without an is_deleted filter so a Visit's history
@@ -126,10 +131,24 @@ async function getAyurvedaDiagnosisCodeReferences(
     );
 }
 
+// Two rows with one key are the same diagnosis, recorded the same way.
+function diagnosisKey(diagnosis: StoredDiagnosis) {
+  return JSON.stringify([
+    diagnosis.codeSystem,
+    diagnosis.diagnosisCodeId ?? diagnosis.ayurvedaDiagnosisCodeId,
+    diagnosis.diagnosisType,
+    diagnosis.notes?.trim() || null,
+  ]);
+}
+
 /**
  * Replaces a Visit's whole diagnosis list atomically: the current rows are soft
  * deleted and the new list is inserted in array order. Locking the Visit row
  * serialises concurrent saves of the same Visit.
+ *
+ * A diagnosis saved as it was keeps the Source Consultation it came from, so
+ * Consultation Sync can still correct or remove it. One whose type or notes
+ * were edited here belongs to the EMR from then on.
  */
 async function replaceVisitDiagnoses(
   tenantId: string,
@@ -145,7 +164,7 @@ async function replaceVisitDiagnoses(
       .where(and(eq(visitTable.id, visitId), eq(visitTable.tenantId, tenantId)))
       .for('update');
 
-    await tx
+    const replaced = await tx
       .update(visitDiagnosisTable)
       .set({ isDeleted: true, modifiedOn: deletedOn, deletedOn })
       .where(
@@ -154,7 +173,18 @@ async function replaceVisitDiagnoses(
           eq(visitDiagnosisTable.visitId, visitId),
           eq(visitDiagnosisTable.isDeleted, false)
         )
-      );
+      )
+      .returning({
+        notes: visitDiagnosisTable.notes,
+        codeSystem: visitDiagnosisTable.codeSystem,
+        diagnosisType: visitDiagnosisTable.diagnosisType,
+        diagnosisCodeId: visitDiagnosisTable.diagnosisCodeId,
+        sourceConsultationId: visitDiagnosisTable.sourceConsultationId,
+        ayurvedaDiagnosisCodeId: visitDiagnosisTable.ayurvedaDiagnosisCodeId,
+      });
+    const sourceConsultationIds = new Map(
+      replaced.map((row) => [diagnosisKey(row), row.sourceConsultationId])
+    );
 
     if (diagnoses.length === 0) {
       return;
@@ -170,6 +200,7 @@ async function replaceVisitDiagnoses(
         diagnosisType: diagnosis.diagnosisType,
         diagnosisCodeId: diagnosis.diagnosisCodeId,
         ayurvedaDiagnosisCodeId: diagnosis.ayurvedaDiagnosisCodeId,
+        sourceConsultationId: sourceConsultationIds.get(diagnosisKey(diagnosis)) ?? null,
       }))
     );
   });

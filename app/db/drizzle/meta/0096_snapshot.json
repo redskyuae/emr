@@ -1,5 +1,5 @@
 {
-  "id": "15928bc0-ab1c-4619-b1ef-2aab8e98cac3",
+  "id": "bc6661bb-7d51-461d-919d-a885a2b7c403",
   "prevId": "0474b27f-22d5-4695-9c58-7f4edcf5cdaf",
   "version": "7",
   "dialect": "postgresql",
@@ -4612,6 +4612,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "source_id": {
+          "name": "source_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_version": {
+          "name": "source_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_hash": {
+          "name": "source_hash",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_consultation_id": {
+          "name": "source_consultation_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -4673,6 +4697,49 @@
             },
             {
               "expression": "visit_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clinical_note_tenant_source_idx": {
+          "name": "clinical_note_tenant_source_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"clinical_note\".\"source_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clinical_note_tenant_source_consultation_idx": {
+          "name": "clinical_note_tenant_source_consultation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_consultation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -6475,6 +6542,122 @@
           ],
           "isUnique": true,
           "where": "\"nationality\".\"is_deleted\" = false",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.parked_source_consultation": {
+      "name": "parked_source_consultation",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "parked_source_consultation_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_version": {
+          "name": "source_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_hash": {
+          "name": "source_hash",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visit_source_id": {
+          "name": "visit_source_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parked_on": {
+          "name": "parked_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "parked_source_consultation_tenant_source_idx": {
+          "name": "parked_source_consultation_tenant_source_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "parked_source_consultation_tenant_visit_idx": {
+          "name": "parked_source_consultation_tenant_visit_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "visit_source_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -8596,6 +8779,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "source_consultation_id": {
+          "name": "source_consultation_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -8624,7 +8813,29 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "patient_vital_sign_tenant_source_consultation_idx": {
+          "name": "patient_vital_sign_tenant_source_consultation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_consultation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "patient_vital_sign_patient_id_patient_id_fk": {
           "name": "patient_vital_sign_patient_id_patient_id_fk",
@@ -11939,12 +12150,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "charge_item_id": {
-          "name": "charge_item_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -12054,21 +12259,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "treatment_charge_item_idx": {
-          "name": "treatment_charge_item_idx",
-          "columns": [
-            {
-              "expression": "charge_item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -12078,19 +12268,6 @@
           "tableTo": "therapist_skill",
           "columnsFrom": [
             "therapist_skill_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "treatment_charge_item_id_charge_item_id_fk": {
-          "name": "treatment_charge_item_id_charge_item_id_fk",
-          "tableFrom": "treatment",
-          "tableTo": "charge_item",
-          "columnsFrom": [
-            "charge_item_id"
           ],
           "columnsTo": [
             "id"
@@ -12601,6 +12778,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "source_consultation_id": {
+          "name": "source_consultation_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -12641,6 +12824,27 @@
             },
             {
               "expression": "visit_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "visit_diagnosis_tenant_source_consultation_idx": {
+          "name": "visit_diagnosis_tenant_source_consultation_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_consultation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

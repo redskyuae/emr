@@ -384,6 +384,18 @@ The one-way flow that applies the Source System's treatments to a Tenant's Patie
 
 A Source Visit held back because its Patient has not arrived through Patient Sync and no EMR Patient has its MRN. It is applied as soon as Patient Sync brings in that Patient. A Parked Visit is sync state, not a Visit: it never appears in Visit lists.
 
+## Source Consultation
+
+The clinical record of one consultation in a Source Visit, as the Source System describes it, identified by its own `sourceId` and naming its Source Visit by `visitSourceId`. It maps to exactly one Consultation note for its whole history, including after it is removed or merged, and owns the Progress Notes, Vital Signs and Visit Diagnoses it writes under that Visit.
+
+## Consultation Sync
+
+The one-way flow that applies Source Consultation changes, received over Ably, under the Tenant's Visits: a Consultation note, a Progress Note per procedure note, Vital Signs and Visit Diagnoses. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one the Consultation note holds, or the same with different content. Its notes are authored by the Visit's Doctor and signed when the Source System signed them (ADR 0056). It never changes the Visit itself, and rows entered in the EMR are never touched. See `docs/source-sync.md`.
+
+## Parked Consultation
+
+A Source Consultation held back because its Visit has not arrived through Visit Sync. It is applied as soon as Visit Sync brings in that Visit. A Parked Consultation is sync state, not a Clinical Note: it never appears on a Visit.
+
 ## Doctor Signed
 
 How the Visits list shows an In Consultation Visit once its Doctor has signed a Clinical Note they wrote on it: the Doctor's part of the Visit is done and it waits to be completed. Doctor Signed is not a Visit Status — signing never changes the Visit lifecycle, and the Visit stays an Active Visit until it is completed or cancelled. It is read from the signed Clinical Notes written by the Visit's Doctor (`doctorSignedAt`); a note signed by anyone else, such as a Nursing note, does not make a Visit Doctor Signed.
@@ -466,7 +478,7 @@ The list of Admissions, defaulting to Active Admissions, used by ward staff to s
 
 ## Charge Item
 
-A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0056).
+A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0057).
 
 ## Charge Item Category
 
