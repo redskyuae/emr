@@ -127,7 +127,10 @@ export function VisitBillingFields({
     if (!createInvoice || loading || error) return;
     const context = {
       visit: `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}:${treatmentId ?? ''}`,
-      treatmentPrice: `${treatmentChargeItem?.id ?? ''}`,
+      // Everything the suggestion takes from the item, so a new price on the same item counts too.
+      treatmentPrice: treatmentChargeItem
+        ? `${treatmentChargeItem.id}:${treatmentChargeItem.unitPrice}:${treatmentChargeItem.effectiveDate ?? ''}:${treatmentChargeItem.freeFollowUpEligible}`
+        : '',
     };
     const last = lastSuggestedContext.current;
     lastSuggestedContext.current = context;

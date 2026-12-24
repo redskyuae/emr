@@ -3,6 +3,7 @@
 import { createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ImportChargeItemsRequest } from '@/app/api/v1/charge-items/import/types';
@@ -13,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type Reply = (request: ImportChargeItemsRequest) => Response;
+type Reply = (request: ImportChargeItemsRequest) => Response | Promise<Response>;
 
 const checkedRows = (request: ImportChargeItemsRequest, errorsOf: (code: unknown) => string[]) =>
   Response.json({
@@ -33,7 +34,20 @@ const checkedRows = (request: ImportChargeItemsRequest, errorsOf: (code: unknown
     },
   });
 
-function openWithFile(codes: string[], reply: Reply, moreLines: string[] = []) {
+function dialogWith(client: QueryClient, open: boolean, onClose: () => void) {
+  return createElement(
+    QueryClientProvider,
+    { client },
+    createElement(ImportChargeItemsDialog, { open, onClose })
+  );
+}
+
+function openWithFile(
+  codes: string[],
+  reply: Reply,
+  moreLines: string[] = [],
+  onClose: () => void = vi.fn()
+) {
   const requests: ImportChargeItemsRequest[] = [];
   vi.stubGlobal(
     'fetch',
@@ -43,20 +57,17 @@ function openWithFile(codes: string[], reply: Reply, moreLines: string[] = []) {
       return reply(request);
     })
   );
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(ImportChargeItemsDialog, { open: true, onClose: vi.fn() })
-    )
-  );
+  const client = new QueryClient();
+  const view = render(dialogWith(client, true, onClose));
   const lines = codes.map((code) => `Item ${code},${code},Other,10`);
   const csv = ['Name,Code,Category,Price', ...lines, ...moreLines];
   fireEvent.change(screen.getByLabelText('Price list file'), {
     target: { files: [new File([csv.join('\n')], 'prices.csv')] },
   });
 
-  return requests;
+  return Object.assign(requests, {
+    setOpen: (open: boolean) => view.rerender(dialogWith(client, open, onClose)),
+  });
 }
 
 describe('ImportChargeItemsDialog', () => {
@@ -101,6 +112,36 @@ describe('ImportChargeItemsDialog', () => {
     // The second row sent is the file's row 4.
     expect(await screen.findByText('Row 4: Problem with C')).toBeTruthy();
     expect(screen.queryByText(/Row 2:/)).toBeNull();
+  });
+
+  it.each([
+    ['close the dialog when it is still open', [], 1],
+    ['close nothing after staff dismissed the dialog', [false], 0],
+    ['leave a dialog that staff opened since alone', [false, true], 0],
+  ])('should, once imported, %s', async (_case, openSteps, closed) => {
+    let finishImport: (response: Response) => void = () => {};
+    const onClose = vi.fn();
+    const success = vi.spyOn(toast, 'success');
+    const dialog = openWithFile(
+      ['A'],
+      (request) =>
+        request.dryRun
+          ? checkedRows(request, () => [])
+          : new Promise<Response>((resolve) => (finishImport = resolve)),
+      [],
+      onClose
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 Charge Item' }));
+    await waitFor(() => expect(dialog).toHaveLength(2));
+
+    openSteps.forEach(dialog.setOpen);
+    finishImport(
+      Response.json({ data: { rows: [], dryRun: false, created: 1, linkedTreatments: 0 } })
+    );
+
+    await waitFor(() => expect(success).toHaveBeenCalledWith('1 Charge Item imported.'));
+    expect(onClose).toHaveBeenCalledTimes(closed);
+    success.mockRestore();
   });
 
   it('should import the good rows beside one with a spreadsheet error', async () => {

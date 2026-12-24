@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CiCircleAlert, CiCircleCheck } from 'react-icons/ci';
 import { PiDownloadSimpleLight, PiUploadSimpleLight } from 'react-icons/pi';
 import { toast } from 'sonner';
@@ -59,10 +59,20 @@ export function ImportChargeItemsDialog({ open, onClose }: { open: boolean; onCl
 
 function ImportChargeItems({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // The dialog can be dismissed while an import runs. The import still finishes, but closing then
+  // would close whatever staff opened since.
+  const onScreen = useRef(false);
   const [checking, setChecking] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [checked, setChecked] = useState<CheckedFile | null>(null);
   const importMutation = useImportChargeItems();
+
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
 
   const readyRows = checked?.results.filter((row) => row.errors.length === 0) ?? [];
   const problemRows = checked?.results.filter((row) => row.errors.length > 0) ?? [];
@@ -140,7 +150,7 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
         `${count(data.created, 'Charge Item')} imported.` +
           (data.linkedTreatments > 0 ? ` ${count(data.linkedTreatments, 'Treatment')} linked.` : '')
       );
-      onClose();
+      if (onScreen.current) onClose();
     } catch (error) {
       // The refusal numbers the rows that were sent; staff know them by their row in the file.
       const refusal = getApiErrors(error).map((message) =>

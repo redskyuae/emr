@@ -270,8 +270,8 @@ describe('Visit Billing', () => {
 
       return {
         user,
-        refresh: (treatmentId = 7) =>
-          view.rerender(createElement(Form, { ...props, treatmentId, treatmentChargeItem: steam })),
+        refresh: (treatmentId = 7, treatmentChargeItem = steam) =>
+          view.rerender(createElement(Form, { ...props, treatmentId, treatmentChargeItem })),
       };
     }
 
@@ -281,6 +281,41 @@ describe('Visit Billing', () => {
 
       await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('22'));
       expect(amount().value).toBe('90');
+    });
+
+    it('should follow a new price on the same Charge Item, with an untouched Payment', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      refresh(7, { ...abhyanga, unitPrice: 400 });
+
+      await waitFor(() => expect(amount().value).toBe('400'));
+      expect(screen.getByTestId('charge-item-id').textContent).toBe('21');
+      expect(screen.getByTestId('amount-received').textContent).toBe('400');
+    });
+
+    it('should drop the same Charge Item once it is no longer effective', async () => {
+      const { refresh } = await openWithSuggestion();
+      refresh(7, { ...abhyanga, effectiveDate: '2027-01-01' });
+
+      await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('20'));
+      expect(amount().value).toBe('250');
+    });
+
+    it('should keep what staff entered when the same Charge Item gets a new price', async () => {
+      const { user, refresh } = await openWithSuggestion();
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      const payment = screen.getByLabelText('Amount received');
+      await user.clear(payment);
+      await user.type(payment, '50');
+      refresh(7, { ...abhyanga, unitPrice: 400 });
+      await waitFor(() => expect(amount().value).toBe('400'));
+      expect(screen.getByTestId('amount-received').textContent).toBe('50');
+
+      await user.clear(amount());
+      await user.type(amount(), '300');
+      refresh(7, { ...abhyanga, unitPrice: 450 });
+      expect(amount().value).toBe('300');
+      expect(screen.getByTestId('amount-received').textContent).toBe('50');
     });
 
     it('should keep an amount or a Charge Item that staff entered', async () => {
