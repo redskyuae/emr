@@ -1,0 +1,293 @@
+{
+  "mergedIntoSourceId": null,
+  "data": {
+    "doctorName": "Test Doctor",
+    "startedAt": "2026-11-24T09:00:00",
+    "historyLevel": 2,
+    "hpiLevel": 2,
+    "pfshLevel": 1,
+    "rosCount": 14,
+    "physicalExamLevel": 2,
+    "assessmentCompleted": false,
+    "visitEnded": true,
+    "emCode": "99213",
+    "emDescription": "text",
+    "isActive": true,
+    "mdmSelected": ["OneOrMoreLabTestRequested", "PhysicalTherapy"],
+    "vitalSigns": [
+      {
+        "takenBy": "text",
+        "isReassessment": false,
+        "id": 1,
+        "rangeFrom": "55",
+        "rangeTo": "109",
+        "isRequired": false
+      }
+    ],
+    "painAssessments": [
+      {
+        "id": 1,
+        "level": "Severe",
+        "assessmentType": 1,
+        "painScaleType": 1,
+        "vasMm": null,
+        "isReassessment": false,
+        "unableToAssess": false,
+        "unableToAssessReason": null,
+        "location": "text",
+        "character": "text",
+        "duration": "text",
+        "pattern": "text",
+        "aggravatingFactors": "text",
+        "relievingFactors": "text",
+        "functionalImpact": "text",
+        "notes": "text",
+        "episodeSourceId": 62,
+        "assessedBy": "text",
+        "reviewed": false
+      }
+    ],
+    "painEpisodes": [
+      {
+        "id": 62,
+        "primaryVisitSourceId": 15074,
+        "serviceLine": 1,
+        "conditionCluster": 1,
+        "episodeStatus": 1,
+        "startDate": "2026-11-24",
+        "plannedWeeks": 1,
+        "plannedEndDate": "2026-11-24",
+        "closedDate": null,
+        "refusedTreatment": false,
+        "postProceduralPain": false,
+        "tissueInjuryWithin90Days": false,
+        "tissueInjuryDate": null,
+        "exclusionNotes": null
+      }
+    ],
+    "illnesses": [
+      {
+        "id": 1,
+        "hpiStatus": 1,
+        "hpiCount": 1,
+        "createdAt": "2026-11-24T09:00:00"
+      }
+    ],
+    "medicalConditions": [
+      {
+        "name": "Diabetes",
+        "notes": "text",
+        "isPresent": true,
+        "onsetDate": "2020-01-15",
+        "resolvedDate": null
+      }
+    ],
+    "currentMedications": [
+      {
+        "id": 1,
+        "name": "text"
+      }
+    ],
+    "priorOperations": [
+      {
+        "id": 1,
+        "code": "text",
+        "name": "text"
+      }
+    ],
+    "allergies": [
+      {
+        "id": 1,
+        "typeId": 2,
+        "typeCode": "DA",
+        "severityId": 2,
+        "severityCode": "MO",
+        "description": "text",
+        "reaction": "text",
+        "identifiedAt": "2026-11-24T09:00:00"
+      }
+    ],
+    "smoking": [
+      {
+        "id": 1,
+        "status": "text",
+        "device": null,
+        "frequency": 1.5,
+        "frequencyUnit": null,
+        "startAge": 1,
+        "stopAge": 1
+      }
+    ],
+    "physicalActivity": [
+      {
+        "id": 1,
+        "type": "text",
+        "frequency": 1,
+        "averageDuration": "text"
+      }
+    ],
+    "pregnancies": [
+      {
+        "id": 1,
+        "pregnancies": 1,
+        "parity": 1,
+        "abortions": 1
+      }
+    ],
+    "immunizations": [
+      {
+        "id": 1,
+        "name": "text",
+        "dosage": "text",
+        "dosageUnit": "text",
+        "administeredAt": "2026-01-10T00:00:00"
+      }
+    ],
+    "growth": [
+      {
+        "id": 1,
+        "enteredAt": null,
+        "age": 1.5,
+        "weight": 1.5,
+        "height": 1.5,
+        "headCircumference": 1.5,
+        "weightAgePercentile": 1.5,
+        "heightAgePercentile": 1.5,
+        "headCircumferencePercentile": 1.5,
+        "weightStaturePercentile": 1.5,
+        "notes": null
+      }
+    ],
+    "problems": [
+      {
+        "id": 1,
+        "name": "text",
+        "diagnosisCode": "text",
+        "severity": "text",
+        "onsetDate": "2025-05-01",
+        "resolvedDate": null,
+        "isResolved": false,
+        "isDeleted": false
+      }
+    ],
+    "diagnoses": [
+      {
+        "id": 1,
+        "isPrior": false,
+        "isReasonForVisit": false,
+        "isConfidential": false,
+        "isObservation": false,
+        "yearOfOnset": null,
+        "addedByCoder": false
+      }
+    ],
+    "addenda": [
+      {
+        "id": 1,
+        "text": "text",
+        "createdAt": "2026-11-24T09:00:00",
+        "createdBy": "text"
+      }
+    ],
+    "procedures": [
+      {
+        "id": 1,
+        "code": "text",
+        "description": "text",
+        "quantity": 1.5,
+        "isPrimary": false,
+        "diagnosisCode": null,
+        "toothCodeId": 1,
+        "isDone": false,
+        "doneAt": null,
+        "doneBy": null,
+        "noticedAt": null,
+        "noticedBy": null,
+        "remarks": null
+      }
+    ],
+    "prescriptions": [
+      {
+        "id": 1,
+        "genericName": "text",
+        "tradeName": "text",
+        "form": "text",
+        "dose": "text",
+        "dosage": "text",
+        "dosageValue": "text",
+        "dosageUnit": "text",
+        "route": "text",
+        "frequency": "text",
+        "duration": "text",
+        "instruction": "text",
+        "refill": "text",
+        "totalQuantity": "text",
+        "isStat": false,
+        "startDate": "2026-11-24",
+        "endDate": "2026-11-30"
+      }
+    ],
+    "labs": [
+      {
+        "id": 1,
+        "code": "text",
+        "description": "text",
+        "quantity": 1,
+        "isStat": false,
+        "isSampleCollected": true,
+        "sampleCollectedAt": "2026-11-24T09:50:00",
+        "isCompleted": true,
+        "resultEnteredAt": "2026-11-24T11:00:00",
+        "signedOffAt": "2026-11-24T11:10:00",
+        "remarks": "text"
+      }
+    ],
+    "consents": [
+      {
+        "id": 1,
+        "name": "text",
+        "signedAt": "2026-11-24T09:00:00"
+      }
+    ],
+    "reviewOfSystems": {
+      "enteredAt": "2026-11-24T09:00:00",
+      "isReassessment": false
+    },
+    "physicalExam": {
+      "enteredAt": "2026-11-24T09:00:00"
+    },
+    "mdm": {
+      "level": 3,
+      "decisionStatus": 1,
+      "minorSingleProblemDescription": "text",
+      "minorMultipleProblemDescription": "text"
+    },
+    "endVisit": {
+      "encounterStartType": 1,
+      "encounterEndType": 1,
+      "dischargeDispositionId": 1,
+      "dischargeDisposition": "Discharge",
+      "education": {
+        "patientAndFamilyBelief": false,
+        "literacyEducationAndLanguage": false,
+        "emotionalBarriersAndMotivations": false,
+        "physicalAndCognitiveLimitations": false,
+        "willingnessToReceiveInformation": false,
+        "learnAboutInformedConsent": false,
+        "participationInCareDecision": false,
+        "participationInCareProcess": false,
+        "financialImplecationsOfCareProcess": false,
+        "educationAndTrainingForHealthGoals": false,
+        "organisationIdentifiesForHealthGoals": false,
+        "safeAndEffectiveUseOfMedications": false,
+        "safeAndEffectiveUseOfMedicalEquipments": false,
+        "potentialInteractionsBetweenMandF": false,
+        "dietAndNutrition": false,
+        "onBasisOfPatientAndFamilyValues": false,
+        "interactionAmongStaffPatientAndFamily": false,
+        "formatTheyUnderstand": false,
+        "languageTheyUnderstand": false
+      }
+    }
+  }
+}
