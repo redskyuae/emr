@@ -5,7 +5,9 @@ export function appointmentTypeLabel({
   bookingPath,
   appointmentType,
 }: Pick<Appointment, 'bookingPath' | 'appointmentType'>) {
-  const code = appointmentType?.code ?? bookingPath;
+  if (!appointmentType) return bookingPath === 'PROCEDURE' ? 'Procedure' : 'Consultation';
 
-  return code.trim().toUpperCase() === 'NEW' ? 'Consultation' : code;
+  return appointmentType.code.trim().toUpperCase() === 'NEW'
+    ? 'Consultation'
+    : appointmentType.code;
 }

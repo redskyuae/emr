@@ -87,7 +87,7 @@ export function AppointmentsTable({
       <div className={cn('overflow-x-auto', isFetching && 'opacity-70 transition-opacity')}>
         <table aria-label={label} className="w-full min-w-[1080px] text-sm">
           <thead>
-            <tr className={tableHeadRowClass}>
+            <tr className={cn(tableHeadRowClass, 'whitespace-nowrap')}>
               <th className={tableHeadCellClass}>Booking</th>
               <th className={tableHeadCellClass}>Date / Slot</th>
               <th className={tableHeadCellClass}>Patient</th>
@@ -109,14 +109,16 @@ export function AppointmentsTable({
               return (
                 <tr key={appointment.id} className="hover:bg-muted/50 border-b last:border-b-0">
                   <td className={tableCellClass}>
-                    <p className="font-mono text-sm font-medium">{appointment.bookingNumber}</p>
+                    <p className="font-mono text-sm font-medium whitespace-nowrap">
+                      {appointment.bookingNumber}
+                    </p>
                     <p className="text-muted-foreground text-xs">
                       {appointment.bookingPath === 'PROCEDURE'
                         ? 'Procedure'
                         : (appointment.rotaName ?? 'Consultation')}
                     </p>
                   </td>
-                  <td className={tableCellClass}>
+                  <td className={cn(tableCellClass, 'whitespace-nowrap')}>
                     <p className="font-medium tabular-nums">{appointment.slotDate}</p>
                     <p className="text-muted-foreground text-xs tabular-nums">
                       {formatSlotRange(appointment)}
@@ -129,19 +131,28 @@ export function AppointmentsTable({
                     >
                       {appointment.patient.firstName} {appointment.patient.lastName}
                     </Link>
-                    <p className="text-muted-foreground text-xs">MRN {appointment.patient.mrn}</p>
+                    <p className="text-muted-foreground text-xs whitespace-nowrap">
+                      MRN {appointment.patient.mrn}
+                    </p>
                     <a
                       href={`tel:${appointment.patient.phone}`}
-                      className="text-primary inline-flex items-center gap-1 text-xs hover:underline"
+                      className="text-primary inline-flex items-center gap-1 text-xs whitespace-nowrap hover:underline"
                       aria-label={`Call ${appointment.patient.firstName} ${appointment.patient.lastName} at ${appointment.patient.phone}`}
                     >
                       <CiPhone className="size-3" aria-hidden="true" />
                       {appointment.patient.phone}
                     </a>
                   </td>
-                  <td className={tableCellClass}>{appointment.doctor?.name ?? 'N/A'}</td>
-                  <td className={tableCellClass}>{appointment.therapist?.name ?? 'N/A'}</td>
-                  <td className={tableCellClass}>{appointment.treatment?.name ?? 'N/A'}</td>
+                  <td className={cn(tableCellClass, 'min-w-32')}>
+                    {appointment.doctor?.name ?? 'N/A'}
+                  </td>
+                  <td className={cn(tableCellClass, 'min-w-28')}>
+                    {appointment.therapist?.name ?? 'N/A'}
+                  </td>
+                  <td className={cn(tableCellClass, 'min-w-36')}>
+                    {/* Wraps early, so a long name does not take the room of the other columns. */}
+                    <p className="max-w-64">{appointment.treatment?.name ?? 'N/A'}</p>
+                  </td>
                   <td className={tableCellClass}>
                     <Badge variant="secondary">{appointmentTypeLabel(appointment)}</Badge>
                   </td>
@@ -259,7 +270,7 @@ export function AppointmentsTableSkeleton() {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-sm">
           <thead>
-            <tr className={tableHeadRowClass}>
+            <tr className={cn(tableHeadRowClass, 'whitespace-nowrap')}>
               <th className={tableHeadCellClass}>Booking</th>
               <th className={tableHeadCellClass}>Date / Slot</th>
               <th className={tableHeadCellClass}>Patient</th>

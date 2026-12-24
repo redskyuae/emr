@@ -19,7 +19,7 @@ describe('appointmentTypeLabel', () => {
 
   it('should fall back to the Booking Path when there is no type', () => {
     expect(appointmentTypeLabel({ bookingPath: 'PROCEDURE', appointmentType: null })).toBe(
-      'PROCEDURE'
+      'Procedure'
     );
   });
 });
