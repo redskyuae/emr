@@ -454,6 +454,18 @@ TTL (60 minutes by default). Past that, or when the queue is full, Ably moves it
 letter queue, which has a TTL of its own. To recover a failed record, fix the cause (add the
 Doctor, say) and have the Source System publish it again with a higher `sourceVersion`.
 
+## Last sync status
+
+Each delivery or webhook batch that is processed records how it went in `source_sync_status`, one
+row per Tenant: Succeeded when it was acknowledged, Failed when it was requeued or dead-lettered
+(or could not be read at all). The Appointments page shows it as a badge, through
+`GET /api/v1/source-sync/status`. A failure keeps the time of the last success.
+
+The badge is about the last delivery, not about the connection: a drain that finds the queue empty,
+or cannot reach Ably, records nothing. A time that stops moving while the Source System is busy
+means changes are not arriving; look at the logs. Recording never changes what happens to a
+delivery: if it fails, it is logged and the delivery is settled as usual.
+
 ## Ably setup
 
 The Source System owns the Ably app, the channels, the queue and its queue rule. The EMR team

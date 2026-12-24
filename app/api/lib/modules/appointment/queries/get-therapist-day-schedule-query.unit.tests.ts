@@ -16,6 +16,7 @@ vi.mock('../validator/get-therapist-day-schedule-validator', () => ({
 const repo = vi.mocked(appointmentRepository);
 const validate = vi.mocked(validateGetTherapistDaySchedule);
 
+const EVERY_APPOINTMENT = { restricted: false } as const;
 const SHANTHI = { id: 8, name: 'Shanthi' };
 const ARJUN = { id: 3, name: 'Arjun' };
 const LEELA = { id: 5, name: 'Leela' };
@@ -47,7 +48,7 @@ describe('getTherapistDayScheduleQuery', () => {
   it('should return validation failures without reading Appointments', async () => {
     validate.mockResolvedValue({ success: false, errors: ['Therapist 41 is Invalid.'] });
 
-    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT)).resolves.toEqual({
       success: false,
       errors: ['Therapist 41 is Invalid.'],
     });
@@ -61,7 +62,7 @@ describe('getTherapistDayScheduleQuery', () => {
       data: { slotDate: '2026-12-16', tenantId: 'tenant-1' },
     });
 
-    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT)).resolves.toEqual({
       success: true,
       data: { slotDate: '2026-12-16', therapists: undefined, appointments: day },
     });
@@ -75,7 +76,7 @@ describe('getTherapistDayScheduleQuery', () => {
     });
     repo.getAppointments.mockResolvedValue({ data: [day[0]], total: 1 });
 
-    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT)).resolves.toEqual({
       success: true,
       data: { slotDate: '2026-12-16', therapists: [SHANTHI], appointments: [day[0]] },
     });
@@ -88,7 +89,7 @@ describe('getTherapistDayScheduleQuery', () => {
       data: { slotDate: '2026-12-16', tenantId: 'tenant-1', therapists: [SHANTHI, ARJUN] },
     });
 
-    const result = await getTherapistDayScheduleQuery({}, 'tenant-1');
+    const result = await getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT);
 
     expect(repo.getAppointments).toHaveBeenCalledWith({ ...dayViewRead, therapistId: undefined });
     expect(result).toEqual({
@@ -108,7 +109,7 @@ describe('getTherapistDayScheduleQuery', () => {
     });
     repo.getAppointments.mockResolvedValue({ data: day, total: 1_000 });
 
-    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT)).resolves.toEqual({
       success: false,
       errors: [
         'Too many Appointments on this day to export (1000). Download one Therapist at a time.',
@@ -124,10 +125,33 @@ describe('getTherapistDayScheduleQuery', () => {
     });
     repo.getAppointments.mockResolvedValue({ data: [day[0]], total: 1_000 });
 
-    await expect(getTherapistDayScheduleQuery({}, 'tenant-1')).resolves.toEqual({
+    await expect(getTherapistDayScheduleQuery({}, 'tenant-1', EVERY_APPOINTMENT)).resolves.toEqual({
       success: false,
       errors: ['Too many Appointments for this Therapist to export (1000).'],
       status: StatusCodes.CONFLICT,
     });
+  });
+
+  it("should read only a Doctor's own Appointments", async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { slotDate: '2026-12-16', tenantId: 'tenant-1', therapists: undefined },
+    });
+
+    await getTherapistDayScheduleQuery({}, 'tenant-1', { restricted: true, doctorId: 9 });
+
+    expect(repo.getAppointments).toHaveBeenCalledWith({ ...dayViewRead, doctorId: 9 });
+  });
+
+  it('should return an empty day for a Doctor Role with no linked Doctor', async () => {
+    validate.mockResolvedValue({
+      success: true,
+      data: { slotDate: '2026-12-16', tenantId: 'tenant-1', therapists: undefined },
+    });
+
+    await expect(
+      getTherapistDayScheduleQuery({}, 'tenant-1', { restricted: true, doctorId: null })
+    ).resolves.toMatchObject({ success: true, data: { appointments: [] } });
+    expect(repo.getAppointments).not.toHaveBeenCalled();
   });
 });

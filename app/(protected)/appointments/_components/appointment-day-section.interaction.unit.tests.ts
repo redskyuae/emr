@@ -32,6 +32,8 @@ function renderEmptySection(
       id: `${kind}-appointments`,
       title: kind === 'today' ? "Today's Appointments" : 'Upcoming Appointments',
       description: 'Appointments in this view.',
+      ownDoctorId: null,
+      onOpen: () => undefined,
       onCancel: () => undefined,
       canReschedule: false,
       onPageChange: () => undefined,

@@ -29,6 +29,11 @@ const positiveIdSchema = (fieldName: string) =>
     .int(`${fieldName} must be an integer`)
     .positive(`${fieldName} must be positive`);
 
+const totalSessionsSchema = z
+  .number({ error: 'Total Sessions must be a number' })
+  .int('Total Sessions must be an integer')
+  .positive('Total Sessions must be positive');
+
 function toIsoDate(value: string) {
   const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
 
@@ -214,11 +219,7 @@ const createProcedureAppointmentSchema = z
     patientTreatmentPlanId: positiveIdSchema('Patient Treatment Plan ID').optional(),
     patientTreatmentPlanSessionId: positiveIdSchema('Patient Treatment Plan Session ID').optional(),
     treatmentId: positiveIdSchema('Treatment ID').optional(),
-    totalSessions: z
-      .number({ error: 'Total Sessions must be a number' })
-      .int('Total Sessions must be an integer')
-      .positive('Total Sessions must be positive')
-      .optional(),
+    totalSessions: totalSessionsSchema.optional(),
   })
   .strict()
   .superRefine((data, context) => {
@@ -308,6 +309,13 @@ export const cancelAppointmentSchema = z
   })
   .strict();
 
+export const setAppointmentTreatmentSchema = z
+  .object({
+    treatmentId: positiveIdSchema('Treatment ID'),
+    totalSessions: totalSessionsSchema.optional(),
+  })
+  .strict();
+
 export const createAppointmentSchema = z
   .discriminatedUnion('bookingPath', [
     createConsultationAppointmentSchema,
@@ -388,6 +396,18 @@ export const therapistDayScheduleSchema = z.object({
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type CancelAppointmentInput = z.infer<typeof cancelAppointmentSchema>;
 export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
+export type SetAppointmentTreatmentInput = z.infer<typeof setAppointmentTreatmentSchema>;
+export type ValidatedSetAppointmentTreatmentData = {
+  id: number;
+  tenantId: string;
+  /** The Doctor making the change, who must still be the Appointment's own when it is written. */
+  doctorId: number;
+  treatmentId: number;
+  bookingPath: BookingPath;
+  totalSessions?: number;
+  /** A Session of a current Plan of the Treatment to book instead of starting a new Plan. */
+  planSession?: { planId: number; sessionId: number };
+};
 export type ValidatedCancelAppointmentData = CancelAppointmentInput & {
   id: number;
   tenantId: string;

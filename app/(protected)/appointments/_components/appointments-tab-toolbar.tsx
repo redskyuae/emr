@@ -58,7 +58,8 @@ export function AppointmentsTabToolbar({
   /** A From Date other than the default is chosen, so its reset button shows. */
   hasCustomFromDate?: boolean;
   onAppointmentStatusChange: (value: string | null) => void;
-  onDoctorChange: (value: string | null) => void;
+  /** Omitted for a Doctor, whose list holds only their own Appointments. */
+  onDoctorChange?: (value: string | null) => void;
   onFromDateChange?: (value: string | null) => void;
   onSearchChange: (value: string) => void;
   onTherapistChange: (value: string | null) => void;
@@ -96,22 +97,24 @@ export function AppointmentsTabToolbar({
           </InputGroup>
         ) : null}
 
-        <Select
-          value={doctorId ?? ALL_FILTER}
-          onValueChange={(value) => onDoctorChange(value === ALL_FILTER ? null : value)}
-        >
-          <SelectTrigger className="lg:w-52" aria-label="Filter by doctor">
-            <SelectValue placeholder="All doctors" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_FILTER}>All doctors</SelectItem>
-            {doctors.map((doctor) => (
-              <SelectItem key={doctor.id} value={String(doctor.id)}>
-                {doctor.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {onDoctorChange ? (
+          <Select
+            value={doctorId ?? ALL_FILTER}
+            onValueChange={(value) => onDoctorChange(value === ALL_FILTER ? null : value)}
+          >
+            <SelectTrigger className="lg:w-52" aria-label="Filter by doctor">
+              <SelectValue placeholder="All doctors" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_FILTER}>All doctors</SelectItem>
+              {doctors.map((doctor) => (
+                <SelectItem key={doctor.id} value={String(doctor.id)}>
+                  {doctor.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
 
         <Select
           value={therapistId ?? ALL_FILTER}

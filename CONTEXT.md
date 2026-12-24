@@ -262,6 +262,10 @@ Changing the scheduled period of an existing Scheduled or Confirmed Appointment 
 
 Replacing the Therapist assigned to a future Scheduled or Confirmed Procedure Appointment without changing its Booking Number or scheduled period. Therapist Reassignment is distinct from Appointment Rescheduling and requires an active replacement Therapist with any Therapist Skill required by the Treatment Session.
 
+## Appointment Treatment
+
+The Treatment an Appointment is booked for. A Procedure always has one, delivered as a Patient Treatment Plan Session; a Consultation may have one, which carries over to its Visit at check-in. The Doctor of the Appointment, and no one else, may add or change it while the Appointment is Scheduled or Confirmed. See `docs/adr/0057-a-doctors-appointments-are-scoped-by-the-api.md`.
+
 ## Appointment Cancellation
 
 The irreversible scheduling transition of a Scheduled or Confirmed Appointment to Cancelled while retaining its Booking Number and original scheduling details, recording when and why it was cancelled, and releasing its Appointment Slot Reservations. Once a Patient has Checked In, cancellation belongs to the Visit rather than the Appointment; Completed, Cancelled, and No-show Appointments cannot be cancelled.
@@ -379,6 +383,10 @@ The one-way flow that applies Source Patient changes, received over Ably, to a T
 ## Treatment Sync
 
 The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one stored, or the same with different content (a correction); a removed plan or session comes back only with a strictly higher version. A treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
+
+## Last Sync Status
+
+How the most recent Source Sync delivery to a Tenant went, Succeeded or Failed, and when. Failed means at least one of its records was not applied. It is a fact about the last delivery, not about whether the Source System is connected. See `docs/source-sync.md`.
 
 ## Parked Visit
 

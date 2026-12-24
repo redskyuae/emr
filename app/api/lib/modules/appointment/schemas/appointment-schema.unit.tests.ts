@@ -7,6 +7,7 @@ import {
   procedureResourceAvailabilitySchema,
   rescheduleAppointmentSchema,
   therapistDayScheduleSchema,
+  setAppointmentTreatmentSchema,
 } from './appointment-schema';
 
 const validPayload = {
@@ -543,5 +544,29 @@ describe('Appointment schema', () => {
         }).success
       ).toBe(true);
     });
+  });
+});
+
+describe('setAppointmentTreatmentSchema', () => {
+  it('should accept a Treatment with or without a Session count', () => {
+    expect(setAppointmentTreatmentSchema.parse({ treatmentId: '41' })).toEqual({ treatmentId: 41 });
+    expect(setAppointmentTreatmentSchema.parse({ treatmentId: 41, totalSessions: 7 })).toEqual({
+      treatmentId: 41,
+      totalSessions: 7,
+    });
+  });
+
+  it.each([
+    [{ treatmentId: 0 }, 'Treatment ID must be positive'],
+    [{ treatmentId: 41, totalSessions: 0 }, 'Total Sessions must be positive'],
+    [{ treatmentId: 41, totalSessions: 1.5 }, 'Total Sessions must be an integer'],
+  ])('should reject %j', (payload, message) => {
+    expect(setAppointmentTreatmentSchema.safeParse(payload).error?.issues[0].message).toBe(message);
+  });
+
+  it('should reject unknown fields such as a Doctor', () => {
+    expect(setAppointmentTreatmentSchema.safeParse({ treatmentId: 41, doctorId: 3 }).success).toBe(
+      false
+    );
   });
 });

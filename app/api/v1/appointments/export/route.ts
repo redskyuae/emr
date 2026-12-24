@@ -7,6 +7,7 @@ import {
   type AppointmentExportFormat,
 } from '@/app/api/lib/modules/appointment/export/appointment-export';
 import { filterAppointmentsForDayView } from '@/app/api/lib/modules/appointment/appointment-day-view';
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { getAppointmentsQuery } from '@/app/api/lib/modules/appointment/queries/get-appointments-query';
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
@@ -104,8 +105,13 @@ export async function GET(request: NextRequest) {
       .flatMap((value) => value.split(','))
       .map((value) => value.trim())
       .filter(Boolean);
+    const doctorScope = await resolveAppointmentDoctorScope(
+      tenantSession.session.user.id,
+      tenantSession.tenantId
+    );
     const queryResult = await getAppointmentsQuery({
       tenantId: tenantSession.tenantId,
+      doctorScope,
       filters: {
         slotDate,
         fromDate,

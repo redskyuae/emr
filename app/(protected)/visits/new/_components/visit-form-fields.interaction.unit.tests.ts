@@ -73,6 +73,13 @@ const admitSources = [
   { id: 8, code: 'EMER', name: 'Emergency' },
 ] as AdmitSource[];
 
+const treatedConsultation = {
+  ...consultationAppointment,
+  id: 3,
+  bookingNumber: 'APT-3',
+  treatment: { id: 9, code: 'ABH', name: 'Abhyanga' },
+} as Appointment;
+
 function Form({ showDetails = true }: { showDetails?: boolean }) {
   const form = useForm<CreateVisitFormValues>({
     defaultValues: {
@@ -96,7 +103,7 @@ function Form({ showDetails = true }: { showDetails?: boolean }) {
     errors: form.formState.errors,
     setValue: form.setValue,
     resetField: form.resetField,
-    appointments: [treatmentAppointment, consultationAppointment],
+    appointments: [treatmentAppointment, consultationAppointment, treatedConsultation],
     selectedPatient: null,
     doctors: [],
     visitTypes,
@@ -154,6 +161,21 @@ describe('Create Visit Appointment defaults', () => {
       expect(screen.getByRole('textbox', { name: 'Purpose of Visit' }).textContent).toBe('')
     );
     expect(screen.getByRole('textbox', { name: 'Remarks' }).textContent).toBe('');
+  });
+});
+
+describe('Create Visit scheduled Treatment', () => {
+  it('should show the Treatment the Doctor added to a Consultation', async () => {
+    const user = userEvent.setup();
+    render(createElement(Form));
+
+    await selectAppointment(user, 'APT-2');
+    expect(screen.queryByText(/Scheduled Treatment/)).toBeNull();
+
+    await selectAppointment(user, 'APT-3');
+    expect(screen.getByText(/Scheduled Treatment/).parentElement?.textContent).toContain(
+      'Abhyanga'
+    );
   });
 });
 

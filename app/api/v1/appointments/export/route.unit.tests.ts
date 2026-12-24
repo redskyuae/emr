@@ -11,6 +11,9 @@ import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/ut
 import { getConfiguredBrandLogoVariant } from '@/components/brand/brand-config';
 import { GET } from './route';
 
+vi.mock('@/app/api/lib/modules/appointment/appointment-doctor-scope', () => ({
+  resolveAppointmentDoctorScope: vi.fn(async () => ({ restricted: false })),
+}));
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }));
 vi.mock('@/app/api/lib/modules/appointment/export/appointment-export', () => ({
   createAppointmentExport: vi.fn(),
@@ -132,6 +135,7 @@ describe('Appointment export route', () => {
 
     expect(getAppointments).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
+      doctorScope: { restricted: false },
       filters: {
         slotDate: '08-10-2026',
         fromDate: undefined,
@@ -173,6 +177,7 @@ describe('Appointment export route', () => {
 
     expect(getAppointments).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
+      doctorScope: { restricted: false },
       filters: {
         slotDate: undefined,
         fromDate: '09-10-2026',

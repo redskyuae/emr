@@ -4,6 +4,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { getExportBrand } from '@/app/api/lib/export/export-brand';
 import type { AppointmentExportFormat } from '@/app/api/lib/modules/appointment/export/appointment-export';
 import { createTherapistDayExport } from '@/app/api/lib/modules/appointment/export/therapist-day-export';
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { getTherapistDayScheduleQuery } from '@/app/api/lib/modules/appointment/queries/get-therapist-day-schedule-query';
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import type { DownloadTherapistDayExportResponse } from './types';
@@ -51,12 +52,17 @@ export async function GET(request: NextRequest) {
       .flatMap((value) => value.split(','))
       .map((value) => value.trim())
       .filter(Boolean);
+    const doctorScope = await resolveAppointmentDoctorScope(
+      tenantSession.session.user.id,
+      tenantSession.tenantId
+    );
     const queryResult = await getTherapistDayScheduleQuery(
       {
         slotDate: searchParams.get('slotDate') ?? undefined,
         therapistIds: therapistIds.length > 0 ? therapistIds : undefined,
       },
-      tenantSession.tenantId
+      tenantSession.tenantId,
+      doctorScope
     );
 
     if (!queryResult.success) {

@@ -49,6 +49,7 @@ import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
+import { visit as visitTable } from '@/app/db/schema/visit';
 import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
 import type { DoctorScheduleAppointment } from '../../doctor-schedule/schemas/doctor-schedule-schema';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
@@ -65,6 +66,7 @@ import type {
   ValidatedCreateAppointmentData,
   ValidatedCancelAppointmentData,
   ValidatedRescheduleAppointmentData,
+  ValidatedSetAppointmentTreatmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
 import {
@@ -399,6 +401,28 @@ async function getAppointmentById(
   const slotsByAppointment = await getAppointmentSlots([id], tenantId, executor);
 
   return toAppointment(row as AppointmentRow, slotsByAppointment.get(id));
+}
+
+/** Whether a Visit of this Appointment belongs to the Doctor. */
+async function hasVisitWithDoctor(
+  appointmentId: number,
+  doctorId: number,
+  tenantId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: visitTable.id })
+    .from(visitTable)
+    .where(
+      and(
+        eq(visitTable.appointmentId, appointmentId),
+        eq(visitTable.doctorId, doctorId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return row !== undefined;
 }
 
 async function getAppointments({
@@ -1013,6 +1037,14 @@ export type CancelAppointmentRepositoryResult =
   | {
       success: false;
       outcome: 'not-found' | 'ineligible' | 'invalid-reason' | 'cancelled-status-not-configured';
+    };
+
+export type SetAppointmentTreatmentRepositoryResult =
+  | { success: true; data: Appointment }
+  | {
+      success: false;
+      outcome:
+        'not-found' | 'ineligible' | 'not-own' | 'treatment-invalid' | 'plan-session-unavailable';
     };
 
 async function releasePlanSessionReservationForTerminalStatus(
@@ -1711,12 +1743,140 @@ async function cancelAppointment(
   });
 }
 
+/**
+ * Sets the Treatment of a Doctor's own Appointment. A Consultation only records it. A Procedure
+ * delivers a Session, so its reservation moves to the new Treatment's Plan: the given Session of
+ * a current Plan, or the first of a new one. The Plan it replaces is stopped when nothing else
+ * uses it. The booked time, Room and Therapist do not change.
+ */
+async function setAppointmentTreatment(
+  data: ValidatedSetAppointmentTreatmentData
+): Promise<SetAppointmentTreatmentRepositoryResult> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        doctorId: appointmentTable.doctorId,
+        patientId: appointmentTable.patientId,
+        bookingPath: appointmentTable.bookingPath,
+        planId: appointmentTable.patientTreatmentPlanId,
+        statusCategory: appointmentStatusTable.category,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, data.id),
+          eq(appointmentTable.tenantId, data.tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current || current.bookingPath !== data.bookingPath) {
+      return { success: false, outcome: 'not-found' };
+    }
+    if (current.doctorId !== data.doctorId) return { success: false, outcome: 'not-own' };
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+
+    const [treatment] = await tx
+      .select({ id: treatmentTable.id })
+      .from(treatmentTable)
+      .where(
+        and(
+          eq(treatmentTable.id, data.treatmentId),
+          eq(treatmentTable.tenantId, data.tenantId),
+          eq(treatmentTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+
+    if (!treatment) return { success: false, outcome: 'treatment-invalid' };
+
+    let planSession: PlanSessionBookingContext | undefined;
+
+    if (current.bookingPath === 'PROCEDURE') {
+      if (data.planSession) {
+        planSession = await patientTreatmentPlanRepository.getPlanSessionForBooking(
+          data.planSession.planId,
+          data.planSession.sessionId,
+          current.patientId,
+          data.tenantId,
+          tx
+        );
+
+        if (!planSession) return { success: false, outcome: 'plan-session-unavailable' };
+      } else {
+        const plan = await patientTreatmentPlanRepository.createPlanFromTreatment(
+          {
+            tenantId: data.tenantId,
+            patientId: current.patientId,
+            treatmentId: data.treatmentId,
+            totalSessions: data.totalSessions,
+          },
+          tx
+        );
+        planSession = plan.sessions.toSorted(
+          (left, right) => left.sessionNumber - right.sessionNumber
+        )[0];
+
+        if (!planSession) throw new Error('Created Patient Treatment Plan has no Sessions');
+      }
+
+      await patientTreatmentPlanRepository.releaseReservationForAppointment(
+        data.id,
+        data.tenantId,
+        tx
+      );
+    }
+
+    await tx
+      .update(appointmentTable)
+      .set({
+        modifiedOn: new Date(),
+        treatmentId: data.treatmentId,
+        treatmentSessionId: planSession?.treatmentSessionId ?? null,
+        patientTreatmentPlanId: planSession?.patientTreatmentPlanId ?? null,
+        patientTreatmentPlanSessionId: planSession?.patientTreatmentPlanSessionId ?? null,
+      })
+      .where(and(eq(appointmentTable.id, data.id), eq(appointmentTable.tenantId, data.tenantId)));
+
+    if (planSession) {
+      await patientTreatmentPlanRepository.reserveSession(
+        planSession.patientTreatmentPlanSessionId,
+        data.id,
+        data.tenantId,
+        tx
+      );
+    }
+    if (current.planId !== null && current.planId !== planSession?.patientTreatmentPlanId) {
+      await patientTreatmentPlanRepository.stopUnusedPlan(current.planId, data.tenantId, tx);
+    }
+
+    const updated = await getAppointmentById(data.id, data.tenantId, tx);
+    if (!updated) throw new Error('Updated Appointment could not be read');
+
+    return { success: true, data: updated };
+  });
+}
+
 export const appointmentRepository = {
   cancelAppointment,
   getAppointments,
   createAppointment,
   rescheduleAppointment,
   getAppointmentById,
+  hasVisitWithDoctor,
+  setAppointmentTreatment,
   getReservedSlotTimes,
   getUnavailableProcedureResources,
   getOpenConsultations,

@@ -508,7 +508,7 @@ function BookAppointmentWorkflow() {
                     />
                   </>
                 ) : null}
-                <BookingRemarks control={form.control} />
+                <BookingRemarks control={form.control} isProcedure={isProcedurePath} />
               </div>
             </div>
           </>

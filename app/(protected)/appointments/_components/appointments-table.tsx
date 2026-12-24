@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { CiCalendarDate, CiCircleRemove, CiPhone, CiUser } from 'react-icons/ci';
-import { PiDotsThreeLight, PiPlusLight } from 'react-icons/pi';
+import { PiDotsThreeLight, PiEyeLight, PiPlusLight, PiSparkleLight } from 'react-icons/pi';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +22,8 @@ import {
 import { cn } from '@/lib/utils';
 import { canCancelAppointment } from '../_utils/appointment-cancellation';
 import { appointmentStatusVariant } from '../_utils/appointment-status';
+import { canSetAppointmentTreatment, setTreatmentLabel } from '../_utils/appointment-treatment';
+import { appointmentTypeLabel } from '../_utils/appointment-type-label';
 
 function formatSlotRange(appointment: Appointment) {
   if (appointment.startTime && appointment.endTime) {
@@ -50,7 +52,10 @@ export function AppointmentsTable({
   pageSize,
   isFetching,
   onPageChange,
+  onOpen,
   onCancel,
+  onSetTreatment,
+  ownDoctorId,
   canReschedule,
   label = 'Appointments',
 }: {
@@ -61,6 +66,12 @@ export function AppointmentsTable({
   pageSize: number;
   isFetching: boolean;
   onPageChange: (page: number) => void;
+  /** Shows the Appointment's details. */
+  onOpen: (appointment: Appointment) => void;
+  /** Omitted without the Permissions to assign a Treatment, which hides Add / Change Treatment. */
+  onSetTreatment?: (appointment: Appointment) => void;
+  /** The Doctor linked to the user, who sets the Treatment of their own Appointments only. */
+  ownDoctorId: number | null;
   /** Omitted without `appointment:cancel`, which hides Cancel Appointment. */
   onCancel?: (appointment: Appointment) => void;
   /** The user holds `appointment:reschedule`; without it Reschedule is hidden. */
@@ -78,8 +89,8 @@ export function AppointmentsTable({
               <th className={tableHeadCellClass}>Patient</th>
               <th className={tableHeadCellClass}>Doctor</th>
               <th className={tableHeadCellClass}>Therapist</th>
+              <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
-              <th className={tableHeadCellClass}>Mode</th>
               <th className={tableHeadCellClass}>Status</th>
               <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
             </tr>
@@ -126,13 +137,9 @@ export function AppointmentsTable({
                   </td>
                   <td className={tableCellClass}>{appointment.doctor?.name ?? 'N/A'}</td>
                   <td className={tableCellClass}>{appointment.therapist?.name ?? 'N/A'}</td>
+                  <td className={tableCellClass}>{appointment.treatment?.name ?? 'N/A'}</td>
                   <td className={tableCellClass}>
-                    <Badge variant="secondary">
-                      {appointment.appointmentType?.code ?? appointment.bookingPath}
-                    </Badge>
-                  </td>
-                  <td className={tableCellClass}>
-                    <Badge variant="outline">{appointment.appointmentMode?.code ?? 'N/A'}</Badge>
+                    <Badge variant="secondary">{appointmentTypeLabel(appointment)}</Badge>
                   </td>
                   <td className={tableCellClass}>
                     <Badge
@@ -153,6 +160,16 @@ export function AppointmentsTable({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => onOpen(appointment)}>
+                          <PiEyeLight className="size-4" />
+                          View Details
+                        </DropdownMenuItem>
+                        {onSetTreatment && canSetAppointmentTreatment(appointment, ownDoctorId) ? (
+                          <DropdownMenuItem onSelect={() => onSetTreatment(appointment)}>
+                            <PiSparkleLight className="size-4" />
+                            {setTreatmentLabel(appointment)}
+                          </DropdownMenuItem>
+                        ) : null}
                         {!canReschedule ? null : reschedulable ? (
                           <DropdownMenuItem asChild>
                             <Link href={`/appointments/${appointment.id}/reschedule`}>
@@ -243,8 +260,8 @@ export function AppointmentsTableSkeleton() {
               <th className={tableHeadCellClass}>Patient</th>
               <th className={tableHeadCellClass}>Doctor</th>
               <th className={tableHeadCellClass}>Therapist</th>
+              <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
-              <th className={tableHeadCellClass}>Mode</th>
               <th className={tableHeadCellClass}>Status</th>
               <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
             </tr>
@@ -281,10 +298,10 @@ export function AppointmentsTableSkeleton() {
                   <Skeleton className="h-4 w-24" />
                 </td>
                 <td className={tableCellClass}>
-                  <Skeleton className="h-6 w-14 rounded-full" />
+                  <Skeleton className="h-4 w-28" />
                 </td>
                 <td className={tableCellClass}>
-                  <Skeleton className="h-6 w-12 rounded-full" />
+                  <Skeleton className="h-6 w-24 rounded-full" />
                 </td>
                 <td className={tableCellClass}>
                   <Skeleton className="h-6 w-20 rounded-full" />

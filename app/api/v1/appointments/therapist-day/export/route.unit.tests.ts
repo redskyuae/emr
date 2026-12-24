@@ -8,6 +8,9 @@ import { getTherapistDayScheduleQuery } from '@/app/api/lib/modules/appointment/
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import { GET } from './route';
 
+vi.mock('@/app/api/lib/modules/appointment/appointment-doctor-scope', () => ({
+  resolveAppointmentDoctorScope: vi.fn(async () => ({ restricted: false })),
+}));
 vi.mock('@/app/api/lib/export/export-brand', () => ({ getExportBrand: vi.fn() }));
 vi.mock('@/app/api/lib/modules/appointment/export/therapist-day-export', () => ({
   createTherapistDayExport: vi.fn(),
@@ -87,7 +90,8 @@ describe('Therapist Day Schedule export route', () => {
 
     expect(getSchedule).toHaveBeenCalledWith(
       { slotDate: '16-12-2026', therapistIds: undefined },
-      'tenant-1'
+      'tenant-1',
+      { restricted: false }
     );
     expect(createExport).toHaveBeenCalledWith('pdf', schedule, brand);
     expect(response.status).toBe(StatusCodes.OK);
@@ -104,7 +108,8 @@ describe('Therapist Day Schedule export route', () => {
 
     expect(getSchedule).toHaveBeenCalledWith(
       { slotDate: '16-12-2026', therapistIds: ['8', '3', '5'] },
-      'tenant-1'
+      'tenant-1',
+      { restricted: false }
     );
     expect(createExport).toHaveBeenCalledWith('excel', schedule, brand);
   });

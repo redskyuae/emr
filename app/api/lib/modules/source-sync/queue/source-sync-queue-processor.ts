@@ -2,6 +2,7 @@ import type { Channel, ConsumeMessage } from 'amqplib';
 
 import { sourceSyncBatchSchema, type SourceSyncContext } from '../schemas/source-sync-schema';
 import { decodeAblyQueueDelivery, settlementFor } from './ably-queue-delivery';
+import { recordSourceSyncOutcome } from './record-source-sync-outcome';
 import { handleSourceSyncRecord } from './source-sync-record-handler';
 
 /** What to tell the queue about a delivery. */
@@ -217,6 +218,7 @@ export async function processQueueDelivery(
         ? { body: delivery.content.toString('utf8').slice(0, MAX_LOGGED_BODY), headers }
         : {}),
     });
+    await recordSourceSyncOutcome(options.context.tenantId, 'dead-letter', log);
     return 'dead-letter';
   }
 
@@ -226,6 +228,7 @@ export async function processQueueDelivery(
 /**
  * Applies the batch each decoded Ably message carries, in order, and says how the delivery
  * holding them should be settled: by a queue, or by the answer to an Ably webhook request.
+ * It also records how the delivery went, for the last sync status shown to users.
  */
 export async function processChannelMessages(
   options: SourceSyncQueueOptions,
@@ -238,7 +241,10 @@ export async function processChannelMessages(
     settlements.push(...(await processBatch(options, ref, message.data)));
   }
 
-  return settlementFor(settlements);
+  const settlement = settlementFor(settlements);
+  await recordSourceSyncOutcome(options.context.tenantId, settlement, options.log);
+
+  return settlement;
 }
 
 /** Acknowledges, dead-letters or requeues a delivery. */

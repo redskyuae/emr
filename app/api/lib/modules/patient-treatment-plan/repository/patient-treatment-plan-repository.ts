@@ -810,6 +810,95 @@ async function releaseReservationForAppointment(
     );
 }
 
+/**
+ * Stops a Plan whose booking moved to another Treatment, so it does not stay on the Patient as
+ * one still to deliver. A Plan with a Session started, completed or booked elsewhere goes on, as
+ * does one assigned in a Visit or kept by the Source System: those were not made by the booking.
+ */
+async function stopUnusedPlan(
+  planId: number,
+  tenantId: string,
+  tx: PatientTreatmentPlanTransaction
+): Promise<void> {
+  const [plan] = await tx
+    .select({
+      sourceId: planTable.sourceId,
+      assignedVisitId: planTable.assignedVisitId,
+      legacySourceKey: planTable.legacySourceKey,
+      legacySourceIdentity: planTable.legacySourceIdentity,
+    })
+    .from(planTable)
+    .where(
+      and(
+        eq(planTable.id, planId),
+        eq(planTable.tenantId, tenantId),
+        isNull(planTable.statusOverride)
+      )
+    )
+    .for('update')
+    .limit(1);
+
+  if (
+    !plan ||
+    plan.sourceId !== null ||
+    plan.assignedVisitId !== null ||
+    plan.legacySourceKey !== null ||
+    plan.legacySourceIdentity !== null
+  ) {
+    return;
+  }
+
+  // Locked, so a booking of one of its Sessions waits and then finds the Plan stopped.
+  const sessions = await tx
+    .select({
+      id: sessionTable.id,
+      startedVisitId: sessionTable.startedVisitId,
+      completionStatus: sessionTable.completionStatus,
+    })
+    .from(sessionTable)
+    .where(
+      and(
+        eq(sessionTable.patientTreatmentPlanId, planId),
+        eq(sessionTable.tenantId, tenantId),
+        eq(sessionTable.isDeleted, false)
+      )
+    )
+    .for('update');
+
+  if (
+    sessions.some(
+      (session) => session.completionStatus === 'COMPLETED' || session.startedVisitId !== null
+    )
+  ) {
+    return;
+  }
+
+  const [reservation] =
+    sessions.length === 0
+      ? []
+      : await tx
+          .select({ id: reservationTable.id })
+          .from(reservationTable)
+          .where(
+            and(
+              eq(reservationTable.tenantId, tenantId),
+              eq(reservationTable.isDeleted, false),
+              inArray(
+                reservationTable.patientTreatmentPlanSessionId,
+                sessions.map((session) => session.id)
+              )
+            )
+          )
+          .limit(1);
+
+  if (reservation) return;
+
+  await tx
+    .update(planTable)
+    .set({ statusOverride: 'STOPPED', modifiedOn: new Date() })
+    .where(and(eq(planTable.id, planId), eq(planTable.tenantId, tenantId)));
+}
+
 async function completeSessionForVisit(
   visitId: number,
   appointmentId: number,
@@ -1068,6 +1157,7 @@ async function releaseStartedSessionsForVisit(
 }
 
 export const patientTreatmentPlanRepository = {
+  stopUnusedPlan,
   startSession,
   reserveSession,
   addSessionsToPlan,

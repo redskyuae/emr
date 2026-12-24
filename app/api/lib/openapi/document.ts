@@ -1138,6 +1138,8 @@ const cancelAppointmentRequestExample = {
   appointmentCancelledReasonId: 5,
 };
 
+const setAppointmentTreatmentRequestExample = { treatmentId: 400, totalSessions: 7 };
+
 const appointmentExample = {
   id: 101,
   tenantId: 'org_apollo',
@@ -4432,6 +4434,57 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/source-sync/status': {
+      get: {
+        tags: ['Source Sync'],
+        summary: 'Get the last Source Sync status',
+        description:
+          'Returns how the most recent Source Sync delivery went for the active Tenant and when, for the badge on the Appointments page. `data` is null until a delivery has been processed. A sync run that finds nothing waiting does not change it. tenantId is resolved from the authenticated Session, never from the request. Requires `appointment:read`.',
+        security: [{ cookieAuth: [] }],
+        responses: {
+          '200': {
+            description: 'The last status, or null when nothing has been synced yet.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['data'],
+                  properties: {
+                    data: { anyOf: [schemaRef('SourceSyncStatus'), { type: 'null' }] },
+                  },
+                },
+                examples: {
+                  succeeded: {
+                    summary: 'The last delivery was applied',
+                    value: {
+                      data: {
+                        lastOutcome: 'SUCCEEDED',
+                        lastSyncedOn: '2026-12-24T05:12:00.000Z',
+                        lastSucceededOn: '2026-12-24T05:12:00.000Z',
+                      },
+                    },
+                  },
+                  failed: {
+                    summary: 'The last delivery failed after an earlier success',
+                    value: {
+                      data: {
+                        lastOutcome: 'FAILED',
+                        lastSyncedOn: '2026-12-24T05:12:00.000Z',
+                        lastSucceededOn: '2026-12-24T04:00:00.000Z',
+                      },
+                    },
+                  },
+                  neverSynced: { summary: 'Nothing synced yet', value: { data: null } },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': permissionForbiddenResponse('appointment:read'),
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
     '/api/v1/source-sync/drain': {
       get: {
         tags: ['Source Sync'],
@@ -6415,7 +6468,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'List Appointments',
         description:
-          "Lists Appointments in the active Tenant. Use fromDate for an inclusive future schedule. With no slotDate, fromDate, or patientId filter, the list defaults to today's schedule in the Tenant Time Zone and is ordered by earliest reserved DoctorSlot; Patient-specific history suppresses that default.",
+          "Lists Appointments in the active Tenant. Use fromDate for an inclusive future schedule. With no slotDate, fromDate, or patientId filter, the list defaults to today's schedule in the Tenant Time Zone and is ordered by earliest reserved DoctorSlot; Patient-specific history suppresses that default. A user with the Doctor Role gets only the Appointments of the Doctor linked to them, whatever doctorId is asked for (another doctorId, or no linked Doctor, returns an empty list).",
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6652,7 +6705,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Download an Appointment schedule',
         description:
-          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied. Requires `appointment:export`.',
+          'Generates a branded Excel workbook or PDF document on the server for Appointments matching the supplied active-Tenant filters. Use fromDate and statusCategory for future schedules. The document header records the active Doctor, Therapist, Patient, Status, and search filters, or states that no filters were applied. A user with the Doctor Role gets only the Appointments of the Doctor linked to them. Requires `appointment:export`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6756,7 +6809,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Download a Therapist Day Schedule',
         description:
-          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
+          'Generates a branded PDF or Excel workbook on the server for one day of the Therapist Day View in the active Tenant: the Scheduled, Confirmed, Checked-in and Completed Appointments of that day, grouped by Therapist in name order and in time order within each Therapist. The PDF has a section per Therapist with their Appointment count, booked time and first start to last end; the Excel workbook has a Summary sheet (one row per Therapist) and a Schedule sheet (every Appointment with its Therapist). Repeat `therapistId` to include only those Therapists, each listed even with nothing booked; without it every Therapist with a booking is included, followed by the Appointments with no Therapist. A user with the Doctor Role gets only the Appointments of the Doctor linked to them. `tenantId` is resolved from the authenticated Session, never from the request. Requires `appointment:export`.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -6924,7 +6977,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Look up an Appointment by Booking Number',
         description:
-          'Resolves one Appointment in the active Tenant from its human-facing Booking Number, compared case-insensitively. Intended for the Visit Check-in desk, which reads the Booking Number off the Patient rather than an internal identifier.',
+          'Resolves one Appointment in the active Tenant from its human-facing Booking Number, compared case-insensitively. Intended for the Visit Check-in desk, which reads the Booking Number off the Patient rather than an internal identifier. For a user with the Doctor Role, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found.',
         security: [{ cookieAuth: [] }],
         parameters: [
           {
@@ -10312,7 +10365,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Get Appointment',
         description:
-          'Returns one Appointment in the active Tenant with its embedded Patient, Doctor, AppointmentMode, AppointmentType, AppointmentReason, AppointmentStatus, cancellation history, and reserved slots. Backs the Appointment detail Sheet that Booking entries on the Patient Timeline deep-link into. The tenantId is resolved from the active authenticated Session.',
+          'Returns one Appointment in the active Tenant with its embedded Patient, Doctor, AppointmentMode, AppointmentType, AppointmentReason, AppointmentStatus, cancellation history, and reserved slots. Backs the Appointment detail Sheet that Booking entries on the Patient Timeline deep-link into. For a user with the Doctor Role, an Appointment that is neither booked with nor checked in to the Doctor linked to them is not found. The tenantId is resolved from the active authenticated Session.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         responses: {
@@ -10429,6 +10482,134 @@ export const openApiDocument = {
                     value: {
                       message: 'One or more selected Doctor slots are no longer available.',
                       errors: ['One or more selected Doctor slots are no longer available.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '500': responseRef('InternalServerError'),
+        },
+      },
+    },
+    '/api/v1/appointments/{id}/treatment': {
+      put: {
+        tags: ['Appointment'],
+        summary: 'Set Appointment Treatment',
+        description:
+          "Adds a Treatment to a Scheduled or Confirmed Appointment in the active Tenant, or replaces the one it has. Only the Doctor the Appointment is booked with may do so, whatever other Permissions the user holds. A Consultation only records the Treatment. A Procedure keeps its date, time, Room and Therapist, and books the next free Session of the Patient's current Patient Treatment Plan for the Treatment, or the first Session of a new Plan; the Plan it replaces is stopped when nothing else in it was started, completed or booked. tenantId and the Doctor are resolved from the authenticated Session, never from the request. Requires `appointment:read` and `patient-treatment-plan:assign`.",
+        security: [{ cookieAuth: [] }],
+        parameters: [numberIdPathParameter('Appointment')],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: schemaRef('SetAppointmentTreatmentRequest'),
+              examples: {
+                consultation: {
+                  summary: 'Add a Treatment to a Consultation',
+                  value: { treatmentId: 400 },
+                },
+                procedure: {
+                  summary: 'Change the Treatment of a Procedure',
+                  value: setAppointmentTreatmentRequestExample,
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Treatment saved.',
+            content: jsonContent(dataEnvelopeSchema('Appointment'), {
+              data: {
+                ...appointmentExample,
+                treatment: { id: 400, code: 'SHIRO', name: 'Shirodhara' },
+              },
+            }),
+          },
+          '400': {
+            description:
+              'The request is invalid, names the Treatment already set, or gives a Session count that does not apply.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ValidationError'),
+                examples: {
+                  invalidJson: {
+                    summary: 'Invalid JSON',
+                    value: { message: 'Request body must be valid JSON' },
+                  },
+                  unchanged: {
+                    summary: 'The same Treatment',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ["Shirodhara is already this Appointment's Treatment."],
+                    },
+                  },
+                  sessionsOnConsultation: {
+                    summary: 'Total Sessions on a Consultation',
+                    value: {
+                      message: 'Validation failed',
+                      errors: ['Total Sessions applies only to a Procedure Appointment.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': responseRef('Unauthorized'),
+          '403': {
+            description:
+              'No active Tenant, the user lacks `appointment:read` or `patient-treatment-plan:assign`, or the user is not the Doctor of the Appointment.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ForbiddenError'),
+                examples: {
+                  missingPermission: {
+                    summary: 'Missing Permission',
+                    value: { message: 'Forbidden' },
+                  },
+                  anotherDoctor: {
+                    summary: "Another Doctor's Appointment",
+                    value: {
+                      message: 'Only the Doctor of this Appointment can change its Treatment.',
+                      errors: ['Only the Doctor of this Appointment can change its Treatment.'],
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '404': {
+            description: 'No such Appointment exists in the active Tenant.',
+            content: jsonContent(schemaRef('NotFoundError'), {
+              message: 'Appointment not found',
+              errors: ['Appointment 101 was not found.'],
+            }),
+          },
+          '409': {
+            description:
+              'The Appointment is past check-in or cancelled, the Treatment is invalid, the booked Therapist lacks its Therapist Skill, or the Session was booked concurrently.',
+            content: {
+              'application/json': {
+                schema: schemaRef('ConflictError'),
+                examples: {
+                  ineligibleStatus: {
+                    value: {
+                      message:
+                        'Only Scheduled or Confirmed Appointments can have their Treatment changed.',
+                      errors: [
+                        'Only Scheduled or Confirmed Appointments can have their Treatment changed.',
+                      ],
+                    },
+                  },
+                  therapistSkill: {
+                    value: {
+                      message:
+                        'Therapist Leela Krishnan does not have the Therapist Skill Shirodhara requires.',
+                      errors: [
+                        'Therapist Leela Krishnan does not have the Therapist Skill Shirodhara requires.',
+                      ],
                     },
                   },
                 },
@@ -15059,6 +15240,45 @@ export const openApiDocument = {
           mapping: {
             CONSULTATION: '#/components/schemas/RescheduleConsultationAppointmentRequest',
             PROCEDURE: '#/components/schemas/RescheduleProcedureAppointmentRequest',
+          },
+        },
+      },
+      SetAppointmentTreatmentRequest: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['treatmentId'],
+        properties: {
+          treatmentId: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Active Treatment identifier belonging to the active Tenant.',
+          },
+          totalSessions: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'Sessions of the new Patient Treatment Plan. Only for a Procedure and a Repeatable Treatment; its default is used when omitted, and it is ignored when a Session of a current Plan is booked.',
+          },
+        },
+      },
+      SourceSyncStatus: {
+        type: 'object',
+        required: ['lastOutcome', 'lastSyncedOn', 'lastSucceededOn'],
+        properties: {
+          lastOutcome: {
+            type: 'string',
+            enum: ['SUCCEEDED', 'FAILED'],
+            description: 'FAILED when at least one record of the last delivery was not applied.',
+          },
+          lastSyncedOn: {
+            type: 'string',
+            format: 'date-time',
+            description: 'When the last delivery finished, whether or not it succeeded.',
+          },
+          lastSucceededOn: {
+            type: ['string', 'null'],
+            format: 'date-time',
+            description: 'When a delivery last succeeded; null when none has.',
           },
         },
       },

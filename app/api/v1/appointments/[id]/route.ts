@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import { type NextRequest, NextResponse } from 'next/server';
 
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { getAppointmentByIdQuery } from '@/app/api/lib/modules/appointment/queries/get-appointment-by-id-query';
 import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import type { GetAppointmentResponse } from './types';
@@ -18,7 +19,11 @@ export async function GET(_request: NextRequest, context: AppointmentRouteContex
     }
 
     const { id } = await context.params;
-    const result = await getAppointmentByIdQuery(id, tenantSession.tenantId);
+    const doctorScope = await resolveAppointmentDoctorScope(
+      tenantSession.session.user.id,
+      tenantSession.tenantId
+    );
+    const result = await getAppointmentByIdQuery(id, tenantSession.tenantId, doctorScope);
 
     if (!result.success) {
       const status = result.status ?? StatusCodes.BAD_REQUEST;
