@@ -8,7 +8,7 @@ import {
   updateTherapistSchema,
   type UpdateTherapistInput,
 } from '../schemas/therapist-schema';
-import { validateTherapistRegistrationUniqueness } from './therapist-uniqueness-validator';
+import { validateTherapistUniqueness } from './therapist-uniqueness-validator';
 import { validateTherapistSkillReferences } from './therapist-skill-reference-validator';
 
 export async function validateUpdateTherapist(
@@ -27,15 +27,19 @@ export async function validateUpdateTherapist(
       ],
     };
   }
-  if (!(await therapistRepository.getTherapistById(idResult.data, tenantId))) {
+  const existing = await therapistRepository.getTherapistById(idResult.data, tenantId);
+  if (!existing) {
     return { success: false, errors: ['Therapist not found'], status: StatusCodes.NOT_FOUND };
   }
-  const registration = await validateTherapistRegistrationUniqueness(
+  const uniqueness = await validateTherapistUniqueness(
     tenantId,
-    payloadResult.data.registrationNumber ?? undefined,
-    idResult.data
+    {
+      staffCode: payloadResult.data.staffCode,
+      registrationNumber: payloadResult.data.registrationNumber,
+    },
+    { excludeId: idResult.data, excludeUserId: existing.userId }
   );
-  if (!registration.success) return registration;
+  if (!uniqueness.success) return uniqueness;
   if (payloadResult.data.therapistSkillIds !== undefined) {
     const skills = await validateTherapistSkillReferences(
       payloadResult.data.therapistSkillIds,
