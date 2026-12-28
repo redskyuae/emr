@@ -129,9 +129,10 @@ async function moveAppointments(
 
   if (!status) return [];
 
-  const moved = await tx
-    .update(appointmentTable)
-    .set({ appointmentStatusId: status.id, modifiedOn: new Date() })
+  // Locked in id order, as `lockAppointmentsForSessions` does, before any of them is written.
+  const matching = await tx
+    .select({ id: appointmentTable.id })
+    .from(appointmentTable)
     .where(
       and(
         eq(appointmentTable.tenantId, tenantId),
@@ -152,36 +153,55 @@ async function moveAppointments(
         where
       )
     )
-    .returning({ id: appointmentTable.id });
+    .orderBy(appointmentTable.id)
+    .for('update');
+  const ids = matching.map(({ id }) => id);
 
-  return moved.map(({ id }) => id);
+  if (ids.length > 0) {
+    await tx
+      .update(appointmentTable)
+      .set({ appointmentStatusId: status.id, modifiedOn: new Date() })
+      .where(and(eq(appointmentTable.tenantId, tenantId), inArray(appointmentTable.id, ids)));
+  }
+
+  return ids;
 }
 
-/** Procedure Appointments whose booked Session is completed, or started, follow it. */
-async function followDeliveredSessions(tx: Transaction, tenantId: string, sessionIds?: number[]) {
-  const booked = and(
+/** Procedure Appointments that follow their booked Session, in the given state. */
+function followingSession(
+  tx: Transaction,
+  tenantId: string,
+  state: SQL | undefined,
+  sessionIds?: number[]
+) {
+  return and(
     eq(appointmentTable.bookingPath, 'PROCEDURE'),
     forSessions(sessionIds),
     holdsReservation(tx, tenantId),
-    hasNoOwnVisit(tx, tenantId)
+    hasNoOwnVisit(tx, tenantId),
+    bookedSession(tx, tenantId, state)
   );
-  const completed = await moveAppointments(
+}
+
+function followCompletedSessions(tx: Transaction, tenantId: string, sessionIds?: number[]) {
+  return moveAppointments(
     tx,
     tenantId,
     ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN'],
     'COMPLETED',
-    and(booked, bookedSession(tx, tenantId, isCompleted))
+    followingSession(tx, tenantId, isCompleted, sessionIds)
   );
-  const checkedIn = await moveAppointments(
+}
+
+function followStartedSessions(tx: Transaction, tenantId: string, sessionIds?: number[]) {
+  return moveAppointments(
     tx,
     tenantId,
     // Completed too: the Source System can correct a completed Session back to in progress.
     ['SCHEDULED', 'CONFIRMED', 'COMPLETED'],
     'CHECKED_IN',
-    and(booked, bookedSession(tx, tenantId, isStarted))
+    followingSession(tx, tenantId, isStarted, sessionIds)
   );
-
-  return { completed: completed.length, checkedIn: checkedIn.length };
 }
 
 /**
@@ -264,15 +284,31 @@ async function reopenAttendedNoShows(tx: Transaction, tenantId: string, sessionI
 }
 
 /**
- * Locks every Appointment of the Sessions' plans, which are all that syncing them can change.
- * Call it before the Sessions themselves are written: changing an Appointment's Treatment and
- * every other Session write lock in that order too, so no two of them can deadlock.
+ * Locks every Appointment of the Sessions' plans, which are all that syncing them can change:
+ * the plans of the given Sessions, or of those started in a Visit, with the Appointment that
+ * Visit was created from. Call it once, before any of those Appointments or Sessions is written.
+ * Every such write locks in this order, so no two of them can deadlock.
  */
 async function lockAppointmentsForSessions(
   tx: Transaction,
   tenantId: string,
-  sessions: { sessionIds: number[] } | { startedVisitId: number }
+  sessions: { sessionIds: number[] } | { visitId: number }
 ): Promise<void> {
+  const ofPlans = inArray(
+    appointmentTable.patientTreatmentPlanId,
+    tx
+      .select({ planId: sessionTable.patientTreatmentPlanId })
+      .from(sessionTable)
+      .where(
+        and(
+          eq(sessionTable.tenantId, tenantId),
+          'visitId' in sessions
+            ? eq(sessionTable.startedVisitId, sessions.visitId)
+            : inArray(sessionTable.id, sessions.sessionIds)
+        )
+      )
+  );
+
   await tx
     .select({ id: appointmentTable.id })
     .from(appointmentTable)
@@ -280,20 +316,20 @@ async function lockAppointmentsForSessions(
       and(
         eq(appointmentTable.tenantId, tenantId),
         eq(appointmentTable.isDeleted, false),
-        inArray(
-          appointmentTable.patientTreatmentPlanId,
-          tx
-            .select({ planId: sessionTable.patientTreatmentPlanId })
-            .from(sessionTable)
-            .where(
-              and(
-                eq(sessionTable.tenantId, tenantId),
-                'sessionIds' in sessions
-                  ? inArray(sessionTable.id, sessions.sessionIds)
-                  : eq(sessionTable.startedVisitId, sessions.startedVisitId)
+        'visitId' in sessions
+          ? or(
+              ofPlans,
+              inArray(
+                appointmentTable.id,
+                tx
+                  .select({ id: visitTable.appointmentId })
+                  .from(visitTable)
+                  .where(
+                    and(eq(visitTable.id, sessions.visitId), eq(visitTable.tenantId, tenantId))
+                  )
               )
             )
-        )
+          : ofPlans
       )
     )
     .orderBy(appointmentTable.id)
@@ -313,19 +349,14 @@ async function syncAppointmentsForSessions(
   if (sessionIds.length === 0) return;
 
   await reopenAttendedNoShows(tx, tenantId, sessionIds);
-  await followDeliveredSessions(tx, tenantId, sessionIds);
+  await followCompletedSessions(tx, tenantId, sessionIds);
+  await followStartedSessions(tx, tenantId, sessionIds);
   await moveAppointments(
     tx,
     tenantId,
     ['CHECKED_IN', 'COMPLETED'],
     'SCHEDULED',
-    and(
-      eq(appointmentTable.bookingPath, 'PROCEDURE'),
-      forSessions(sessionIds),
-      holdsReservation(tx, tenantId),
-      hasNoOwnVisit(tx, tenantId),
-      bookedSession(tx, tenantId, isPending)
-    )
+    followingSession(tx, tenantId, isPending, sessionIds)
   );
 }
 
@@ -337,10 +368,15 @@ async function syncAppointmentsForSessions(
  * Missed means: for a booked Session, neither it nor another Session of its plan was delivered
  * that day; for any other Appointment, the Patient has no Visit that day. The second is wider
  * because a walk-in or synced Visit does not say which Appointment it fulfilled.
+ *
+ * Each step has its own transaction, so it locks its Appointments in one ordered pass and never
+ * holds some while waiting for others that staff or Source Sync are changing.
  */
 async function settleAppointments(tenantId: string, today: string): Promise<SettledAppointments> {
+  const completed = await db.transaction((tx) => followCompletedSessions(tx, tenantId));
+  const checkedIn = await db.transaction((tx) => followStartedSessions(tx, tenantId));
+
   return db.transaction(async (tx) => {
-    const delivered = await followDeliveredSessions(tx, tenantId);
     const planSession = alias(sessionTable, 'plan_session');
     const planDeliveredThatDay = exists(
       tx
@@ -414,7 +450,11 @@ async function settleAppointments(tenantId: string, today: string): Promise<Sett
         );
     }
 
-    return { ...delivered, noShows: noShows.length };
+    return {
+      noShows: noShows.length,
+      completed: completed.length,
+      checkedIn: checkedIn.length,
+    };
   });
 }
 

@@ -19,6 +19,7 @@ import {
 } from '@/app/db/schema/treatment';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { admitSource as admitSourceTable } from '@/app/db/schema/admit-source';
+import { appointmentStatusSyncRepository } from '../../appointment/repository/appointment-status-sync-repository';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
 import { isLegacyPatient } from '../../patient/repository/patient-mrn';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
@@ -705,6 +706,13 @@ async function runTransitionVisitTransaction(
       return { outcome: 'invalid-status', data: current };
     }
 
+    // Its own Appointment and those of the Sessions started in it are locked together, first.
+    if (spec.to === 'COMPLETED' || spec.to === 'CANCELLED') {
+      await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+        visitId: id,
+      });
+    }
+
     const now = new Date();
 
     await tx
@@ -901,6 +909,10 @@ async function runDeleteVisitTransaction(id: number, tenantId: string): Promise<
     if (!existing) {
       return { outcome: 'not-found' };
     }
+
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+      visitId: id,
+    });
 
     const deletedOn = new Date();
 

@@ -1,5 +1,5 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, asc, eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
 import { appointment as appointmentTable } from '@/app/db/schema/appointment';
@@ -22,6 +22,7 @@ import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPlanValues, SyncedSessionValues } from '../schemas/treatment-sync-schema';
+import { waitUntilBlocking } from '@/test/helpers';
 import { treatmentSyncRepository } from './treatment-sync-repository';
 
 const tenantA = 'tenant-a-test';
@@ -526,9 +527,6 @@ describe('treatmentSyncRepository plans', () => {
 
       let write: Promise<unknown> | undefined;
       await db.transaction(async (tx) => {
-        const {
-          rows: [{ pid }],
-        } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
         await tx
           .select({ id: appointmentTable.id })
           .from(appointmentTable)
@@ -540,15 +538,7 @@ describe('treatmentSyncRepository plans', () => {
           operation === 'releasing'
             ? treatmentSyncRepository.releaseSyncedSession(tenantA, session.id, next)
             : treatmentSyncRepository.writeSyncedSession(tenantA, target.id, next, completed);
-        await vi.waitFor(
-          async () => {
-            const { rows } = await db.execute(
-              sql`select pid from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
-            );
-            expect(rows).toHaveLength(1);
-          },
-          { timeout: 10_000, interval: 100 }
-        );
+        await waitUntilBlocking(tx);
 
         // Completing the Visit locks in this order. It must not find the session taken.
         await expect(

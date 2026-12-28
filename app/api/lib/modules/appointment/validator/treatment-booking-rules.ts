@@ -3,7 +3,7 @@ import { StatusCodes } from 'http-status-codes';
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import type { Treatment } from '../../treatment/schemas/treatment-schema';
 
-export type TreatmentBookingRules = {
+type TreatmentBookingRules = {
   /** Set for a Repeatable Treatment only; a Sequenced one has a Session per template. */
   totalSessions?: number;
   /** The Therapist Skill its first Session needs, if any. */

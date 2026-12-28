@@ -1114,6 +1114,7 @@ async function startSession(
   return getCurrentPlan(input.patientId, input.patientTreatmentPlanId, input.tenantId);
 }
 
+/** The caller has locked the Visit's Appointments with `lockAppointmentsForSessions`. */
 async function completeStartedSessionsForVisit(
   visitId: number,
   tenantId: string,
@@ -1134,9 +1135,6 @@ async function completeStartedSessionsForVisit(
 
   if (!visit?.completedAt) return;
 
-  await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
-    startedVisitId: visitId,
-  });
   const completed = await tx
     .update(sessionTable)
     .set({
@@ -1163,14 +1161,12 @@ async function completeStartedSessionsForVisit(
   );
 }
 
+/** The caller has locked the Visit's Appointments with `lockAppointmentsForSessions`. */
 async function releaseStartedSessionsForVisit(
   visitId: number,
   tenantId: string,
   tx: PatientTreatmentPlanTransaction
 ): Promise<void> {
-  await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
-    startedVisitId: visitId,
-  });
   const released = await tx
     .update(sessionTable)
     .set({ startedVisitId: null, startedAt: null, modifiedOn: new Date() })

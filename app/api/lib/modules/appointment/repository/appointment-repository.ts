@@ -1059,7 +1059,7 @@ export type UpdateAppointmentRepositoryResult =
 
 type DeleteAppointmentRepositoryOutcome = 'deleted' | 'not-found' | 'ineligible' | 'has-visit';
 
-export type SetAppointmentTreatmentRepositoryResult =
+type SetAppointmentTreatmentRepositoryResult =
   | { success: true; data: Appointment }
   | {
       success: false;

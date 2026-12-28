@@ -14,6 +14,7 @@ import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { visitRepository } from '../../visit/repository/visit-repository';
+import { waitUntilBlocking } from '@/test/helpers';
 import { appointmentStatusSyncRepository } from './appointment-status-sync-repository';
 
 const tenantA = 'tenant-status-sync-a';
@@ -303,6 +304,57 @@ describe('Procedure Appointments following their Session', () => {
       noShows: 0,
     });
   });
+
+  it.each(['cancelVisit', 'completeVisit', 'deleteVisit'] as const)(
+    "should wait for the plan's other Appointments before locking the Visit's own on %s",
+    async (operation) => {
+      const first = await bookSession(tenant);
+      const [own] = await db
+        .insert(appointmentTable)
+        .values({
+          tenantId: tenantA,
+          slotDate: YESTERDAY,
+          endTime: '12:00',
+          startTime: '11:00',
+          bookingPath: 'PROCEDURE',
+          bookingNumber: 'APT-OWN',
+          patientId: first.patientId,
+          patientTreatmentPlanId: first.planId,
+          patientTreatmentPlanSessionId: first.otherSessionId,
+          appointmentStatusId: tenant.statusIds.get('CHECKED_IN')!,
+        })
+        .returning({ id: appointmentTable.id });
+      const visitId = await createVisit(tenant, first.patientId, { appointmentId: own.id });
+      await db
+        .update(sessionTable)
+        .set({ startedVisitId: visitId, startedAt: new Date('2026-12-27T05:00:00Z') })
+        .where(eq(sessionTable.id, first.otherSessionId));
+
+      let write: Promise<{ outcome: string }> | undefined;
+      await db.transaction(async (tx) => {
+        const lock = (id: number, config?: { noWait: true }) =>
+          tx
+            .select({ id: appointmentTable.id })
+            .from(appointmentTable)
+            .where(eq(appointmentTable.id, id))
+            .for('update', config);
+        await lock(first.appointmentId);
+        write =
+          operation === 'cancelVisit'
+            ? visitRepository.cancelVisit(visitId, tenantA, 'Patient left.')
+            : visitRepository[operation](visitId, tenantA);
+        await waitUntilBlocking(tx);
+
+        // Treatment Sync locks the plan's Appointments in id order, so it takes this one next.
+        await expect(lock(own.id, { noWait: true })).resolves.toHaveLength(1);
+      });
+
+      expect((await write)?.outcome).toBe(operation === 'deleteVisit' ? 'deleted' : 'updated');
+      expect(await statusesOf(own.id)).toEqual([
+        operation === 'completeVisit' ? 'COMPLETED' : 'SCHEDULED',
+      ]);
+    }
+  );
 
   it('should leave an Appointment with its own Visit, a cancelled one and another Tenant alone', async () => {
     const own = await bookSession(tenant, { category: 'CHECKED_IN' });
