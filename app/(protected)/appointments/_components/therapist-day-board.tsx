@@ -16,6 +16,7 @@ import {
 import {
   PiCalendarBlankDuotone,
   PiMagnifyingGlassDuotone,
+  PiNoteLight,
   PiPlusLight,
   PiUsersThreeLight,
 } from 'react-icons/pi';
@@ -161,11 +162,21 @@ function StatusLabel({ appointment, className }: { appointment: Appointment; cla
   );
 }
 
+/** Tells the Therapist to open the booking and read its Notes for Therapist. */
+function NotesMarker({ appointment }: { appointment: Appointment }) {
+  return appointment.notesForTherapist ? (
+    <span className="text-foreground inline-flex items-center gap-1 font-medium">
+      <PiNoteLight className="size-3.5 shrink-0" aria-hidden="true" />
+      Notes
+    </span>
+  ) : null;
+}
+
 function appointmentSummary(appointment: Appointment) {
   const range = appointmentTimeRange(appointment);
   const time = range ? formatBookingTime(range.startMinutes, range.endMinutes) : 'No time';
 
-  return `${time}, ${patientFullName(appointment)}, ${appointmentServiceLabel(appointment)}, ${appointment.appointmentStatus.name}`;
+  return `${time}, ${patientFullName(appointment)}, ${appointmentServiceLabel(appointment)}, ${appointment.appointmentStatus.name}${appointment.notesForTherapist ? ', has Notes for Therapist' : ''}`;
 }
 
 function ScheduleBlock({
@@ -195,7 +206,9 @@ function ScheduleBlock({
       aria-label={`${appointmentSummary(appointment)}. Open Appointment details`}
       className={cn(
         'focus-visible:ring-ring/50 absolute flex flex-col overflow-hidden rounded-md border border-l-4 px-2 text-left text-xs leading-snug transition-shadow outline-none hover:shadow-sm focus-visible:ring-3',
-        compact ? 'justify-center py-0.5 leading-tight' : 'gap-1 py-1.5',
+        compact && 'justify-center py-0.5 leading-tight',
+        // Tight enough that a 30-minute booking still shows its Treatment.
+        !compact && (rows <= 2 ? 'py-1' : 'gap-1 py-1.5'),
         STATUS_STYLE[appointment.appointmentStatus.category].block
       )}
     >
@@ -210,13 +223,16 @@ function ScheduleBlock({
               {formatClockTime(startMinutes)}
             </span>
           </span>
-          <StatusLabel appointment={appointment} className="truncate" />
+          <span className="flex items-center gap-x-2">
+            <StatusLabel appointment={appointment} className="truncate" />
+            <NotesMarker appointment={appointment} />
+          </span>
         </>
       ) : (
         <>
           <span
             className={cn(
-              'text-foreground text-sm font-semibold',
+              'text-foreground shrink-0 text-sm font-semibold',
               rows <= 2 ? 'truncate' : 'line-clamp-2'
             )}
           >
@@ -227,9 +243,12 @@ function ScheduleBlock({
               {formatBookingTime(startMinutes, endMinutes)}
             </span>
             <StatusLabel appointment={appointment} />
+            <NotesMarker appointment={appointment} />
           </span>
           {/* Set apart from the Patient's name and time above it. */}
-          <span className="mt-1 line-clamp-2">{appointmentServiceLabel(appointment)}</span>
+          <span className={rows <= 2 ? 'shrink-0 truncate' : 'mt-1 line-clamp-2'}>
+            {appointmentServiceLabel(appointment)}
+          </span>
           {rows >= 3 ? (
             <span className="text-muted-foreground inline-flex items-center gap-1 tabular-nums">
               <CiPhone className="size-3.5 shrink-0" aria-hidden="true" />
@@ -448,7 +467,10 @@ function AgendaItem({
           <CiPhone className="size-3.5" aria-hidden="true" />
           {appointment.patient.phone}
         </a>
-        <StatusLabel appointment={appointment} />
+        <span className="flex items-center gap-2">
+          <NotesMarker appointment={appointment} />
+          <StatusLabel appointment={appointment} />
+        </span>
       </div>
     </li>
   );

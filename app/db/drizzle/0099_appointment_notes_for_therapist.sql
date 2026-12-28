@@ -1,0 +1,1 @@
+ALTER TABLE "appointment" ADD COLUMN "notes_for_therapist" text;

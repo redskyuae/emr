@@ -26,9 +26,10 @@ function conflict(error: string): ValidationResult<never> {
 }
 
 /**
- * Checks the signed-in user is the Doctor of the Appointment, or a Tenant Admin, and the Treatment can be booked on
- * it. A Procedure also needs a Session to deliver: the next free one of a current Plan of the
- * Treatment when the Patient has one, or else the first of a new Plan.
+ * Checks the signed-in user is the Doctor of the Appointment, or a Tenant Admin, and the Treatment
+ * can be booked on it. A Procedure also needs a Session to deliver: the next free one of a current
+ * Plan of the Treatment when the Patient has one, or else the first of a new Plan. Without a
+ * Treatment, only the Notes for Therapist of the one already set change.
  */
 export async function validateSetAppointmentTreatment(
   id: unknown,
@@ -51,7 +52,7 @@ export async function validateSetAppointmentTreatment(
   }
 
   const validTenantId = tenantIdResult.data;
-  const { treatmentId, totalSessions } = payloadResult.data;
+  const { treatmentId, totalSessions, notesForTherapist } = payloadResult.data;
   const [appointment, doctor, isAdmin] = await Promise.all([
     appointmentRepository.getAppointmentById(idResult.data, validTenantId),
     doctorRepository.findByUserId(validTenantId, userId),
@@ -76,6 +77,20 @@ export async function validateSetAppointmentTreatment(
     return conflict(TREATMENT_NOT_CHANGEABLE_ERROR);
   }
 
+  const data = {
+    doctorId: isAdmin ? undefined : doctor?.id,
+    id: idResult.data,
+    tenantId: validTenantId,
+    bookingPath: appointment.bookingPath,
+    ...(notesForTherapist === undefined ? {} : { notesForTherapist }),
+  };
+
+  if (treatmentId === undefined) {
+    return appointment.treatment
+      ? { success: true, data }
+      : { success: false, errors: ['Treatment ID is required when the Appointment has none.'] };
+  }
+
   const treatment = await treatmentRepository.getTreatmentById(treatmentId, validTenantId);
 
   if (!treatment) return conflict(`Treatment ${treatmentId} is Invalid.`);
@@ -87,17 +102,9 @@ export async function validateSetAppointmentTreatment(
     };
   }
 
-  const data = {
-    treatmentId,
-    doctorId: isAdmin ? undefined : doctor?.id,
-    id: idResult.data,
-    tenantId: validTenantId,
-    bookingPath: appointment.bookingPath,
-  };
-
   if (appointment.bookingPath === 'CONSULTATION') {
     return totalSessions === undefined
-      ? { success: true, data }
+      ? { success: true, data: { ...data, treatmentId } }
       : { success: false, errors: ['Total Sessions applies only to a Procedure Appointment.'] };
   }
 
@@ -147,5 +154,5 @@ export async function validateSetAppointmentTreatment(
     }
   }
 
-  return { success: true, data: { ...data, ...booking } };
+  return { success: true, data: { ...data, treatmentId, ...booking } };
 }

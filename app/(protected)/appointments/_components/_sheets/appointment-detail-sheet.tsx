@@ -160,6 +160,9 @@ export function AppointmentDetailSheet({
                 </div>
 
                 <DetailField label="Remarks" value={appointment.remarks} />
+                {appointment.notesForTherapist ? (
+                  <DetailField label="Notes for Therapist" value={appointment.notesForTherapist} />
+                ) : null}
 
                 {onSetTreatment && canSetAppointmentTreatment(appointment, treatmentEditor) ? (
                   <Button

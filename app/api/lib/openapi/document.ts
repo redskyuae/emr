@@ -1138,7 +1138,11 @@ const cancelAppointmentRequestExample = {
   appointmentCancelledReasonId: 5,
 };
 
-const setAppointmentTreatmentRequestExample = { treatmentId: 400, totalSessions: 7 };
+const setAppointmentTreatmentRequestExample = {
+  treatmentId: 400,
+  totalSessions: 7,
+  notesForTherapist: 'Use warm sesame oil only',
+};
 
 const appointmentExample = {
   id: 101,
@@ -1160,6 +1164,7 @@ const appointmentExample = {
   appointmentReason: { id: 3, name: 'Follow-up', code: 'FUP' },
   appointmentCancelledReason: null,
   rescheduleReason: null,
+  notesForTherapist: null,
   appointmentStatus: { id: 4, name: 'Scheduled', code: 'SCH', category: 'scheduled' },
   cancelledAt: null,
   slotDate: '31-12-2099',
@@ -1219,6 +1224,7 @@ const procedureAppointmentExample = {
     therapistSkill: 'Shirodhara',
   },
   remarks: 'Shirodhara session; Doctor not assigned.',
+  notesForTherapist: 'Use warm sesame oil only',
   createdOn: '2099-12-01T04:35:00.000Z',
 };
 
@@ -10669,7 +10675,7 @@ export const openApiDocument = {
         tags: ['Appointment'],
         summary: 'Set Appointment Treatment',
         description:
-          "Adds a Treatment to a Scheduled or Confirmed Appointment in the active Tenant, or replaces the one it has. Only the Doctor the Appointment is booked with, or a Tenant Admin, may do so. A Consultation only records the Treatment. A Procedure keeps its date, time, Room and Therapist, and books the next free Session of the Patient's current Patient Treatment Plan for the Treatment, or the first Session of a new Plan; the Plan it replaces is stopped when nothing else in it was started, completed or booked. tenantId and the Doctor are resolved from the authenticated Session, never from the request. Requires `appointment:read` and `patient-treatment-plan:assign`.",
+          "Adds a Treatment to a Scheduled or Confirmed Appointment in the active Tenant, or replaces the one it has, with optional Notes for Therapist. Omit `treatmentId` to change only the notes of the Treatment already set. Only the Doctor the Appointment is booked with, or a Tenant Admin, may do so. A Consultation only records the Treatment. A Procedure keeps its date, time, Room and Therapist, and books the next free Session of the Patient's current Patient Treatment Plan for the Treatment, or the first Session of a new Plan; the Plan it replaces is stopped when nothing else in it was started, completed or booked. tenantId and the Doctor are resolved from the authenticated Session, never from the request. Requires `appointment:read` and `patient-treatment-plan:assign`.",
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Appointment')],
         requestBody: {
@@ -10686,6 +10692,10 @@ export const openApiDocument = {
                   summary: 'Change the Treatment of a Procedure',
                   value: setAppointmentTreatmentRequestExample,
                 },
+                notesOnly: {
+                  summary: 'Change only the Notes for Therapist',
+                  value: { notesForTherapist: 'Avoid pressure on the left knee' },
+                },
               },
             },
           },
@@ -10697,12 +10707,13 @@ export const openApiDocument = {
               data: {
                 ...appointmentExample,
                 treatment: { id: 400, code: 'SHIRO', name: 'Shirodhara' },
+                notesForTherapist: 'Use warm sesame oil only',
               },
             }),
           },
           '400': {
             description:
-              'The request is invalid, names the Treatment already set, or gives a Session count that does not apply.',
+              'The request is invalid, gives neither a Treatment nor notes, names the Treatment already set, or gives a Session count that does not apply.',
             content: {
               'application/json': {
                 schema: schemaRef('ValidationError'),
@@ -15442,13 +15453,19 @@ export const openApiDocument = {
       },
       SetAppointmentTreatmentRequest: {
         type: 'object',
+        minProperties: 1,
         additionalProperties: false,
-        required: ['treatmentId'],
         properties: {
           treatmentId: {
             type: 'integer',
             minimum: 1,
-            description: 'Active Treatment identifier belonging to the active Tenant.',
+            description:
+              'Active Treatment identifier belonging to the active Tenant. Required unless the Appointment already has a Treatment and only its notes change.',
+          },
+          notesForTherapist: {
+            type: ['string', 'null'],
+            maxLength: 1000,
+            description: 'Blank or null clears the notes; omitted keeps them.',
           },
           totalSessions: {
             type: 'integer',
@@ -15928,6 +15945,7 @@ export const openApiDocument = {
           'slots',
           'remarks',
           'rescheduleReason',
+          'notesForTherapist',
           'createdOn',
         ],
         properties: {
@@ -16016,6 +16034,11 @@ export const openApiDocument = {
           rescheduleReason: {
             type: ['string', 'null'],
             description: 'Latest reason recorded when this Appointment was rescheduled.',
+          },
+          notesForTherapist: {
+            type: ['string', 'null'],
+            description:
+              'What the Doctor or a Tenant Admin asks of the Therapist who delivers the Treatment.',
           },
           createdOn: { type: 'string', format: 'date-time' },
         },

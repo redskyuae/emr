@@ -266,6 +266,10 @@ Replacing the Therapist assigned to a future Scheduled or Confirmed Procedure Ap
 
 The Treatment an Appointment is booked for. A Procedure always has one, delivered as a Patient Treatment Plan Session; a Consultation may have one, which carries over to its Visit at check-in. The Doctor of the Appointment or a Tenant Admin, and no one else, may add or change it while the Appointment is Scheduled or Confirmed. See `docs/adr/0057-a-doctors-appointments-are-scoped-by-the-api.md`.
 
+## Notes for Therapist
+
+What the Doctor of an Appointment, or a Tenant Admin, asks of the Therapist who delivers its Appointment Treatment, such as the oil to use or an area to avoid. Written when the Treatment is added or changed, or on their own afterwards, while the Appointment is Scheduled or Confirmed; anyone who may read the Appointment sees them. Distinct from its remarks, which concern the booking, and from Therapist Notes, which a Therapist writes about how the Session went.
+
 ## Appointment Edit
 
 Correcting the booking details of a Scheduled or Confirmed Appointment without changing its status: the AppointmentType, AppointmentReason and remarks of a Consultation, or the Doctor, Room, Therapist and remarks of a Procedure. Changing the Therapist is Therapist Reassignment and needs its own Permission. The scheduled period changes only through Appointment Rescheduling, and the Treatment only as Appointment Treatment.

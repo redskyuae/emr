@@ -694,6 +694,13 @@
       "when": 1798097159077,
       "tag": "0098_appointment_edit_delete_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798422476543,
+      "tag": "0099_appointment_notes_for_therapist",
+      "breakpoints": true
     }
   ]
 }

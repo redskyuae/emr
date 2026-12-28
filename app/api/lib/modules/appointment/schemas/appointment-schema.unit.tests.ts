@@ -561,8 +561,29 @@ describe('setAppointmentTreatmentSchema', () => {
     [{ treatmentId: 0 }, 'Treatment ID must be positive'],
     [{ treatmentId: 41, totalSessions: 0 }, 'Total Sessions must be positive'],
     [{ treatmentId: 41, totalSessions: 1.5 }, 'Total Sessions must be an integer'],
+    [{}, 'Treatment ID or Notes for Therapist is required'],
+    [
+      { totalSessions: 3, notesForTherapist: 'Warm oil' },
+      'Total Sessions applies only with a Treatment ID',
+    ],
+    [
+      { notesForTherapist: 'a'.repeat(1001) },
+      'Notes for Therapist must be at most 1000 characters',
+    ],
   ])('should reject %j', (payload, message) => {
     expect(setAppointmentTreatmentSchema.safeParse(payload).error?.issues[0].message).toBe(message);
+  });
+
+  it('should accept Notes for Therapist alone, and clear blank ones', () => {
+    expect(setAppointmentTreatmentSchema.parse({ notesForTherapist: ' Warm oil ' })).toEqual({
+      notesForTherapist: 'Warm oil',
+    });
+    expect(setAppointmentTreatmentSchema.parse({ notesForTherapist: '  ' })).toEqual({
+      notesForTherapist: null,
+    });
+    expect(
+      setAppointmentTreatmentSchema.safeParse({ notesForTherapist: 'a'.repeat(1000) }).success
+    ).toBe(true);
   });
 
   it('should reject unknown fields such as a Doctor', () => {

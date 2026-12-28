@@ -2151,6 +2151,45 @@ describe('Appointment repository setAppointmentTreatment', () => {
     expect(await activeReservations(fixtures.tenantId)).toEqual([]);
   });
 
+  it('should keep the Notes for Therapist until they are changed', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const plan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, plan, { doctorId: fixtures.doctorId }));
+    const bookedBefore = await bookedPlan(booked.id);
+    const replacement = await createRepeatableTreatment(fixtures, `NOTES${sequence}`);
+    const { treatmentId, ...change } = {
+      ...treatmentChange(fixtures, booked.id, replacement.treatmentId),
+      bookingPath: 'PROCEDURE' as const,
+    };
+    expect(booked.notesForTherapist).toBeNull();
+
+    // Notes alone leave the Treatment, its Plan and the booked Session as they are.
+    const notes = { ...change, notesForTherapist: 'Warm oil only' };
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...notes, tenantId: other.tenantId })
+    ).toEqual({ success: false, outcome: 'not-found' });
+    expect(await appointmentRepository.setAppointmentTreatment(notes)).toMatchObject({
+      success: true,
+      data: { notesForTherapist: 'Warm oil only', treatment: { id: booked.treatment?.id } },
+    });
+    expect(await bookedPlan(booked.id)).toEqual(bookedBefore);
+
+    expect(
+      await appointmentRepository.setAppointmentTreatment({
+        ...change,
+        treatmentId,
+        totalSessions: 3,
+      })
+    ).toMatchObject({
+      success: true,
+      data: { notesForTherapist: 'Warm oil only', treatment: { id: treatmentId } },
+    });
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...change, notesForTherapist: null })
+    ).toMatchObject({ success: true, data: { notesForTherapist: null } });
+  });
+
   it('should let a change without a Doctor, a Tenant Admin, through', async () => {
     const fixtures = await createFixtures();
     const booked = await book(appointmentData(fixtures));

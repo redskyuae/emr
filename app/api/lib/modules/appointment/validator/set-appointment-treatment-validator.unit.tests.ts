@@ -156,6 +156,50 @@ describe('validateSetAppointmentTreatment', () => {
     expect(plans.getCurrentByPatientId).not.toHaveBeenCalled();
   });
 
+  it('should pass the Notes for Therapist on with a new Treatment', async () => {
+    const notes = { notesForTherapist: 'Warm oil only' };
+
+    expect(await validate({ treatmentId: 41, ...notes })).toEqual({
+      success: true,
+      data: { ...base, ...notes, bookingPath: 'CONSULTATION' },
+    });
+    appointments.getAppointmentById.mockResolvedValue(procedure as never);
+    expect(await validate({ treatmentId: 41, ...notes })).toEqual({
+      success: true,
+      data: { ...base, ...notes, bookingPath: 'PROCEDURE', totalSessions: 7 },
+    });
+  });
+
+  it('should change only the Notes for Therapist when no Treatment is given', async () => {
+    appointments.getAppointmentById.mockResolvedValue(procedure as never);
+
+    expect(await validate({ notesForTherapist: '' })).toEqual({
+      success: true,
+      data: {
+        id: 10,
+        doctorId: 3,
+        tenantId: 'tenant-1',
+        notesForTherapist: null,
+        bookingPath: 'PROCEDURE',
+      },
+    });
+    expect(treatments.getTreatmentById).not.toHaveBeenCalled();
+    expect(plans.getCurrentByPatientId).not.toHaveBeenCalled();
+  });
+
+  it('should refuse notes from another Doctor, or without any Treatment', async () => {
+    expect(await validate({ notesForTherapist: 'Warm oil' })).toEqual({
+      success: false,
+      errors: ['Treatment ID is required when the Appointment has none.'],
+    });
+
+    appointments.getAppointmentById.mockResolvedValue(procedure as never);
+    doctors.findByUserId.mockResolvedValue({ id: 4, isActive: true } as never);
+    expect(await validate({ notesForTherapist: 'Warm oil' })).toMatchObject({
+      status: StatusCodes.FORBIDDEN,
+    });
+  });
+
   it('should refuse Total Sessions for a Consultation', async () => {
     expect(await validate({ treatmentId: 41, totalSessions: 3 })).toEqual({
       success: false,

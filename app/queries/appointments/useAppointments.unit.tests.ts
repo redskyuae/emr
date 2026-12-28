@@ -15,6 +15,7 @@ function appointment(
     cancelledAt: null,
     remarks: null,
     rescheduleReason: null,
+    notesForTherapist: null,
     rotaName: 'Morning',
     doctorRotaId: 1,
     tenantId: 'tenant-1',

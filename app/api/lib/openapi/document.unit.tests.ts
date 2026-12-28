@@ -612,9 +612,12 @@ describe('OpenAPI Appointment Treatment contract', () => {
     expect(JSON.stringify(operation.responses['403'])).toContain(
       'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.'
     );
-    expect(openApiDocument.components.schemas.SetAppointmentTreatmentRequest.required).toEqual([
-      'treatmentId',
-    ]);
+    expect(
+      Object.keys(
+        openApiDocument.components.schemas.SetAppointmentTreatmentRequest.properties
+      ).sort()
+    ).toEqual(['notesForTherapist', 'totalSessions', 'treatmentId']);
+    expect(openApiDocument.components.schemas.Appointment.required).toContain('notesForTherapist');
   });
 });
 

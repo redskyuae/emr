@@ -311,10 +311,24 @@ export const cancelAppointmentSchema = z
 
 export const setAppointmentTreatmentSchema = z
   .object({
-    treatmentId: positiveIdSchema('Treatment ID'),
+    // Omitted to keep the Treatment and change only its Notes for Therapist.
+    treatmentId: positiveIdSchema('Treatment ID').optional(),
     totalSessions: totalSessionsSchema.optional(),
+    notesForTherapist: z
+      .string()
+      .trim()
+      .max(1000, 'Notes for Therapist must be at most 1000 characters')
+      .transform((notes) => (notes === '' ? null : notes))
+      .nullable()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((data) => data.treatmentId !== undefined || data.notesForTherapist !== undefined, {
+    message: 'Treatment ID or Notes for Therapist is required',
+  })
+  .refine((data) => data.treatmentId !== undefined || data.totalSessions === undefined, {
+    message: 'Total Sessions applies only with a Treatment ID',
+  });
 
 // Only the details that neither Appointment Rescheduling nor Appointment Treatment changes. Which
 // of them apply depends on the Booking Path of the Appointment, so the validator checks that.
@@ -427,11 +441,14 @@ export type ValidatedSetAppointmentTreatmentData = {
    * absent for a Tenant Admin, who may change any Appointment.
    */
   doctorId?: number;
-  treatmentId: number;
+  /** Absent when only the Notes for Therapist change. */
+  treatmentId?: number;
   bookingPath: BookingPath;
   totalSessions?: number;
   /** A Session of a current Plan of the Treatment to book instead of starting a new Plan. */
   planSession?: { planId: number; sessionId: number };
+  /** Null clears the notes; absent keeps them. */
+  notesForTherapist?: string | null;
 };
 export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;
 export type ValidatedUpdateAppointmentData = UpdateAppointmentInput & {
@@ -485,6 +502,8 @@ export type Appointment = {
   cancelledAt: Date | null;
   remarks: string | null;
   rescheduleReason: string | null;
+  /** What the Doctor or a Tenant Admin asks of the Therapist who delivers the Treatment. */
+  notesForTherapist: string | null;
   rotaName: string | null;
   doctorRotaId: number | null;
   roomId?: number | null;

@@ -144,6 +144,7 @@ const appointmentColumns = {
   cancelledAt: appointmentTable.cancelledAt,
   remarks: appointmentTable.remarks,
   rescheduleReason: appointmentTable.rescheduleReason,
+  notesForTherapist: appointmentTable.notesForTherapist,
   rotaName: appointmentTable.rotaName,
   roomId: appointmentTable.roomId,
   tenantId: appointmentTable.tenantId,
@@ -1763,7 +1764,8 @@ async function cancelAppointment(
  * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only
  * records it. A Procedure delivers a Session, so its reservation moves to the new Treatment's
  * Plan: the given Session of a current Plan, or the first of a new one. The Plan it replaces is
- * stopped when nothing else uses it. The booked time, Room and Therapist do not change.
+ * stopped when nothing else uses it. The booked time, Room and Therapist do not change. Without a
+ * Treatment, only the Notes for Therapist change.
  */
 async function setAppointmentTreatment(
   data: ValidatedSetAppointmentTreatmentData
@@ -1803,6 +1805,18 @@ async function setAppointmentTreatment(
     }
     if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
       return { success: false, outcome: 'ineligible' };
+    }
+
+    if (data.treatmentId === undefined) {
+      await tx
+        .update(appointmentTable)
+        .set({ modifiedOn: new Date(), notesForTherapist: data.notesForTherapist })
+        .where(and(eq(appointmentTable.id, data.id), eq(appointmentTable.tenantId, data.tenantId)));
+
+      const noted = await getAppointmentById(data.id, data.tenantId, tx);
+      if (!noted) throw new Error('Updated Appointment could not be read');
+
+      return { success: true, data: noted };
     }
 
     const [treatment] = await tx
@@ -1862,6 +1876,8 @@ async function setAppointmentTreatment(
       .set({
         modifiedOn: new Date(),
         treatmentId: data.treatmentId,
+        // Left out of the update, and so kept, when undefined.
+        notesForTherapist: data.notesForTherapist,
         treatmentSessionId: planSession?.treatmentSessionId ?? null,
         patientTreatmentPlanId: planSession?.patientTreatmentPlanId ?? null,
         patientTreatmentPlanSessionId: planSession?.patientTreatmentPlanSessionId ?? null,

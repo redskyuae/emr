@@ -97,6 +97,43 @@ describe('SetTreatmentDialog', () => {
     });
   });
 
+  it('should save Notes for Therapist with a new Treatment', async () => {
+    const { user } = open(consultation);
+
+    await pickShirodhara(user);
+    await user.type(screen.getByLabelText('Notes for Therapist'), 'Warm oil only');
+    await user.click(screen.getByRole('button', { name: 'Save Treatment' }));
+
+    await waitFor(() =>
+      expect(mocks.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          request: { treatmentId: 41, notesForTherapist: 'Warm oil only' },
+        })
+      )
+    );
+  });
+
+  it('should change or clear only the notes when no new Treatment is chosen', async () => {
+    const { user, onClose } = open({ ...procedure, notesForTherapist: 'Warm oil only' });
+    const notes = screen.getByLabelText<HTMLTextAreaElement>('Notes for Therapist');
+
+    expect(notes.value).toBe('Warm oil only');
+    await user.click(screen.getByRole('button', { name: 'Save Treatment' }));
+    expect(await screen.findByText('Choose a new Treatment or change the notes.')).toBeTruthy();
+    expect(mocks.mutateAsync).not.toHaveBeenCalled();
+
+    await user.clear(notes);
+    expect(screen.queryByText('Choose a new Treatment or change the notes.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save Treatment' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mocks.mutateAsync).toHaveBeenCalledWith({
+      patientId: 7,
+      appointmentId: 42,
+      request: { notesForTherapist: null },
+    });
+  });
+
   it('should ask for a Treatment before saving', async () => {
     const { user } = open(consultation);
 

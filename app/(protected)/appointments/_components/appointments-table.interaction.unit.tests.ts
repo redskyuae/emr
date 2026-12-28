@@ -16,6 +16,7 @@ const appointment: Appointment = {
   cancelledAt: null,
   remarks: null,
   rescheduleReason: null,
+  notesForTherapist: null,
   rotaName: null,
   doctorRotaId: null,
   bookingNumber: 'APT-1042',
