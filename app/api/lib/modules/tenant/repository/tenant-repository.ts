@@ -86,6 +86,21 @@ async function getTenantById(id: string): Promise<Tenant | undefined> {
   return tenant ? toTenant(tenant) : undefined;
 }
 
+/**
+ * Every active Tenant's id and time zone, for scheduled jobs that work through the Tenants one by
+ * one. Never return it from an API: Tenants must not learn of each other.
+ */
+async function getActiveTenantTimeZones(): Promise<Array<Pick<Tenant, 'id' | 'timeZone'>>> {
+  const rows = await db
+    .select({ id: organization.id, metadata: organization.metadata })
+    .from(organization)
+    .orderBy(organization.id);
+
+  return rows
+    .filter(({ metadata }) => isActiveTenant(metadata))
+    .map(({ id, metadata }) => ({ id, timeZone: tenantTimeZone(metadata) }));
+}
+
 async function findTenantByName(
   name: string,
   { excludeId }: { excludeId?: string } = {}
@@ -238,4 +253,5 @@ export const tenantRepository = {
   findTenantBySlug,
   markTenantOnboarded,
   findTenantMembership,
+  getActiveTenantTimeZones,
 };

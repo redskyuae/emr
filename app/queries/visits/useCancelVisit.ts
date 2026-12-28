@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationOptions } from '@tanstack/react-query';
 
 import { parseApiError } from '@/app/queries/api-error';
+import { appointmentsBaseKey } from '@/app/queries/appointments/useAppointments';
 import type {
   CancelVisitRequest,
   CancelVisitResponse,
@@ -45,6 +46,8 @@ export function useCancelVisit(options?: UseCancelVisitOptions) {
     onSuccess: async (...args) => {
       const [, { id }] = args;
       await queryClient.invalidateQueries({ queryKey: VISITS_KEY });
+      // The Visit moves its Appointments' statuses too.
+      void queryClient.invalidateQueries({ queryKey: appointmentsBaseKey });
       await queryClient.invalidateQueries({ queryKey: visitQueryKey(id) });
       await onSuccess?.(...args);
     },

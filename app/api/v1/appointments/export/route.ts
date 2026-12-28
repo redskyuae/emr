@@ -151,7 +151,11 @@ export async function GET(request: NextRequest) {
     }
 
     const reportDate = slotDate ?? fromDate ?? queryResult.data[0]?.slotDate ?? 'schedule';
-    const appointments = filterAppointmentsForDayView(queryResult.data);
+    // The categories asked for are the ones on screen, a past day's No Shows among them.
+    const appointments =
+      statusCategories.length > 0
+        ? queryResult.data
+        : filterAppointmentsForDayView(queryResult.data);
     const filterSummary = getFilterSummary(searchParams, queryResult.data);
     const file = await createAppointmentExport(
       format,

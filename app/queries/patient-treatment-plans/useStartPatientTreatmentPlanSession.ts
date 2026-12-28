@@ -7,6 +7,7 @@ import type {
   StartPatientTreatmentPlanSessionResponse,
 } from '@/app/api/v1/patients/[id]/treatment-plans/[planId]/sessions/[sessionId]/start/types';
 import { parseApiError } from '@/app/queries/api-error';
+import { appointmentsBaseKey } from '@/app/queries/appointments/useAppointments';
 import { patientTreatmentPlansBaseKey } from './usePatientTreatmentPlans';
 
 type StartPatientTreatmentPlanSessionVariables = {
@@ -46,6 +47,8 @@ export function useStartPatientTreatmentPlanSession() {
     mutationFn: startPatientTreatmentPlanSession,
     onSettled: (_data, _error, { patientId }) => {
       void queryClient.invalidateQueries({ queryKey: patientTreatmentPlansBaseKey(patientId) });
+      // The Appointment that booked the Session is Checked In with it.
+      void queryClient.invalidateQueries({ queryKey: appointmentsBaseKey });
     },
   });
 }

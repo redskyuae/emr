@@ -103,6 +103,7 @@ const LEGEND: Array<{ category: StatusCategory; label: string }> = [
   { category: 'confirmed', label: 'Confirmed' },
   { category: 'checked_in', label: 'Checked In' },
   { category: 'completed', label: 'Completed' },
+  { category: 'no_show', label: 'No Show' },
 ];
 
 function rem(value: number) {

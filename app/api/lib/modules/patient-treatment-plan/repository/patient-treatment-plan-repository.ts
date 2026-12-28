@@ -13,6 +13,7 @@ import {
   treatmentSession as templateTable,
 } from '@/app/db/schema/treatment';
 import { visit as visitTable } from '@/app/db/schema/visit';
+import { appointmentStatusSyncRepository } from '../../appointment/repository/appointment-status-sync-repository';
 import type {
   PatientTreatmentPlan,
   PatientTreatmentPlanRecord,
@@ -1084,12 +1085,26 @@ async function startSession(
 
     if (completedInVisit) return 'visit-taken' as const;
 
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, input.tenantId, {
+      sessionId: input.patientTreatmentPlanSessionId,
+    });
+
     const startedAt = new Date();
     const [session] = await tx
       .update(sessionTable)
       .set({ startedVisitId: input.visitId, startedAt, modifiedOn: startedAt })
       .where(and(pendingPlanSessionWhere(input), isNull(sessionTable.startedVisitId)))
       .returning({ id: sessionTable.id });
+
+    if (session) {
+      // The Procedure Appointment that booked the Session is Checked In with it, whether or not
+      // this Visit was created from that Appointment.
+      await appointmentStatusSyncRepository.syncAppointmentsForSessions(
+        [session.id],
+        input.tenantId,
+        tx
+      );
+    }
 
     return session;
   });
@@ -1119,7 +1134,10 @@ async function completeStartedSessionsForVisit(
 
   if (!visit?.completedAt) return;
 
-  await tx
+  await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+    startedVisitId: visitId,
+  });
+  const completed = await tx
     .update(sessionTable)
     .set({
       completionStatus: 'COMPLETED',
@@ -1135,7 +1153,14 @@ async function completeStartedSessionsForVisit(
         eq(sessionTable.completionStatus, 'PENDING'),
         eq(sessionTable.isDeleted, false)
       )
-    );
+    )
+    .returning({ id: sessionTable.id });
+
+  await appointmentStatusSyncRepository.syncAppointmentsForSessions(
+    completed.map(({ id }) => id),
+    tenantId,
+    tx
+  );
 }
 
 async function releaseStartedSessionsForVisit(
@@ -1143,7 +1168,10 @@ async function releaseStartedSessionsForVisit(
   tenantId: string,
   tx: PatientTreatmentPlanTransaction
 ): Promise<void> {
-  await tx
+  await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+    startedVisitId: visitId,
+  });
+  const released = await tx
     .update(sessionTable)
     .set({ startedVisitId: null, startedAt: null, modifiedOn: new Date() })
     .where(
@@ -1153,7 +1181,14 @@ async function releaseStartedSessionsForVisit(
         eq(sessionTable.completionStatus, 'PENDING'),
         eq(sessionTable.isDeleted, false)
       )
-    );
+    )
+    .returning({ id: sessionTable.id });
+
+  await appointmentStatusSyncRepository.syncAppointmentsForSessions(
+    released.map(({ id }) => id),
+    tenantId,
+    tx
+  );
 }
 
 export const patientTreatmentPlanRepository = {

@@ -221,6 +221,18 @@ describe('Appointment export route', () => {
     );
   });
 
+  it('should export No Show Appointments when their category is asked for', async () => {
+    getAppointments.mockResolvedValue({
+      success: true,
+      data: [{ id: 4, appointmentStatus: { category: 'no_show' } }] as never,
+      total: 1,
+    });
+
+    await GET(request('?format=pdf&fromDate=08-10-2026&statusCategory=NO_SHOW'));
+
+    expect(createExport.mock.calls[0][1]).toEqual([expect.objectContaining({ id: 4 })]);
+  });
+
   it('should omit cancelled and no-show Appointments from the exported day schedule', async () => {
     getAppointments.mockResolvedValue({
       success: true,

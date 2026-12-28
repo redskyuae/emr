@@ -6706,6 +6706,62 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/v1/appointments/settle': {
+      get: {
+        tags: ['Appointment'],
+        summary: 'Mark missed Appointments No Show',
+        description:
+          'Works through every active Tenant. First, Procedure Appointments whose reserved Patient Treatment Plan Session was already started or completed become Checked In or Completed. Then a Scheduled or Confirmed Appointment from an earlier day, in the Tenant Time Zone, becomes No Show when the Patient missed it, and its Session can be booked again. A Procedure Appointment is missed when neither its Session nor another Session of the same plan was delivered that day; any other Appointment when the Patient has no Visit that day. A scheduler calls it once a day with `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends the header the same way). It takes no Session and no input. The response holds counts only, never a Tenant or a Patient.',
+        security: [{ cronSecret: [] }],
+        responses: {
+          '200': {
+            description:
+              'What changed, added up over the Tenants. A Tenant that failed is counted in `failedTenants` and tried again on the next call.',
+            content: jsonContent(
+              {
+                type: 'object',
+                required: ['data'],
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['tenants', 'noShows', 'checkedIn', 'completed', 'failedTenants'],
+                    properties: {
+                      tenants: { type: 'integer', minimum: 0 },
+                      noShows: { type: 'integer', minimum: 0 },
+                      checkedIn: { type: 'integer', minimum: 0 },
+                      completed: { type: 'integer', minimum: 0 },
+                      failedTenants: { type: 'integer', minimum: 0 },
+                    },
+                  },
+                },
+              },
+              { data: { tenants: 2, noShows: 5, checkedIn: 0, completed: 1, failedTenants: 0 } }
+            ),
+          },
+          '401': {
+            description: 'The Authorization header is missing or does not carry the CRON_SECRET.',
+            content: jsonContent(schemaRef('UnauthorizedError'), {
+              message: 'Unauthorized',
+              errors: ['Unauthorized'],
+            }),
+          },
+          '500': {
+            description: 'The database could not be reached. The next call tries again.',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Settling Appointments failed. It will run again.',
+              errors: ['Settling Appointments failed. It will run again.'],
+            }),
+          },
+          '503': {
+            description: 'CRON_SECRET is not set (the message does not name it).',
+            content: jsonContent(sourceSyncErrorSchema, {
+              message: 'Settling Appointments is not configured.',
+              errors: ['Settling Appointments is not configured.'],
+            }),
+          },
+        },
+      },
+    },
     '/api/v1/appointments/export': {
       get: {
         tags: ['Appointment'],
@@ -7723,7 +7779,7 @@ export const openApiDocument = {
         tags: ['Visit'],
         summary: 'Complete the Visit',
         description:
-          'Moves an In Consultation Visit to Completed and moves any linked Appointment to its Completed status. Only an In Consultation Visit may be completed.',
+          'Moves an In Consultation Visit to Completed and moves any linked Appointment to its Completed status. The Procedure Appointments that reserved a Patient Treatment Plan Session started in this Visit are Completed with it. Only an In Consultation Visit may be completed.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         responses: {
@@ -7758,7 +7814,7 @@ export const openApiDocument = {
         tags: ['Visit'],
         summary: 'Cancel the Visit',
         description:
-          'Cancels an Active Visit with a reason and returns any linked Appointment to its Scheduled status so the Patient can be checked in again. The Queue Token is not reused. The Appointment itself is not cancelled.',
+          'Cancels an Active Visit with a reason and returns any linked Appointment to its Scheduled status so the Patient can be checked in again, as it does the Procedure Appointments that reserved a Patient Treatment Plan Session started in this Visit. The Queue Token is not reused. The Appointment itself is not cancelled.',
         security: [{ cookieAuth: [] }],
         parameters: [numberIdPathParameter('Visit')],
         requestBody: requestBody('CancelVisitRequest', {
@@ -10007,7 +10063,7 @@ export const openApiDocument = {
         tags: ['Patient'],
         summary: 'Start a Patient Treatment Plan Session',
         description:
-          "Starts one pending Patient Treatment Plan Session in an active Visit of the same Patient. The Visit must be Checked In or In Consultation. A started Session is In Progress and cannot be booked; completing the Visit completes it, and cancelling or deleting the Visit returns it to pending. A Visit delivers at most one Session of each Plan, and a Session reserved for an Appointment can only be started in that Appointment's Visit. The Tenant is resolved from the active Session. Requires patient-treatment-plan:read and patient-treatment-plan:start permissions.",
+          "Starts one pending Patient Treatment Plan Session in an active Visit of the same Patient. The Visit must be Checked In or In Consultation. A started Session is In Progress and cannot be booked; completing the Visit completes it, and cancelling or deleting the Visit returns it to pending. A Visit delivers at most one Session of each Plan, and a Session reserved for an Appointment can only be started in that Appointment's Visit or in a Visit on the Appointment's date. Starting it moves the Procedure Appointment that reserved it to its Checked In status. The Tenant is resolved from the active Session. Requires patient-treatment-plan:read and patient-treatment-plan:start permissions.",
         security: [{ cookieAuth: [] }],
         parameters: [
           numberIdPathParameter('Patient'),

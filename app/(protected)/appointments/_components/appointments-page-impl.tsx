@@ -47,6 +47,8 @@ import { EditAppointmentSheet } from './_sheets/edit-appointment-sheet';
 const PAGE_SIZE = 5;
 const TODAY_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
 const UPCOMING_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN'] as const;
+// Views that can reach an earlier day also show who missed it.
+const PAST_STATUS_CATEGORIES = [...TODAY_STATUS_CATEGORIES, 'NO_SHOW'] as const;
 // The whole day on one board, so a Therapist's day is never split across pages.
 const THERAPIST_DAY_LIMIT = 999;
 const VIEWS = ['today', 'upcoming', 'therapist-day'] as const;
@@ -131,7 +133,7 @@ export function AppointmentsPageImpl() {
   const customFromDate = fromDateParamToDisplayDate(fromParam);
   const upcomingFromDate = customFromDate ?? tomorrowDate;
   const upcomingStatusCategories = customFromDate
-    ? TODAY_STATUS_CATEGORIES
+    ? PAST_STATUS_CATEGORIES
     : UPCOMING_STATUS_CATEGORIES;
   const todayPage = Number.isInteger(todayPageParam) && todayPageParam > 0 ? todayPageParam : 1;
   const upcomingPage =
@@ -179,7 +181,7 @@ export function AppointmentsPageImpl() {
       doctorId: ownDoctorId,
       slotDate: therapistDayDate,
       limit: THERAPIST_DAY_LIMIT,
-      statusCategories: [...TODAY_STATUS_CATEGORIES],
+      statusCategories: [...PAST_STATUS_CATEGORIES],
     },
     { enabled: canList && activeView === 'therapist-day' }
   );

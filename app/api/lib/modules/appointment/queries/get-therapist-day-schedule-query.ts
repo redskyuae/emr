@@ -6,8 +6,14 @@ import { appointmentRepository } from '../repository/appointment-repository';
 import type { Appointment } from '../schemas/appointment-schema';
 import { validateGetTherapistDaySchedule } from '../validator/get-therapist-day-schedule-validator';
 
-// The Appointments the Therapist Day View board shows: everything still booked or done that day.
-const DAY_VIEW_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
+// The Appointments the Therapist Day View board shows: all but the cancelled ones.
+const DAY_VIEW_STATUS_CATEGORIES = [
+  'SCHEDULED',
+  'CONFIRMED',
+  'CHECKED_IN',
+  'COMPLETED',
+  'NO_SHOW',
+] as const;
 const SCHEDULE_LIMIT = 999;
 
 export type TherapistDaySchedule = {

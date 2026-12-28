@@ -34,7 +34,7 @@ const day = [
 const dayViewRead = {
   slotDate: '2026-12-16',
   tenantId: 'tenant-1',
-  statusCategories: ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'],
+  statusCategories: ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW'],
   page: 1,
   limit: 999,
 };
