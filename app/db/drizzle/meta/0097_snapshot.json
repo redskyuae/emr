@@ -1,5 +1,5 @@
 {
-  "id": "2a7a7f60-e6da-485d-8fcb-21a303e16453",
+  "id": "bb7f31e6-407c-4874-a234-de08150280e0",
   "prevId": "bc6661bb-7d51-461d-919d-a885a2b7c403",
   "version": "7",
   "dialect": "postgresql",
@@ -10424,6 +10424,81 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.source_sync_status": {
+      "name": "source_sync_status",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "source_sync_status_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_outcome": {
+          "name": "last_outcome",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_synced_on": {
+          "name": "last_synced_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_succeeded_on": {
+          "name": "last_succeeded_on",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "source_sync_status_tenant_idx": {
+          "name": "source_sync_status_tenant_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "source_sync_status_last_outcome_check": {
+          "name": "source_sync_status_last_outcome_check",
+          "value": "\"source_sync_status\".\"last_outcome\" in ('SUCCEEDED', 'FAILED')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.specialty": {
       "name": "specialty",
       "schema": "",
@@ -12150,12 +12225,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "charge_item_id": {
-          "name": "charge_item_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_deleted": {
           "name": "is_deleted",
           "type": "boolean",
@@ -12265,21 +12334,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "treatment_charge_item_idx": {
-          "name": "treatment_charge_item_idx",
-          "columns": [
-            {
-              "expression": "charge_item_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -12289,19 +12343,6 @@
           "tableTo": "therapist_skill",
           "columnsFrom": [
             "therapist_skill_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "treatment_charge_item_id_charge_item_id_fk": {
-          "name": "treatment_charge_item_id_charge_item_id_fk",
-          "tableFrom": "treatment",
-          "tableTo": "charge_item",
-          "columnsFrom": [
-            "charge_item_id"
           ],
           "columnsTo": [
             "id"

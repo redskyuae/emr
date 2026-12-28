@@ -75,6 +75,7 @@ export const appointment = pgTable(
     rotaName: varchar('rota_name', { length: 100 }),
     remarks: text(),
     rescheduleReason: text('reschedule_reason'),
+    notesForTherapist: text('notes_for_therapist'),
     // Set when the Appointment moves to a cancelled AppointmentStatus. Rows
     // predating the Patient Timeline hold null and yield no cancelled event
     // rather than a wrong one derived from modifiedOn (ADR 0041).

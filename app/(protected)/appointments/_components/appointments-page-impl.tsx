@@ -8,10 +8,12 @@ import { useDebouncedValue } from '@tanstack/react-pacer';
 import { CiCalendar, CiCalendarDate, CiCircleAlert, CiViewColumn } from 'react-icons/ci';
 import { PiArrowsClockwiseLight, PiPlusLight } from 'react-icons/pi';
 
+import { isTenantAdmin } from '@/app/lib/auth-route-guards';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useAppointmentStatusesQuery } from '@/app/queries/appointment-masters/statuses/useAppointmentStatuses';
+import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
 import { useAppointmentsQuery } from '@/app/queries/appointments/useAppointments';
-import { useCurrentUserQuery } from '@/app/queries/identity-access/useCurrentUser';
+import { useCurrentUserQuery, useDoctorScope } from '@/app/queries/identity-access/useCurrentUser';
 import { useDoctorsQuery } from '@/app/queries/doctors/useDoctors';
 import { useTherapistsQuery } from '@/app/queries/therapists/useTherapists';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -27,18 +29,26 @@ import {
   todayDisplayDate,
   tomorrowDisplayDate,
 } from '../_utils/appointment-date';
+import { canDeleteAppointment, canEditAppointment } from '../_utils/appointment-actions';
+import { canSetAppointmentTreatment, type TreatmentEditor } from '../_utils/appointment-treatment';
 import { getPaginationCorrection } from '../_utils/appointment-pagination';
 import { AppointmentDaySection } from './appointment-day-section';
 import { AppointmentsTabToolbar } from './appointments-tab-toolbar';
+import { SourceSyncBadge } from './source-sync-badge';
 import { TherapistDayBoard } from './therapist-day-board';
 import { TherapistDayToolbar } from './therapist-day-toolbar';
 import { CancelAppointmentDialog } from './_modals/cancel-appointment-dialog';
+import { DeleteAppointmentDialog } from './_modals/delete-appointment-dialog';
+import { SetTreatmentDialog } from './_modals/set-treatment-dialog';
 import { TherapistDayExportDialog } from './_modals/therapist-day-export-dialog';
 import { AppointmentDetailSheet } from './_sheets/appointment-detail-sheet';
+import { EditAppointmentSheet } from './_sheets/edit-appointment-sheet';
 
 const PAGE_SIZE = 5;
 const TODAY_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED'] as const;
 const UPCOMING_STATUS_CATEGORIES = ['SCHEDULED', 'CONFIRMED', 'CHECKED_IN'] as const;
+// Views that can reach an earlier day also show who missed it.
+const PAST_STATUS_CATEGORIES = [...TODAY_STATUS_CATEGORIES, 'NO_SHOW'] as const;
 // The whole day on one board, so a Therapist's day is never split across pages.
 const THERAPIST_DAY_LIMIT = 999;
 const VIEWS = ['today', 'upcoming', 'therapist-day'] as const;
@@ -47,6 +57,11 @@ type AppointmentView = (typeof VIEWS)[number];
 
 function toAppointmentView(value: string | null): AppointmentView {
   return VIEWS.find((view) => view === value) ?? 'today';
+}
+
+/** The Appointment id in a URL parameter, or null when it holds none. */
+function toAppointmentId(value: string | null) {
+  return value && /^\d+$/.test(value) ? Number(value) : null;
 }
 
 export function AppointmentsPageImpl() {
@@ -63,7 +78,11 @@ export function AppointmentsPageImpl() {
     parseAsInteger.withDefault(1)
   );
   const [appointmentParam, setAppointmentParam] = useQueryState('appointment');
+  const [editParam, setEditParam] = useQueryState('edit');
+  const [deleteParam, setDeleteParam] = useQueryState('delete');
   const [cancelParam, setCancelParam] = useQueryState('cancel');
+  // The Appointment whose Treatment is being added or changed.
+  const [treatmentParam, setTreatmentParam] = useQueryState('treatment');
   // `therapist-day` while the Therapist Day Schedule download is open (ADR 0010).
   const [exportParam, setExportParam] = useQueryState('export');
   const [searchTerm, setSearchTerm] = useState('');
@@ -74,10 +93,39 @@ export function AppointmentsPageImpl() {
   const canCancel = currentUser?.permissions.includes('appointment:cancel') ?? false;
   const canReschedule = currentUser?.permissions.includes('appointment:reschedule') ?? false;
   const canExport = currentUser?.permissions.includes('appointment:export') ?? false;
+  const openEdit = currentUser?.permissions.includes('appointment:update')
+    ? (appointment: { id: number }) => void setEditParam(String(appointment.id))
+    : undefined;
+  const openDelete = currentUser?.permissions.includes('appointment:delete')
+    ? (appointment: { id: number }) => void setDeleteParam(String(appointment.id))
+    : undefined;
   const openCancel = canCancel
     ? (appointment: { id: number }) => void setCancelParam(String(appointment.id))
     : undefined;
+  // A Tenant Admin has every option on every Appointment, even when they are also a Doctor.
+  const isAdmin = currentUser ? isTenantAdmin(currentUser) : false;
+  const linkedDoctor = currentUser?.user.doctorProfile;
+  const treatmentEditor: TreatmentEditor = {
+    isAdmin,
+    doctorId: linkedDoctor?.isActive ? linkedDoctor.id : null,
+  };
+  const openTreatment =
+    currentUser?.permissions.includes('patient-treatment-plan:assign') &&
+    currentUser.permissions.includes('treatment:read')
+      ? (appointment: { id: number }) => void setTreatmentParam(String(appointment.id))
+      : undefined;
+  const openDetails = (appointment: { id: number }) =>
+    void setAppointmentParam(String(appointment.id));
   const tenantTimeZone = currentUser?.tenant.timeZone ?? DEFAULT_TENANT_TIME_ZONE;
+
+  // A Doctor sees only their own Appointments, as the API enforces, so there is no Doctor filter
+  // for them; the lists wait for the Current User rather than showing the wrong filter first.
+  const { data: doctorScope } = useDoctorScope();
+  const isDoctor = !isAdmin && (doctorScope?.isDoctor ?? false);
+  const ownDoctorId =
+    !isAdmin && doctorScope?.isDoctor ? (doctorScope.doctorId ?? undefined) : undefined;
+  const isUnlinkedDoctor = isDoctor && ownDoctorId === undefined;
+  const canList = doctorScope !== undefined && !isUnlinkedDoctor;
 
   const now = new Date();
   const todayDate = todayDisplayDate(now, tenantTimeZone);
@@ -85,18 +133,18 @@ export function AppointmentsPageImpl() {
   const customFromDate = fromDateParamToDisplayDate(fromParam);
   const upcomingFromDate = customFromDate ?? tomorrowDate;
   const upcomingStatusCategories = customFromDate
-    ? TODAY_STATUS_CATEGORIES
+    ? PAST_STATUS_CATEGORIES
     : UPCOMING_STATUS_CATEGORIES;
   const todayPage = Number.isInteger(todayPageParam) && todayPageParam > 0 ? todayPageParam : 1;
   const upcomingPage =
     Number.isInteger(upcomingPageParam) && upcomingPageParam > 0 ? upcomingPageParam : 1;
   const activeView = toAppointmentView(viewParam);
   const therapistDayDate = isDisplayDate(dateParam) ? dateParam : tomorrowDate;
-  const doctorId = doctorParam ? Number(doctorParam) : undefined;
+  const filterDoctorId = !isDoctor && doctorParam ? Number(doctorParam) : undefined;
+  const doctorId = ownDoctorId ?? filterDoctorId;
   const therapistId = therapistParam ? Number(therapistParam) : undefined;
   const appointmentStatusId = statusParam ? Number(statusParam) : undefined;
-  const selectedAppointmentId =
-    appointmentParam && /^\d+$/.test(appointmentParam) ? Number(appointmentParam) : null;
+  const selectedAppointmentId = toAppointmentId(appointmentParam);
 
   const sharedFilters = {
     doctorId,
@@ -105,7 +153,7 @@ export function AppointmentsPageImpl() {
     query: debouncedSearch || undefined,
   };
   const isFiltered = Boolean(
-    doctorId || therapistId || appointmentStatusId || debouncedSearch.trim()
+    filterDoctorId || therapistId || appointmentStatusId || debouncedSearch.trim()
   );
   const todayAppointmentsQuery = useAppointmentsQuery(
     {
@@ -115,7 +163,7 @@ export function AppointmentsPageImpl() {
       limit: PAGE_SIZE,
       statusCategories: [...TODAY_STATUS_CATEGORIES],
     },
-    { enabled: activeView === 'today' }
+    { enabled: canList && activeView === 'today' }
   );
   const upcomingAppointmentsQuery = useAppointmentsQuery(
     {
@@ -125,18 +173,22 @@ export function AppointmentsPageImpl() {
       limit: PAGE_SIZE,
       statusCategories: [...upcomingStatusCategories],
     },
-    { enabled: activeView === 'upcoming' }
+    { enabled: canList && activeView === 'upcoming' }
   );
   const therapistDayQuery = useAppointmentsQuery(
     {
       therapistId,
+      doctorId: ownDoctorId,
       slotDate: therapistDayDate,
       limit: THERAPIST_DAY_LIMIT,
-      statusCategories: [...TODAY_STATUS_CATEGORIES],
+      statusCategories: [...PAST_STATUS_CATEGORIES],
     },
-    { enabled: activeView === 'therapist-day' }
+    { enabled: canList && activeView === 'therapist-day' }
   );
-  const doctorsQuery = useDoctorsQuery({ page: 1, limit: 100, status: 'active' });
+  const doctorsQuery = useDoctorsQuery(
+    { page: 1, limit: 100, status: 'active' },
+    { enabled: doctorScope !== undefined && !isDoctor }
+  );
   const therapistsQuery = useTherapistsQuery({ page: 1, limit: 999 });
   const statusesQuery = useAppointmentStatusesQuery({ page: 1, limit: 999 });
 
@@ -153,11 +205,20 @@ export function AppointmentsPageImpl() {
     query: activeView === 'today' ? todayAppointmentsQuery : upcomingAppointmentsQuery,
     resultCount: (activeView === 'today' ? todayMeta : upcomingMeta)?.total,
   });
-  const cancellingAppointmentId =
-    cancelParam && /^\d+$/.test(cancelParam) ? Number(cancelParam) : null;
+  const cancellingAppointmentId = toAppointmentId(cancelParam);
   const cancellingAppointment = canCancel
     ? (appointments.find((appointment) => appointment.id === cancellingAppointmentId) ?? null)
     : null;
+
+  const { data: treatmentAppointment } = useAppointmentQuery(
+    openTreatment ? toAppointmentId(treatmentParam) : null
+  );
+  const { data: editedAppointment } = useAppointmentQuery(
+    openEdit ? toAppointmentId(editParam) : null
+  );
+  const { data: deletedAppointment } = useAppointmentQuery(
+    openDelete ? toAppointmentId(deleteParam) : null
+  );
 
   useEffect(() => {
     const correction = getPaginationCorrection({
@@ -216,12 +277,17 @@ export function AppointmentsPageImpl() {
 
   const isSearchPending = searchTerm !== debouncedSearch;
   const todayLoading =
-    todayAppointmentsQuery.isLoading || todayAppointmentsQuery.isPlaceholderData || isSearchPending;
+    !canList ||
+    todayAppointmentsQuery.isLoading ||
+    todayAppointmentsQuery.isPlaceholderData ||
+    isSearchPending;
   const upcomingLoading =
+    !canList ||
     upcomingAppointmentsQuery.isLoading ||
     upcomingAppointmentsQuery.isPlaceholderData ||
     isSearchPending;
-  const therapistDayLoading = therapistDayQuery.isLoading || therapistDayQuery.isPlaceholderData;
+  const therapistDayLoading =
+    !canList || therapistDayQuery.isLoading || therapistDayQuery.isPlaceholderData;
 
   const toolbarProps = {
     appointmentStatusId: statusParam,
@@ -233,11 +299,13 @@ export function AppointmentsPageImpl() {
       resetPages();
       recordFilter('status', value);
     },
-    onDoctorChange: (value: string | null) => {
-      void setDoctorParam(value);
-      resetPages();
-      recordFilter('doctor', value);
-    },
+    onDoctorChange: isDoctor
+      ? undefined
+      : (value: string | null) => {
+          void setDoctorParam(value);
+          resetPages();
+          recordFilter('doctor', value);
+        },
     onSearchChange: (value: string) => {
       setSearchTerm(value);
       resetPages();
@@ -251,6 +319,18 @@ export function AppointmentsPageImpl() {
     therapistId: therapistParam,
     therapists: therapistsQuery.data?.data ?? [],
   };
+
+  if (isUnlinkedDoctor) {
+    return (
+      <Alert>
+        <CiCircleAlert className="size-4" />
+        <AlertTitle>No Doctor profile is linked to your account</AlertTitle>
+        <AlertDescription>
+          Your Appointments appear here once a Tenant Admin links your user to a Doctor.
+        </AlertDescription>
+      </Alert>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -280,14 +360,17 @@ export function AppointmentsPageImpl() {
             </TabsTrigger>
           </TabsList>
 
-          {canCreate ? (
-            <Button type="button" asChild>
-              <Link href="/appointments/new">
-                <PiPlusLight className="size-4" />
-                Book Appointment
-              </Link>
-            </Button>
-          ) : null}
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <SourceSyncBadge timeZone={tenantTimeZone} />
+            {canCreate ? (
+              <Button type="button" asChild>
+                <Link href="/appointments/new">
+                  <PiPlusLight className="size-4" />
+                  Book Appointment
+                </Link>
+              </Button>
+            ) : null}
+          </div>
         </div>
 
         <TabsContent value="today" className="space-y-4">
@@ -329,6 +412,11 @@ export function AppointmentsPageImpl() {
               isFiltered={isFiltered}
               canCreate={canCreate}
               onPageChange={(page) => void setTodayPage(page)}
+              onOpen={openDetails}
+              onEdit={openEdit}
+              onDelete={openDelete}
+              onSetTreatment={openTreatment}
+              treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
             />
@@ -388,6 +476,11 @@ export function AppointmentsPageImpl() {
               }
               canCreate={canCreate}
               onPageChange={(page) => void setUpcomingPage(page)}
+              onOpen={openDetails}
+              onEdit={openEdit}
+              onDelete={openDelete}
+              onSetTreatment={openTreatment}
+              treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
             />
@@ -446,7 +539,7 @@ export function AppointmentsPageImpl() {
                 canCreate={canCreate}
                 dateKey={therapistDayDate}
                 timeZone={tenantTimeZone}
-                onOpen={(appointment) => void setAppointmentParam(String(appointment.id))}
+                onOpen={openDetails}
               />
             </>
           )}
@@ -455,6 +548,8 @@ export function AppointmentsPageImpl() {
 
       <AppointmentDetailSheet
         appointmentId={selectedAppointmentId}
+        treatmentEditor={treatmentEditor}
+        onSetTreatment={openTreatment}
         showTherapistNotes={activeView === 'therapist-day'}
         onClose={() => void setAppointmentParam(null)}
       />
@@ -463,6 +558,30 @@ export function AppointmentsPageImpl() {
           date={therapistDayDate}
           therapistId={therapistId}
           onClose={() => void setExportParam(null)}
+        />
+      ) : null}
+      {treatmentAppointment && canSetAppointmentTreatment(treatmentAppointment, treatmentEditor) ? (
+        <SetTreatmentDialog
+          key={treatmentAppointment.id}
+          appointment={treatmentAppointment}
+          onClose={() => void setTreatmentParam(null)}
+        />
+      ) : null}
+      {editedAppointment && canEditAppointment(editedAppointment.appointmentStatus.category) ? (
+        <EditAppointmentSheet
+          key={editedAppointment.id}
+          appointment={editedAppointment}
+          canReassignTherapist={
+            currentUser?.permissions.includes('appointment:reassign-therapist') ?? false
+          }
+          onClose={() => void setEditParam(null)}
+        />
+      ) : null}
+      {deletedAppointment && canDeleteAppointment(deletedAppointment.appointmentStatus.category) ? (
+        <DeleteAppointmentDialog
+          key={deletedAppointment.id}
+          appointment={deletedAppointment}
+          onClose={() => void setDeleteParam(null)}
         />
       ) : null}
       {cancellingAppointment ? (

@@ -4,6 +4,8 @@ const DOCTOR_HOME_PATH = '/visits';
 
 const DOCTOR_ROLE_CODE = 'DOCTOR';
 
+const TENANT_ADMIN_ROLE_CODE = 'TENANT_ADMIN';
+
 type HomePathUser = {
   roles: { code: string }[];
   permissions: string[];
@@ -21,15 +23,34 @@ export function hasDoctorRole(roles: { code: string }[]): boolean {
   return roles.some(({ code }) => code === DOCTOR_ROLE_CODE);
 }
 
+/** BetterAuth stores membership roles as a comma-separated list. */
+function membershipRoles(membership: { role: string }) {
+  return membership.role.split(',').map((value) => value.trim());
+}
+
 /**
- * Whether the Tenant membership carries Tenant Owner authority. BetterAuth stores membership roles
- * as a comma-separated list; only `owner` counts (a Tenant `admin` is not an Owner).
+ * Whether the Tenant membership carries Tenant Owner authority; only `owner` counts (a Tenant
+ * `admin` is not an Owner).
  */
 export function isTenantOwner(membership: { role: string }): boolean {
-  return membership.role
-    .split(',')
-    .map((value) => value.trim())
-    .includes('owner');
+  return membershipRoles(membership).includes('owner');
+}
+
+/**
+ * Whether the user has Tenant Admin authority: the Tenant Owner, a Tenant `admin` membership, or
+ * the Tenant Admin System Role.
+ */
+export function isTenantAdmin({
+  roles,
+  membership,
+}: {
+  roles: { code: string }[];
+  membership: { role: string };
+}): boolean {
+  return (
+    membershipRoles(membership).some((role) => role === 'owner' || role === 'admin') ||
+    roles.some(({ code }) => code === TENANT_ADMIN_ROLE_CODE)
+  );
 }
 
 /**

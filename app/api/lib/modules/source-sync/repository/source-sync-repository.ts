@@ -2,7 +2,9 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { db } from '@/app/db';
 import { sourceSyncRemoval as sourceSyncRemovalTable } from '@/app/db/schema/source-sync-removal';
+import { sourceSyncStatus as sourceSyncStatusTable } from '@/app/db/schema/source-sync-status';
 import type { SourceRecordType, SourceStamp } from '../schemas/source-sync-schema';
+import type { SourceSyncOutcome, SourceSyncStatus } from '../schemas/source-sync-status-schema';
 
 type SourceRemoval = { sourceVersion: number; sourceHash: string };
 
@@ -90,8 +92,42 @@ async function runDrainExclusively<T>(
   });
 }
 
+/** How the Tenant's last Source Sync delivery went; undefined when none has arrived. */
+async function getStatus(tenantId: string): Promise<SourceSyncStatus | undefined> {
+  const [row] = await db
+    .select({
+      lastOutcome: sourceSyncStatusTable.lastOutcome,
+      lastSyncedOn: sourceSyncStatusTable.lastSyncedOn,
+      lastSucceededOn: sourceSyncStatusTable.lastSucceededOn,
+    })
+    .from(sourceSyncStatusTable)
+    .where(eq(sourceSyncStatusTable.tenantId, tenantId))
+    .limit(1);
+
+  return row;
+}
+
+/** Overwrites the Tenant's status; a failure keeps the time of the last success. */
+async function recordStatus(
+  tenantId: string,
+  lastOutcome: SourceSyncOutcome,
+  lastSyncedOn: Date
+): Promise<void> {
+  const succeeded = lastOutcome === 'SUCCEEDED' ? { lastSucceededOn: lastSyncedOn } : {};
+
+  await db
+    .insert(sourceSyncStatusTable)
+    .values({ tenantId, lastOutcome, lastSyncedOn, ...succeeded })
+    .onConflictDoUpdate({
+      target: sourceSyncStatusTable.tenantId,
+      set: { lastOutcome, lastSyncedOn, ...succeeded },
+    });
+}
+
 export const sourceSyncRepository = {
+  getStatus,
   findRemoval,
+  recordStatus,
   recordRemoval,
   runDrainExclusively,
 };

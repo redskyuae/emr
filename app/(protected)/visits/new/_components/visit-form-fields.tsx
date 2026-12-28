@@ -279,7 +279,7 @@ export function VisitDetailsFields({
             </AlertDescription>
           </Alert>
         ) : null}
-        {appointment?.bookingPath === 'PROCEDURE' ? (
+        {appointment && (appointment.bookingPath === 'PROCEDURE' || appointment.treatment) ? (
           <div className="bg-success/10 text-success flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-4 py-3 text-sm">
             <PiSparkleLight className="size-4 shrink-0" aria-hidden />
             <p className="min-w-0 flex-1">

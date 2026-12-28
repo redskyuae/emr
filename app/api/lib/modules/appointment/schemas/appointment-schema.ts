@@ -29,6 +29,11 @@ const positiveIdSchema = (fieldName: string) =>
     .int(`${fieldName} must be an integer`)
     .positive(`${fieldName} must be positive`);
 
+const totalSessionsSchema = z
+  .number({ error: 'Total Sessions must be a number' })
+  .int('Total Sessions must be an integer')
+  .positive('Total Sessions must be positive');
+
 function toIsoDate(value: string) {
   const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
 
@@ -214,11 +219,7 @@ const createProcedureAppointmentSchema = z
     patientTreatmentPlanId: positiveIdSchema('Patient Treatment Plan ID').optional(),
     patientTreatmentPlanSessionId: positiveIdSchema('Patient Treatment Plan Session ID').optional(),
     treatmentId: positiveIdSchema('Treatment ID').optional(),
-    totalSessions: z
-      .number({ error: 'Total Sessions must be a number' })
-      .int('Total Sessions must be an integer')
-      .positive('Total Sessions must be positive')
-      .optional(),
+    totalSessions: totalSessionsSchema.optional(),
   })
   .strict()
   .superRefine((data, context) => {
@@ -308,6 +309,49 @@ export const cancelAppointmentSchema = z
   })
   .strict();
 
+export const setAppointmentTreatmentSchema = z
+  .object({
+    // Omitted to keep the Treatment and change only its Notes for Therapist.
+    treatmentId: positiveIdSchema('Treatment ID').optional(),
+    totalSessions: totalSessionsSchema.optional(),
+    notesForTherapist: z
+      .string()
+      .trim()
+      .max(1000, 'Notes for Therapist must be at most 1000 characters')
+      .transform((notes) => (notes === '' ? null : notes))
+      .nullable()
+      .optional(),
+  })
+  .strict()
+  .refine((data) => data.treatmentId !== undefined || data.notesForTherapist !== undefined, {
+    message: 'Treatment ID or Notes for Therapist is required',
+  })
+  .refine((data) => data.treatmentId !== undefined || data.totalSessions === undefined, {
+    message: 'Total Sessions applies only with a Treatment ID',
+  });
+
+// Only the details that neither Appointment Rescheduling nor Appointment Treatment changes. Which
+// of them apply depends on the Booking Path of the Appointment, so the validator checks that.
+export const updateAppointmentSchema = z
+  .object({
+    remarks: z
+      .string()
+      .trim()
+      .max(1000, 'Remarks must be at most 1000 characters')
+      .transform((remarks) => (remarks === '' ? null : remarks))
+      .nullable()
+      .optional(),
+    roomId: positiveIdSchema('Room ID').optional(),
+    doctorId: positiveIdSchema('Doctor ID').nullable().optional(),
+    therapistId: positiveIdSchema('Therapist ID').optional(),
+    appointmentTypeId: positiveIdSchema('Appointment type ID').optional(),
+    appointmentReasonId: positiveIdSchema('Appointment reason ID').optional(),
+  })
+  .strict()
+  .refine((data) => Object.values(data).some((value) => value !== undefined), {
+    message: 'At least one field is required',
+  });
+
 export const createAppointmentSchema = z
   .discriminatedUnion('bookingPath', [
     createConsultationAppointmentSchema,
@@ -388,6 +432,30 @@ export const therapistDayScheduleSchema = z.object({
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type CancelAppointmentInput = z.infer<typeof cancelAppointmentSchema>;
 export type RescheduleAppointmentInput = z.infer<typeof rescheduleAppointmentSchema>;
+export type SetAppointmentTreatmentInput = z.infer<typeof setAppointmentTreatmentSchema>;
+export type ValidatedSetAppointmentTreatmentData = {
+  id: number;
+  tenantId: string;
+  /**
+   * The Doctor making the change, who must still be the Appointment's own when it is written;
+   * absent for a Tenant Admin, who may change any Appointment.
+   */
+  doctorId?: number;
+  /** Absent when only the Notes for Therapist change. */
+  treatmentId?: number;
+  bookingPath: BookingPath;
+  totalSessions?: number;
+  /** A Session of a current Plan of the Treatment to book instead of starting a new Plan. */
+  planSession?: { planId: number; sessionId: number };
+  /** Null clears the notes; absent keeps them. */
+  notesForTherapist?: string | null;
+};
+export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;
+export type ValidatedUpdateAppointmentData = UpdateAppointmentInput & {
+  id: number;
+  tenantId: string;
+  timeZone: string;
+};
 export type ValidatedCancelAppointmentData = CancelAppointmentInput & {
   id: number;
   tenantId: string;
@@ -434,6 +502,8 @@ export type Appointment = {
   cancelledAt: Date | null;
   remarks: string | null;
   rescheduleReason: string | null;
+  /** What the Doctor or a Tenant Admin asks of the Therapist who delivers the Treatment. */
+  notesForTherapist: string | null;
   rotaName: string | null;
   doctorRotaId: number | null;
   roomId?: number | null;

@@ -1,5 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
-
 import { StatusCodes } from 'http-status-codes';
 import { NextResponse } from 'next/server';
 import type { SourceSyncDrainResponse } from './types';
@@ -9,6 +7,7 @@ import {
   readSourceSyncQueueSettings,
   type SourceSyncQueueSettings,
 } from '@/app/api/lib/modules/source-sync/queue/source-sync-queue-settings';
+import { isCronAuthorized } from '@/app/api/lib/utils/cron-auth';
 import { describeError } from '@/app/api/lib/utils/db-errors';
 
 // Vercel stops the function after this many seconds (the Hobby plan's limit).
@@ -31,13 +30,6 @@ function failure(status: number, message: string) {
   return NextResponse.json({ message, errors: [message] }, { status });
 }
 
-/** Whether the request carries `Authorization: Bearer <CRON_SECRET>`, compared in constant time. */
-function isAuthorized(header: string | null, secret: string) {
-  const given = Buffer.from(header ?? '');
-  const expected = Buffer.from(`Bearer ${secret}`);
-  return given.length === expected.length && timingSafeEqual(given, expected);
-}
-
 /**
  * Applies the Patient and Visit changes waiting in the Source Sync queue. Called every minute by
  * a scheduler with the CRON_SECRET (Vercel Cron sends it the same way), not by users.
@@ -49,7 +41,7 @@ export async function GET(request: Request) {
     return failure(StatusCodes.SERVICE_UNAVAILABLE, 'Source Sync drain is not configured.');
   }
 
-  if (!isAuthorized(request.headers.get('authorization'), secret)) {
+  if (!isCronAuthorized(request.headers.get('authorization'), secret)) {
     return failure(StatusCodes.UNAUTHORIZED, 'Unauthorized');
   }
 

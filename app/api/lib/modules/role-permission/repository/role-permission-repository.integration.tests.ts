@@ -389,6 +389,7 @@ describe('Role-Permission repository', () => {
       'patient-timeline:read',
       'appointment:read',
       'appointment:create',
+      'appointment:update',
       'appointment:cancel',
       'appointment:reschedule',
       'appointment:export',

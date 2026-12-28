@@ -15,7 +15,7 @@ class Rollback extends Error {}
 
 async function executeMigration(tx: Transaction) {
   const migration = await readFile(
-    new URL('./0097_charge_item_single_price.sql', import.meta.url),
+    new URL('./0100_charge_item_single_price.sql', import.meta.url),
     'utf8'
   );
 
@@ -49,7 +49,7 @@ async function readPrices(tx: Transaction) {
   return Object.fromEntries(rows.map(({ code, unitPrice }) => [code, unitPrice]));
 }
 
-describe('0097 charge item single price migration', () => {
+describe('0100 charge item single price migration', () => {
   it('should copy the Cash Price once and keep prices changed before a second run', async () => {
     await seedOrganization(tenantId);
 

@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { CiCalendarDate, CiCircleRemove, CiPhone, CiUser } from 'react-icons/ci';
-import { PiDotsThreeLight, PiPlusLight } from 'react-icons/pi';
+import { CiCalendarDate, CiCircleRemove, CiEdit, CiPhone, CiTrash, CiUser } from 'react-icons/ci';
+import { PiDotsThreeLight, PiEyeLight, PiPlusLight, PiSparkleLight } from 'react-icons/pi';
 
 import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { Badge } from '@/components/ui/badge';
@@ -20,8 +20,29 @@ import {
   tableHeadRowClass,
 } from '@/components/ui/table-styles';
 import { cn } from '@/lib/utils';
+import { canDeleteAppointment, canEditAppointment } from '../_utils/appointment-actions';
 import { canCancelAppointment } from '../_utils/appointment-cancellation';
 import { appointmentStatusVariant } from '../_utils/appointment-status';
+import {
+  canSetAppointmentTreatment,
+  setTreatmentLabel,
+  type TreatmentEditor,
+} from '../_utils/appointment-treatment';
+import { appointmentTypeLabel } from '../_utils/appointment-type-label';
+
+// Actions stays in view while the other columns scroll under it, so its cells are opaque: the
+// header band and row hover tints are mixed into the card colour.
+const stickyActionsClass = 'sticky right-0 z-10 text-right';
+const actionsHeadCellClass = cn(
+  tableHeadCellClass,
+  stickyActionsClass,
+  'bg-[color-mix(in_oklab,var(--muted)_60%,var(--card))]'
+);
+const actionsCellClass = cn(
+  tableCellClass,
+  stickyActionsClass,
+  'bg-card group-hover/row:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))]'
+);
 
 function formatSlotRange(appointment: Appointment) {
   if (appointment.startTime && appointment.endTime) {
@@ -50,7 +71,12 @@ export function AppointmentsTable({
   pageSize,
   isFetching,
   onPageChange,
+  onOpen,
+  onEdit,
+  onDelete,
   onCancel,
+  onSetTreatment,
+  treatmentEditor,
   canReschedule,
   label = 'Appointments',
 }: {
@@ -61,6 +87,16 @@ export function AppointmentsTable({
   pageSize: number;
   isFetching: boolean;
   onPageChange: (page: number) => void;
+  /** Shows the Appointment's details. */
+  onOpen: (appointment: Appointment) => void;
+  /** Omitted without `appointment:update`, which hides Edit Appointment. */
+  onEdit?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`, which hides Delete Appointment. */
+  onDelete?: (appointment: Appointment) => void;
+  /** Omitted without the Permissions to assign a Treatment, which hides Add / Change Treatment. */
+  onSetTreatment?: (appointment: Appointment) => void;
+  /** Decides, with the Appointment, whether its Treatment can be set. */
+  treatmentEditor: TreatmentEditor;
   /** Omitted without `appointment:cancel`, which hides Cancel Appointment. */
   onCancel?: (appointment: Appointment) => void;
   /** The user holds `appointment:reschedule`; without it Reschedule is hidden. */
@@ -69,19 +105,24 @@ export function AppointmentsTable({
 }) {
   return (
     <div className="bg-card overflow-hidden rounded-xl border" aria-busy={isFetching}>
-      <div className={cn('overflow-x-auto', isFetching && 'opacity-70 transition-opacity')}>
+      <div
+        className={cn(
+          'scroll-pr-28 overflow-x-auto',
+          isFetching && 'opacity-70 transition-opacity'
+        )}
+      >
         <table aria-label={label} className="w-full min-w-[1080px] text-sm">
           <thead>
-            <tr className={tableHeadRowClass}>
+            <tr className={cn(tableHeadRowClass, 'whitespace-nowrap')}>
               <th className={tableHeadCellClass}>Booking</th>
               <th className={tableHeadCellClass}>Date / Slot</th>
               <th className={tableHeadCellClass}>Patient</th>
               <th className={tableHeadCellClass}>Doctor</th>
               <th className={tableHeadCellClass}>Therapist</th>
+              <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
-              <th className={tableHeadCellClass}>Mode</th>
               <th className={tableHeadCellClass}>Status</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
+              <th className={actionsHeadCellClass}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -92,16 +133,21 @@ export function AppointmentsTable({
               const cancellable = canCancelAppointment(appointment.appointmentStatus.category);
 
               return (
-                <tr key={appointment.id} className="hover:bg-muted/50 border-b last:border-b-0">
+                <tr
+                  key={appointment.id}
+                  className="group/row hover:bg-muted/50 border-b last:border-b-0"
+                >
                   <td className={tableCellClass}>
-                    <p className="font-mono text-sm font-medium">{appointment.bookingNumber}</p>
+                    <p className="font-mono text-sm font-medium whitespace-nowrap">
+                      {appointment.bookingNumber}
+                    </p>
                     <p className="text-muted-foreground text-xs">
                       {appointment.bookingPath === 'PROCEDURE'
                         ? 'Procedure'
                         : (appointment.rotaName ?? 'Consultation')}
                     </p>
                   </td>
-                  <td className={tableCellClass}>
+                  <td className={cn(tableCellClass, 'whitespace-nowrap')}>
                     <p className="font-medium tabular-nums">{appointment.slotDate}</p>
                     <p className="text-muted-foreground text-xs tabular-nums">
                       {formatSlotRange(appointment)}
@@ -114,25 +160,30 @@ export function AppointmentsTable({
                     >
                       {appointment.patient.firstName} {appointment.patient.lastName}
                     </Link>
-                    <p className="text-muted-foreground text-xs">MRN {appointment.patient.mrn}</p>
+                    <p className="text-muted-foreground text-xs whitespace-nowrap">
+                      MRN {appointment.patient.mrn}
+                    </p>
                     <a
                       href={`tel:${appointment.patient.phone}`}
-                      className="text-primary inline-flex items-center gap-1 text-xs hover:underline"
+                      className="text-primary inline-flex items-center gap-1 text-xs whitespace-nowrap hover:underline"
                       aria-label={`Call ${appointment.patient.firstName} ${appointment.patient.lastName} at ${appointment.patient.phone}`}
                     >
                       <CiPhone className="size-3" aria-hidden="true" />
                       {appointment.patient.phone}
                     </a>
                   </td>
-                  <td className={tableCellClass}>{appointment.doctor?.name ?? 'N/A'}</td>
-                  <td className={tableCellClass}>{appointment.therapist?.name ?? 'N/A'}</td>
-                  <td className={tableCellClass}>
-                    <Badge variant="secondary">
-                      {appointment.appointmentType?.code ?? appointment.bookingPath}
-                    </Badge>
+                  <td className={cn(tableCellClass, 'min-w-32')}>
+                    {appointment.doctor?.name ?? 'N/A'}
+                  </td>
+                  <td className={cn(tableCellClass, 'min-w-28')}>
+                    {appointment.therapist?.name ?? 'N/A'}
+                  </td>
+                  <td className={cn(tableCellClass, 'min-w-36')}>
+                    {/* Wraps early, so a long name does not take the room of the other columns. */}
+                    <p className="max-w-64">{appointment.treatment?.name ?? 'N/A'}</p>
                   </td>
                   <td className={tableCellClass}>
-                    <Badge variant="outline">{appointment.appointmentMode?.code ?? 'N/A'}</Badge>
+                    <Badge variant="secondary">{appointmentTypeLabel(appointment)}</Badge>
                   </td>
                   <td className={tableCellClass}>
                     <Badge
@@ -141,7 +192,7 @@ export function AppointmentsTable({
                       {appointment.appointmentStatus.name}
                     </Badge>
                   </td>
-                  <td className={cn(tableCellClass, 'text-right')}>
+                  <td className={actionsCellClass}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -153,6 +204,26 @@ export function AppointmentsTable({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => onOpen(appointment)}>
+                          <PiEyeLight className="size-4" />
+                          View Details
+                        </DropdownMenuItem>
+                        {onEdit ? (
+                          <DropdownMenuItem
+                            disabled={!canEditAppointment(appointment.appointmentStatus.category)}
+                            onSelect={() => onEdit(appointment)}
+                          >
+                            <CiEdit className="size-4" />
+                            Edit Appointment
+                          </DropdownMenuItem>
+                        ) : null}
+                        {onSetTreatment &&
+                        canSetAppointmentTreatment(appointment, treatmentEditor) ? (
+                          <DropdownMenuItem onSelect={() => onSetTreatment(appointment)}>
+                            <PiSparkleLight className="size-4" />
+                            {setTreatmentLabel(appointment)}
+                          </DropdownMenuItem>
+                        ) : null}
                         {!canReschedule ? null : reschedulable ? (
                           <DropdownMenuItem asChild>
                             <Link href={`/appointments/${appointment.id}/reschedule`}>
@@ -188,6 +259,16 @@ export function AppointmentsTable({
                             Create Visit
                           </Link>
                         </DropdownMenuItem>
+                        {onDelete ? (
+                          <DropdownMenuItem
+                            disabled={!canDeleteAppointment(appointment.appointmentStatus.category)}
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => onDelete(appointment)}
+                          >
+                            <CiTrash className="size-4" />
+                            Delete Appointment
+                          </DropdownMenuItem>
+                        ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </td>
@@ -237,16 +318,16 @@ export function AppointmentsTableSkeleton() {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1080px] text-sm">
           <thead>
-            <tr className={tableHeadRowClass}>
+            <tr className={cn(tableHeadRowClass, 'whitespace-nowrap')}>
               <th className={tableHeadCellClass}>Booking</th>
               <th className={tableHeadCellClass}>Date / Slot</th>
               <th className={tableHeadCellClass}>Patient</th>
               <th className={tableHeadCellClass}>Doctor</th>
               <th className={tableHeadCellClass}>Therapist</th>
+              <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
-              <th className={tableHeadCellClass}>Mode</th>
               <th className={tableHeadCellClass}>Status</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
+              <th className={actionsHeadCellClass}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -281,15 +362,15 @@ export function AppointmentsTableSkeleton() {
                   <Skeleton className="h-4 w-24" />
                 </td>
                 <td className={tableCellClass}>
-                  <Skeleton className="h-6 w-14 rounded-full" />
+                  <Skeleton className="h-4 w-28" />
                 </td>
                 <td className={tableCellClass}>
-                  <Skeleton className="h-6 w-12 rounded-full" />
+                  <Skeleton className="h-6 w-24 rounded-full" />
                 </td>
                 <td className={tableCellClass}>
                   <Skeleton className="h-6 w-20 rounded-full" />
                 </td>
-                <td className={tableCellClass}>
+                <td className={actionsCellClass}>
                   <Skeleton className="ml-auto size-9" />
                 </td>
               </tr>

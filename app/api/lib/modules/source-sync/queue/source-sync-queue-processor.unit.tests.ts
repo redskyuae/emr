@@ -1,6 +1,7 @@
 import type { Channel, ConsumeMessage } from 'amqplib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { recordSourceSyncOutcome } from './record-source-sync-outcome';
 import { handleSourceSyncRecord } from './source-sync-record-handler';
 import {
   emptySourceSyncStats,
@@ -12,6 +13,9 @@ import {
 
 vi.mock('./source-sync-record-handler', () => ({ handleSourceSyncRecord: vi.fn() }));
 
+vi.mock('./record-source-sync-outcome', () => ({ recordSourceSyncOutcome: vi.fn() }));
+
+const recordOutcome = vi.mocked(recordSourceSyncOutcome);
 const handle = vi.mocked(handleSourceSyncRecord);
 const context = { tenantId: 'tenant-1', timeZone: 'Asia/Kolkata' };
 
@@ -59,6 +63,33 @@ function options(overrides: Partial<SourceSyncQueueOptions> = {}): SourceSyncQue
 
 beforeEach(() => {
   vi.resetAllMocks();
+});
+
+describe('last sync status', () => {
+  it('should record how a delivery went once, for its Tenant', async () => {
+    handle.mockResolvedValue([line()]);
+    const opts = options();
+
+    await processQueueDelivery(opts, delivery({ records: [{ a: 1 }, { a: 2 }] }));
+
+    expect(recordOutcome.mock.calls).toEqual([['tenant-1', 'ack', opts.log]]);
+  });
+
+  it('should record a delivery with a record that failed', async () => {
+    handle.mockResolvedValue([line({ level: 'error', outcome: 'failed', retryable: true })]);
+
+    await processQueueDelivery(options(), delivery({ records: [{ a: 1 }] }));
+
+    expect(recordOutcome).toHaveBeenCalledWith('tenant-1', 'requeue', expect.any(Function));
+  });
+
+  it('should record a delivery that cannot be decoded', async () => {
+    const unreadable = { ...delivery({ records: [] }), content: Buffer.from('not json') };
+
+    await processQueueDelivery(options(), unreadable as ConsumeMessage);
+
+    expect(recordOutcome).toHaveBeenCalledWith('tenant-1', 'dead-letter', expect.any(Function));
+  });
 });
 
 describe('processQueueDelivery', () => {

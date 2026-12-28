@@ -1,6 +1,6 @@
 -- Before main was merged in, this branch shipped the same changes under earlier numbers (0094,
--- then 0096). Some databases applied them then and run them again under this number, so each step
--- must also work when it is already done.
+-- 0096 and 0097). Some databases applied them then and run them again under this number, so each
+-- step must also work when it is already done.
 -- A Charge Item now has one price. Patients were charged the Cash Price where one was set, so it
 -- becomes the price. This happens only together with adding the column: on a second run it would
 -- undo every price changed since the first.

@@ -255,7 +255,16 @@ describe('Permission repository', () => {
     expect(operationalPermissions).toEqual({
       appointment: {
         module: 'appointments',
-        actions: ['read', 'create', 'reassign-therapist', 'cancel', 'reschedule', 'export'],
+        actions: [
+          'read',
+          'create',
+          'reassign-therapist',
+          'cancel',
+          'reschedule',
+          'export',
+          'update',
+          'delete',
+        ],
       },
       'doctor-rota': {
         module: 'doctor-scheduling',

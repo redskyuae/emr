@@ -262,6 +262,22 @@ Changing the scheduled period of an existing Scheduled or Confirmed Appointment 
 
 Replacing the Therapist assigned to a future Scheduled or Confirmed Procedure Appointment without changing its Booking Number or scheduled period. Therapist Reassignment is distinct from Appointment Rescheduling and requires an active replacement Therapist with any Therapist Skill required by the Treatment Session.
 
+## Appointment Treatment
+
+The Treatment an Appointment is booked for. A Procedure always has one, delivered as a Patient Treatment Plan Session; a Consultation may have one, which carries over to its Visit at check-in. The Doctor of the Appointment or a Tenant Admin, and no one else, may add or change it while the Appointment is Scheduled or Confirmed. See `docs/adr/0057-a-doctors-appointments-are-scoped-by-the-api.md`.
+
+## Notes for Therapist
+
+What the Doctor of an Appointment, or a Tenant Admin, asks of the Therapist who delivers its Appointment Treatment, such as the oil to use or an area to avoid. Written when the Treatment is added or changed, or on their own afterwards, while the Appointment is Scheduled or Confirmed; anyone who may read the Appointment sees them. Distinct from its remarks, which concern the booking, and from Therapist Notes, which a Therapist writes about how the Session went.
+
+## Appointment Edit
+
+Correcting the booking details of a Scheduled or Confirmed Appointment without changing its status: the AppointmentType, AppointmentReason and remarks of a Consultation, or the Doctor, Room, Therapist and remarks of a Procedure. Changing the Therapist is Therapist Reassignment and needs its own Permission. The scheduled period changes only through Appointment Rescheduling, and the Treatment only as Appointment Treatment.
+
+## Appointment Deletion
+
+Removing an Appointment booked by mistake, so that it no longer shows anywhere and its Appointment Slot Reservations and Patient Treatment Plan Session are free. A Checked-in or Completed Appointment, or one with a Visit, cannot be deleted. Distinct from Appointment Cancellation, which keeps the Appointment and why it did not take place.
+
 ## Appointment Cancellation
 
 The irreversible scheduling transition of a Scheduled or Confirmed Appointment to Cancelled while retaining its Booking Number and original scheduling details, recording when and why it was cancelled, and releasing its Appointment Slot Reservations. Once a Patient has Checked In, cancellation belongs to the Visit rather than the Appointment; Completed, Cancelled, and No-show Appointments cannot be cancelled.
@@ -291,6 +307,10 @@ A Tenant-scoped Master that defines the lifecycle state of an Appointment, such 
 ## Appointment Status Category
 
 The system-defined lifecycle meaning assigned to an AppointmentStatus: Scheduled, Confirmed, Checked In, Completed, Cancelled, or No Show. Tenant-created AppointmentStatuses use a category so lifecycle rules remain stable when display details differ.
+
+## No Show
+
+The AppointmentStatus category of an Appointment the Patient missed. The system sets it once the Appointment's day is over in the Tenant Time Zone, on an Appointment still Scheduled or Confirmed. A Procedure Appointment is missed when neither its Patient Treatment Plan Session nor another Session of the same plan was delivered that day, even if the Patient came for something else; any other Appointment is missed when the Patient has no Visit that day. A Session of the plan that turns out to have been delivered that day, such as one synced late, takes the Appointment out of No Show.
 
 ## System Appointment Status
 
@@ -334,7 +354,7 @@ A Patient-specific planned occurrence within a Patient Treatment Plan. It carrie
 
 ## Patient Treatment Plan Session Reservation
 
-The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again.
+The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again. While it holds the reservation, the Appointment follows its Session, whichever Visit delivers it: Checked In once the Session is started, Completed with it, Checked In again if the Source System corrects it back to in progress, and Scheduled again if the Session returns to pending. A reserved Session may be started in its Appointment's Visit or in any Visit of the Patient on the Appointment's date.
 
 ## VisitType
 
@@ -379,6 +399,10 @@ The one-way flow that applies Source Patient changes, received over Ably, to a T
 ## Treatment Sync
 
 The one-way flow that applies the Source System's treatments to a Tenant's Patient Treatment Plans, and its treatment sessions to their Patient Treatment Plan Sessions, received over Ably. Like Visit Sync, a change lands only when its `sourceVersion` is higher than the one stored, or the same with different content (a correction); a removed plan or session comes back only with a strictly higher version. A treatment whose Patient has not arrived, or a session whose treatment has not, is held back until it does. A session the Source System completed is completed with the Visit it names when the EMR has that Visit. See `docs/source-sync.md`.
+
+## Last Sync Status
+
+How the most recent Source Sync delivery to a Tenant went, Succeeded or Failed, and when. Failed means at least one of its records was not applied. It is a fact about the last delivery, not about whether the Source System is connected. See `docs/source-sync.md`.
 
 ## Parked Visit
 
@@ -478,7 +502,7 @@ The list of Admissions, defaulting to Active Admissions, used by ward staff to s
 
 ## Charge Item
 
-A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0057).
+A Tenant-scoped Master that names a billable service or item, such as a consultation fee, a procedure, an investigation, or a consumable. Its Charge Item Code Type says what its code is: CPT, HCPCS, a UAE regulator service code, or a Local code; CPT and HCPCS codes must match their official formats. It carries one Price, an optional Effective Date, and Active status. An Established or Follow-up Consultation Charge Item may be marked Free Follow-up Eligible; the waiver applies only to a qualifying follow-up Visit. A Visit service designation links the Charge Item to New Consultation, Established Consultation, Follow-up Consultation, or Treatment Session; staff select the actual coded service and level. A Charge Item is the priced catalogue entry a cashier draws Invoice Lines from; it is not itself a bill. Invoice Lines default to its Price, which the cashier may change on the Line. A Procedure Charge Item may price one or more Treatments; billing a Visit for such a Treatment suggests that Charge Item. Charge Items can be entered one by one or imported from a price list file. There are no separate cash, insurance or payer prices (ADR 0058).
 
 ## Charge Item Category
 

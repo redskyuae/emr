@@ -18,7 +18,7 @@ const options = {
 };
 
 describe('getAppointmentDetailsDefaults', () => {
-  it('should choose the seeded Consultation defaults even when they are not first', () => {
+  it('should default the Mode and Type to the seeded ones and leave the Reason to select', () => {
     expect(
       getAppointmentDetailsDefaults(
         {
@@ -31,7 +31,7 @@ describe('getAppointmentDetailsDefaults', () => {
     ).toEqual({
       appointmentModeId: '12',
       appointmentTypeId: '22',
-      appointmentReasonId: '32',
+      appointmentReasonId: '',
     });
   });
 
@@ -69,7 +69,7 @@ describe('getAppointmentDetailsDefaults', () => {
     ).toEqual({
       appointmentModeId: '11',
       appointmentTypeId: '21',
-      appointmentReasonId: '31',
+      appointmentReasonId: '',
     });
   });
 });

@@ -2,12 +2,16 @@ import { StatusCodes } from 'http-status-codes';
 import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { createAppointmentCommand } from '@/app/api/lib/modules/appointment/commands/create-appointment-command';
 import { getAppointmentsQuery } from '@/app/api/lib/modules/appointment/queries/get-appointments-query';
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import { GET, POST } from './route';
 import { recordLifecycleEvent } from '@/app/api/lib/analytics/lifecycle-event-recorder';
 
+vi.mock('@/app/api/lib/modules/appointment/appointment-doctor-scope', () => ({
+  resolveAppointmentDoctorScope: vi.fn(async () => ({ restricted: false })),
+}));
 vi.mock('@/app/api/lib/analytics/lifecycle-event-recorder', () => ({
   recordLifecycleEvent: vi.fn(),
 }));
@@ -81,6 +85,7 @@ describe('Appointments route', () => {
         appointmentCancelledReason: null,
         remarks: null,
         rescheduleReason: null,
+        notesForTherapist: null,
         createdOn: new Date('2099-12-01T00:00:00.000Z'),
         doctor: { id: 1, name: 'Dr. Meera' },
         patient: {
@@ -118,6 +123,7 @@ describe('Appointments route', () => {
           appointmentCancelledReason: null,
           remarks: null,
           rescheduleReason: null,
+          notesForTherapist: null,
           createdOn: new Date('2099-12-01T00:00:00.000Z'),
           doctor: { id: 1, name: 'Dr. Meera' },
           patient: {
@@ -162,6 +168,7 @@ describe('Appointments route', () => {
 
       expect(getAppointments).toHaveBeenCalledWith({
         tenantId: 'tenant-1',
+        doctorScope: { restricted: false },
         filters: {
           slotDate: '16-07-2026',
           fromDate: '17-07-2026',
@@ -182,6 +189,7 @@ describe('Appointments route', () => {
 
       expect(getAppointments).toHaveBeenCalledWith({
         tenantId: 'tenant-1',
+        doctorScope: { restricted: false },
         filters: expect.objectContaining({
           slotDate: undefined,
           fromDate: undefined,
@@ -197,8 +205,19 @@ describe('Appointments route', () => {
 
       expect(getAppointments).toHaveBeenCalledWith({
         tenantId: 'tenant-1',
+        doctorScope: { restricted: false },
         filters: expect.objectContaining({ query: 'asha' }),
       });
+    });
+
+    it('should narrow the list to the Doctor the signed-in user is limited to', async () => {
+      const doctorScope = { restricted: true as const, doctorId: 3 };
+      vi.mocked(resolveAppointmentDoctorScope).mockResolvedValueOnce(doctorScope);
+
+      await GET(getRequest());
+
+      expect(resolveAppointmentDoctorScope).toHaveBeenCalledWith('admin-1', 'tenant-1');
+      expect(getAppointments).toHaveBeenCalledWith(expect.objectContaining({ doctorScope }));
     });
 
     it('should clamp paging parameters', async () => {
@@ -206,6 +225,7 @@ describe('Appointments route', () => {
 
       expect(getAppointments).toHaveBeenCalledWith({
         tenantId: 'tenant-1',
+        doctorScope: { restricted: false },
         filters: expect.objectContaining({ page: 1, limit: 999 }),
       });
     });

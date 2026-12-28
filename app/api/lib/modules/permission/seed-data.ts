@@ -188,6 +188,8 @@ const permissionGroups = [
       ['cancel', 'Cancel Appointments.'],
       ['reschedule', 'Reschedule Appointments.'],
       ['export', 'Export Appointments.'],
+      ['update', 'Edit the booking details of Appointments.'],
+      ['delete', 'Delete Appointments that have no Visit.'],
     ],
   },
   {

@@ -34,6 +34,8 @@ import { appointmentType as appointmentTypeTable } from '@/app/db/schema/appoint
 import { user as userTable } from '@/app/db/schema/auth';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { therapist as therapistTable } from '@/app/db/schema/therapist';
+import { therapistSkill as therapistSkillTable } from '@/app/db/schema/therapist-skill';
+import { therapistSkillAssignment as therapistSkillAssignmentTable } from '@/app/db/schema/therapist-skill-assignment';
 import {
   doctorCustomSchedule as doctorCustomScheduleTable,
   doctorCustomScheduleRota as doctorCustomScheduleRotaTable,
@@ -49,6 +51,7 @@ import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
+import { visit as visitTable } from '@/app/db/schema/visit';
 import { allocatePatientMrn } from '../../patient/repository/patient-mrn';
 import type { DoctorScheduleAppointment } from '../../doctor-schedule/schemas/doctor-schedule-schema';
 import type { AppointmentStatusCategory } from '../../appointment-status/schemas/appointment-status-schema';
@@ -65,6 +68,8 @@ import type {
   ValidatedCreateAppointmentData,
   ValidatedCancelAppointmentData,
   ValidatedRescheduleAppointmentData,
+  ValidatedSetAppointmentTreatmentData,
+  ValidatedUpdateAppointmentData,
 } from '../schemas/appointment-schema';
 import { formatAppointmentDate } from '../schemas/appointment-schema';
 import {
@@ -141,6 +146,7 @@ const appointmentColumns = {
   cancelledAt: appointmentTable.cancelledAt,
   remarks: appointmentTable.remarks,
   rescheduleReason: appointmentTable.rescheduleReason,
+  notesForTherapist: appointmentTable.notesForTherapist,
   rotaName: appointmentTable.rotaName,
   roomId: appointmentTable.roomId,
   tenantId: appointmentTable.tenantId,
@@ -399,6 +405,28 @@ async function getAppointmentById(
   const slotsByAppointment = await getAppointmentSlots([id], tenantId, executor);
 
   return toAppointment(row as AppointmentRow, slotsByAppointment.get(id));
+}
+
+/** Whether a Visit of this Appointment belongs to the Doctor. */
+async function hasVisitWithDoctor(
+  appointmentId: number,
+  doctorId: number,
+  tenantId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: visitTable.id })
+    .from(visitTable)
+    .where(
+      and(
+        eq(visitTable.appointmentId, appointmentId),
+        eq(visitTable.doctorId, doctorId),
+        eq(visitTable.tenantId, tenantId),
+        eq(visitTable.isDeleted, false)
+      )
+    )
+    .limit(1);
+
+  return row !== undefined;
 }
 
 async function getAppointments({
@@ -1013,6 +1041,35 @@ export type CancelAppointmentRepositoryResult =
   | {
       success: false;
       outcome: 'not-found' | 'ineligible' | 'invalid-reason' | 'cancelled-status-not-configured';
+    };
+
+export type UpdateAppointmentRepositoryResult =
+  | { success: true; data: Appointment }
+  | {
+      success: false;
+      outcome:
+        | 'not-found'
+        | 'ineligible'
+        | 'therapist-past'
+        | 'room-unavailable'
+        | 'invalid-reference'
+        | 'therapist-unskilled'
+        | 'therapist-unavailable';
+    };
+
+type DeleteAppointmentRepositoryOutcome = 'deleted' | 'not-found' | 'ineligible' | 'has-visit';
+
+type SetAppointmentTreatmentRepositoryResult =
+  | { success: true; data: Appointment }
+  | {
+      success: false;
+      outcome:
+        | 'not-found'
+        | 'ineligible'
+        | 'not-own'
+        | 'treatment-invalid'
+        | 'therapist-unskilled'
+        | 'plan-session-unavailable';
     };
 
 async function releasePlanSessionReservationForTerminalStatus(
@@ -1711,12 +1768,495 @@ async function cancelAppointment(
   });
 }
 
+/**
+ * Whether the Therapist has the Therapist Skill the Treatment needs: its Session template's, or
+ * else its own. Without a template id the first one counts, as for a new Plan. Call it with the
+ * Appointment locked, so neither half of the pair can change before it is written.
+ */
+async function hasRequiredTherapistSkill(
+  tx: Transaction,
+  {
+    tenantId,
+    treatmentId,
+    therapistId,
+    treatmentSessionId,
+  }: {
+    tenantId: string;
+    treatmentId: number;
+    therapistId: number;
+    treatmentSessionId?: number | null;
+  }
+) {
+  const [[treatment], [template]] = [
+    await tx
+      .select({ skillId: treatmentTable.therapistSkillId })
+      .from(treatmentTable)
+      .where(
+        and(
+          eq(treatmentTable.id, treatmentId),
+          eq(treatmentTable.tenantId, tenantId),
+          eq(treatmentTable.isDeleted, false)
+        )
+      )
+      .limit(1),
+    treatmentSessionId === null
+      ? []
+      : await tx
+          .select({ skillId: treatmentSessionTable.therapistSkillId })
+          .from(treatmentSessionTable)
+          .where(
+            and(
+              eq(treatmentSessionTable.treatmentId, treatmentId),
+              eq(treatmentSessionTable.tenantId, tenantId),
+              eq(treatmentSessionTable.isDeleted, false),
+              treatmentSessionId === undefined
+                ? undefined
+                : eq(treatmentSessionTable.id, treatmentSessionId)
+            )
+          )
+          .orderBy(asc(treatmentSessionTable.sessionNumber))
+          .limit(1),
+  ];
+  const skillId = template?.skillId ?? treatment?.skillId ?? null;
+
+  if (skillId === null) return true;
+
+  const [assignment] = await tx
+    .select({ id: therapistSkillAssignmentTable.id })
+    .from(therapistSkillAssignmentTable)
+    .innerJoin(
+      therapistSkillTable,
+      and(
+        eq(therapistSkillTable.id, therapistSkillAssignmentTable.therapistSkillId),
+        eq(therapistSkillTable.isDeleted, false)
+      )
+    )
+    .where(
+      and(
+        eq(therapistSkillAssignmentTable.tenantId, tenantId),
+        eq(therapistSkillAssignmentTable.therapistId, therapistId),
+        eq(therapistSkillAssignmentTable.therapistSkillId, skillId)
+      )
+    )
+    .limit(1);
+
+  return assignment !== undefined;
+}
+
+/**
+ * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only
+ * records it. A Procedure delivers a Session, so its reservation moves to the new Treatment's
+ * Plan: the given Session of a current Plan, or the first of a new one. The Plan it replaces is
+ * stopped when nothing else uses it. The booked time, Room and Therapist do not change. Without a
+ * Treatment, only the Notes for Therapist change.
+ */
+async function setAppointmentTreatment(
+  data: ValidatedSetAppointmentTreatmentData
+): Promise<SetAppointmentTreatmentRepositoryResult> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        doctorId: appointmentTable.doctorId,
+        patientId: appointmentTable.patientId,
+        therapistId: appointmentTable.therapistId,
+        bookingPath: appointmentTable.bookingPath,
+        planId: appointmentTable.patientTreatmentPlanId,
+        statusCategory: appointmentStatusTable.category,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, data.id),
+          eq(appointmentTable.tenantId, data.tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current || current.bookingPath !== data.bookingPath) {
+      return { success: false, outcome: 'not-found' };
+    }
+    if (data.doctorId !== undefined && current.doctorId !== data.doctorId) {
+      return { success: false, outcome: 'not-own' };
+    }
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+
+    if (data.treatmentId === undefined) {
+      await tx
+        .update(appointmentTable)
+        .set({ modifiedOn: new Date(), notesForTherapist: data.notesForTherapist })
+        .where(and(eq(appointmentTable.id, data.id), eq(appointmentTable.tenantId, data.tenantId)));
+
+      const noted = await getAppointmentById(data.id, data.tenantId, tx);
+      if (!noted) throw new Error('Updated Appointment could not be read');
+
+      return { success: true, data: noted };
+    }
+
+    const [treatment] = await tx
+      .select({ id: treatmentTable.id })
+      .from(treatmentTable)
+      .where(
+        and(
+          eq(treatmentTable.id, data.treatmentId),
+          eq(treatmentTable.tenantId, data.tenantId),
+          eq(treatmentTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+
+    if (!treatment) return { success: false, outcome: 'treatment-invalid' };
+
+    let planSession: PlanSessionBookingContext | undefined;
+
+    if (current.bookingPath === 'PROCEDURE') {
+      if (data.planSession) {
+        planSession = await patientTreatmentPlanRepository.getPlanSessionForBooking(
+          data.planSession.planId,
+          data.planSession.sessionId,
+          current.patientId,
+          data.tenantId,
+          tx
+        );
+
+        if (!planSession) return { success: false, outcome: 'plan-session-unavailable' };
+      }
+
+      // Checked before a new Plan is created, since returning here keeps what was written.
+      if (
+        current.therapistId !== null &&
+        !(await hasRequiredTherapistSkill(tx, {
+          tenantId: data.tenantId,
+          treatmentId: data.treatmentId,
+          therapistId: current.therapistId,
+          treatmentSessionId: planSession?.treatmentSessionId,
+        }))
+      ) {
+        return { success: false, outcome: 'therapist-unskilled' };
+      }
+
+      if (!planSession) {
+        const plan = await patientTreatmentPlanRepository.createPlanFromTreatment(
+          {
+            tenantId: data.tenantId,
+            patientId: current.patientId,
+            treatmentId: data.treatmentId,
+            totalSessions: data.totalSessions,
+          },
+          tx
+        );
+        planSession = plan.sessions.toSorted(
+          (left, right) => left.sessionNumber - right.sessionNumber
+        )[0];
+
+        if (!planSession) throw new Error('Created Patient Treatment Plan has no Sessions');
+      }
+
+      await patientTreatmentPlanRepository.releaseReservationForAppointment(
+        data.id,
+        data.tenantId,
+        tx
+      );
+    }
+
+    await tx
+      .update(appointmentTable)
+      .set({
+        modifiedOn: new Date(),
+        treatmentId: data.treatmentId,
+        // Left out of the update, and so kept, when undefined.
+        notesForTherapist: data.notesForTherapist,
+        treatmentSessionId: planSession?.treatmentSessionId ?? null,
+        patientTreatmentPlanId: planSession?.patientTreatmentPlanId ?? null,
+        patientTreatmentPlanSessionId: planSession?.patientTreatmentPlanSessionId ?? null,
+      })
+      .where(and(eq(appointmentTable.id, data.id), eq(appointmentTable.tenantId, data.tenantId)));
+
+    if (planSession) {
+      await patientTreatmentPlanRepository.reserveSession(
+        planSession.patientTreatmentPlanSessionId,
+        data.id,
+        data.tenantId,
+        tx
+      );
+    }
+    if (current.planId !== null && current.planId !== planSession?.patientTreatmentPlanId) {
+      await patientTreatmentPlanRepository.stopUnusedPlan(current.planId, data.tenantId, tx);
+    }
+
+    const updated = await getAppointmentById(data.id, data.tenantId, tx);
+    if (!updated) throw new Error('Updated Appointment could not be read');
+
+    return { success: true, data: updated };
+  });
+}
+
+/** Whether each newly assigned Doctor, Room and Therapist can still be assigned, locking them. */
+async function lockAssignableResources(
+  tx: Transaction,
+  {
+    roomId,
+    doctorId,
+    tenantId,
+    therapistId,
+  }: {
+    roomId?: number;
+    doctorId?: number | null;
+    tenantId: string;
+    therapistId?: number;
+  }
+) {
+  if (doctorId != null) {
+    const [doctor] = await tx
+      .select({ id: doctorTable.id })
+      .from(doctorTable)
+      .where(
+        and(
+          eq(doctorTable.id, doctorId),
+          eq(doctorTable.tenantId, tenantId),
+          eq(doctorTable.isActive, true),
+          eq(doctorTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!doctor) return false;
+  }
+
+  if (therapistId !== undefined) {
+    const [therapist] = await tx
+      .select({ id: therapistTable.id })
+      .from(therapistTable)
+      .where(
+        and(
+          eq(therapistTable.id, therapistId),
+          eq(therapistTable.tenantId, tenantId),
+          eq(therapistTable.isActive, true),
+          eq(therapistTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!therapist) return false;
+  }
+
+  if (roomId !== undefined) {
+    const [room] = await tx
+      .select({ id: roomTable.id })
+      .from(roomTable)
+      .where(
+        and(
+          eq(roomTable.id, roomId),
+          eq(roomTable.tenantId, tenantId),
+          eq(roomTable.status, 'AVAILABLE'),
+          eq(roomTable.isDeleted, false)
+        )
+      )
+      .for('update')
+      .limit(1);
+    if (!room) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Edits the details of an Appointment that neither rescheduling nor setting its Treatment
+ * changes, and so keeps its status. A new Room or Therapist must be free for the booked time.
+ */
+async function updateAppointment(
+  data: ValidatedUpdateAppointmentData
+): Promise<UpdateAppointmentRepositoryResult> {
+  const { id, tenantId, timeZone, ...changes } = data;
+
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        roomId: appointmentTable.roomId,
+        endTime: appointmentTable.endTime,
+        doctorId: appointmentTable.doctorId,
+        slotDate: appointmentTable.slotDate,
+        startTime: appointmentTable.startTime,
+        therapistId: appointmentTable.therapistId,
+        treatmentId: appointmentTable.treatmentId,
+        statusCategory: appointmentStatusTable.category,
+        treatmentSessionId: appointmentTable.treatmentSessionId,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, id),
+          eq(appointmentTable.tenantId, tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current) return { success: false, outcome: 'not-found' };
+    if (current.statusCategory !== 'SCHEDULED' && current.statusCategory !== 'CONFIRMED') {
+      return { success: false, outcome: 'ineligible' };
+    }
+
+    const { slotDate, startTime, endTime } = current;
+    const roomId = changes.roomId === current.roomId ? undefined : changes.roomId;
+    const doctorId = changes.doctorId === current.doctorId ? undefined : changes.doctorId;
+    const therapistId =
+      changes.therapistId === current.therapistId ? undefined : changes.therapistId;
+
+    if (!(await lockAssignableResources(tx, { roomId, doctorId, tenantId, therapistId }))) {
+      return { success: false, outcome: 'invalid-reference' };
+    }
+    if (
+      therapistId !== undefined &&
+      current.treatmentId !== null &&
+      !(await hasRequiredTherapistSkill(tx, {
+        tenantId,
+        therapistId,
+        treatmentId: current.treatmentId,
+        treatmentSessionId: current.treatmentSessionId,
+      }))
+    ) {
+      return { success: false, outcome: 'therapist-unskilled' };
+    }
+
+    if ((roomId !== undefined || therapistId !== undefined) && startTime && endTime) {
+      if (
+        therapistId !== undefined &&
+        !isCurrentOrFutureProcedureTime(slotDate, startTime, timeZone)
+      ) {
+        return { success: false, outcome: 'therapist-past' };
+      }
+
+      await lockProcedureResources(tx, { tenantId, slotDate, therapistId, roomId: roomId ?? null });
+      const unavailable = await getUnavailableProcedureResources(
+        { tenantId, slotDate, startTime, endTime },
+        tx,
+        id
+      );
+
+      if (roomId !== undefined && unavailable.roomIds.includes(roomId)) {
+        return { success: false, outcome: 'room-unavailable' };
+      }
+      if (therapistId !== undefined && unavailable.therapistIds.includes(therapistId)) {
+        return { success: false, outcome: 'therapist-unavailable' };
+      }
+    }
+
+    await tx
+      .update(appointmentTable)
+      .set({ ...changes, modifiedOn: new Date() })
+      .where(and(eq(appointmentTable.id, id), eq(appointmentTable.tenantId, tenantId)));
+
+    const updated = await getAppointmentById(id, tenantId, tx);
+    if (!updated) throw new Error('Updated Appointment could not be read');
+
+    return { success: true, data: updated };
+  });
+}
+
+/**
+ * Removes an Appointment, freeing its Doctor Slots and its Patient Treatment Plan Session. The
+ * Plan itself stays, as it does on cancellation, so the Session can be booked again.
+ */
+async function deleteAppointment(
+  id: number,
+  tenantId: string
+): Promise<DeleteAppointmentRepositoryOutcome> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({
+        statusCategory: appointmentStatusTable.category,
+      })
+      .from(appointmentTable)
+      .innerJoin(
+        appointmentStatusTable,
+        and(
+          eq(appointmentStatusTable.id, appointmentTable.appointmentStatusId),
+          eq(appointmentStatusTable.tenantId, appointmentTable.tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(appointmentTable.id, id),
+          eq(appointmentTable.tenantId, tenantId),
+          eq(appointmentTable.isDeleted, false)
+        )
+      )
+      .for('update', { of: appointmentTable })
+      .limit(1);
+
+    if (!current) return 'not-found';
+    if (current.statusCategory === 'CHECKED_IN' || current.statusCategory === 'COMPLETED') {
+      return 'ineligible';
+    }
+
+    // A cancelled Visit still refers to its Appointment, whose status is Cancelled by then.
+    const [visit] = await tx
+      .select({ id: visitTable.id })
+      .from(visitTable)
+      .where(
+        and(
+          eq(visitTable.appointmentId, id),
+          eq(visitTable.tenantId, tenantId),
+          eq(visitTable.isDeleted, false)
+        )
+      )
+      .limit(1);
+
+    if (visit) return 'has-visit';
+
+    const deletedOn = new Date();
+    const removal = { deletedOn, isDeleted: true, modifiedOn: deletedOn };
+
+    await patientTreatmentPlanRepository.releaseReservationForAppointment(id, tenantId, tx);
+    await tx
+      .update(appointmentSlotReservationTable)
+      .set(removal)
+      .where(
+        and(
+          eq(appointmentSlotReservationTable.appointmentId, id),
+          eq(appointmentSlotReservationTable.tenantId, tenantId),
+          eq(appointmentSlotReservationTable.isDeleted, false)
+        )
+      );
+    await tx
+      .update(appointmentTable)
+      .set(removal)
+      .where(and(eq(appointmentTable.id, id), eq(appointmentTable.tenantId, tenantId)));
+
+    return 'deleted';
+  });
+}
+
 export const appointmentRepository = {
   cancelAppointment,
+  deleteAppointment,
+  updateAppointment,
   getAppointments,
   createAppointment,
   rescheduleAppointment,
   getAppointmentById,
+  hasVisitWithDoctor,
+  setAppointmentTreatment,
   getReservedSlotTimes,
   getUnavailableProcedureResources,
   getOpenConsultations,

@@ -18,7 +18,6 @@ type AppointmentDetailsOptions = {
 const defaultAppointmentDetailCodes = {
   mode: 'INP',
   type: 'NEW',
-  reason: 'CONS',
 } as const;
 
 function getDefaultOptionId(
@@ -35,6 +34,7 @@ function getDefaultOptionId(
   return String(preferredOption?.id ?? options[0]?.id ?? '');
 }
 
+/** The Reason is asked, never assumed: it starts as Select Reason. */
 export function getAppointmentDetailsDefaults(
   current: AppointmentDetails,
   options: AppointmentDetailsOptions
@@ -50,10 +50,10 @@ export function getAppointmentDetailsDefaults(
       current.appointmentTypeId,
       defaultAppointmentDetailCodes.type
     ),
-    appointmentReasonId: getDefaultOptionId(
-      options.reasons,
-      current.appointmentReasonId,
-      defaultAppointmentDetailCodes.reason
-    ),
+    appointmentReasonId: options.reasons.some(
+      (reason) => String(reason.id) === current.appointmentReasonId
+    )
+      ? current.appointmentReasonId
+      : '',
   };
 }

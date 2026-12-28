@@ -28,6 +28,7 @@ import {
   isCurrentOrFutureSlotSelection,
   isValidSlotSelection,
 } from '../schemas/appointment-slot';
+import { validateTreatmentBooking } from './treatment-booking-rules';
 
 export type CreateAppointmentValidationResult = ValidationResult<ValidatedCreateAppointmentData> & {
   patientMatches?: PotentialPatientMatch[];
@@ -255,44 +256,14 @@ export async function validateCreateAppointment(
         };
       }
 
-      requiredTherapistSkillId =
-        treatment.sessions.toSorted((left, right) => left.sessionNumber - right.sessionNumber)[0]
-          ?.therapistSkillId ?? treatment.therapistSkillId;
+      const booking = validateTreatmentBooking(treatment, data.totalSessions);
 
-      if (treatment.sessionStructure === 'REPEATABLE') {
-        if (treatment.sessions.length !== 1) {
-          return {
-            success: false,
-            errors: ['Repeatable Treatment must have exactly one Session template.'],
-            status: StatusCodes.CONFLICT,
-          };
-        }
+      if (!booking.success) return booking;
 
-        const totalSessions = data.totalSessions ?? treatment.defaultTotalSessions ?? undefined;
+      requiredTherapistSkillId = booking.data.requiredTherapistSkillId;
 
-        if (totalSessions === undefined) {
-          return {
-            success: false,
-            errors: ['Total Sessions is required for a Repeatable Treatment without a default.'],
-          };
-        }
-
-        validatedData = { ...data, totalSessions };
-      } else {
-        if (data.totalSessions !== undefined) {
-          return {
-            success: false,
-            errors: ['Sequenced Treatments derive their count from Session templates.'],
-          };
-        }
-
-        if (treatment.sessions.length === 0) {
-          return {
-            success: false,
-            errors: ['Sequenced Treatment must have at least one Session template.'],
-            status: StatusCodes.CONFLICT,
-          };
-        }
+      if (booking.data.totalSessions !== undefined) {
+        validatedData = { ...data, totalSessions: booking.data.totalSessions };
       }
     }
 

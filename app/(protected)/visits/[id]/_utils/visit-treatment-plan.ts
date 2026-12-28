@@ -4,21 +4,32 @@ import type {
 } from '@/app/api/lib/modules/patient-treatment-plan/schemas/patient-treatment-plan-schema';
 import type { Visit } from '@/app/api/lib/modules/visit/schemas/visit-schema';
 
-type PlanVisit = Pick<Visit, 'id' | 'appointment'>;
-type StartVisit = Pick<Visit, 'id' | 'appointment' | 'status'>;
+type PlanVisit = Pick<Visit, 'id' | 'visitDate' | 'appointment'>;
+type StartVisit = Pick<Visit, 'id' | 'status' | 'visitDate' | 'appointment'>;
 
 export function isCurrentPlan(plan: Pick<PatientTreatmentPlan, 'status'>) {
   return plan.status === 'PENDING' || plan.status === 'IN_PROGRESS';
+}
+
+/** The Session is booked for this Visit's Appointment, or for an Appointment on its day. */
+function isBookedForVisit(session: PatientTreatmentPlanReadSession, visit: PlanVisit) {
+  const booking = session.reservedAppointment;
+
+  // A walk-in Visit has no Appointment, so an unreserved Session must not match it.
+  if (!booking) return false;
+
+  // The Visit's date is DD-MM-YYYY and the booking's is YYYY-MM-DD.
+  return (
+    booking.bookingNumber === visit.appointment?.bookingNumber ||
+    booking.slotDate.split('-').reverse().join('-') === visit.visitDate
+  );
 }
 
 export function planSessionLabel(session: PatientTreatmentPlanReadSession, visit: PlanVisit) {
   if (session.completionStatus === 'COMPLETED') return 'Done';
   if (session.startedVisitId !== null) return 'In progress';
 
-  const bookingNumber = session.reservedAppointment?.bookingNumber;
-
-  // A walk-in Visit has no Appointment, so an unreserved Session must not match it.
-  if (bookingNumber && bookingNumber === visit.appointment?.bookingNumber) return 'Today';
+  if (isBookedForVisit(session, visit)) return 'Today';
   if (session.isReserved) return 'Booked';
   return 'Pending';
 }
@@ -37,7 +48,7 @@ export function currentPlanSession(plan: PatientTreatmentPlan, visit: PlanVisit)
 
 /**
  * Mirrors the start rules the API enforces: an active Visit delivers one Session per Plan,
- * and a booked Session can only be started in its own Appointment's Visit.
+ * and a booked Session can only be started in its own Appointment's Visit or in one on its day.
  */
 export function canStartPlanSession(
   plan: PatientTreatmentPlan,
@@ -49,8 +60,7 @@ export function canStartPlanSession(
   if (session.completionStatus === 'COMPLETED' || session.startedVisitId !== null) return false;
 
   const bookingNumber = visit.appointment?.bookingNumber ?? null;
-  const reservedFor = session.reservedAppointment?.bookingNumber ?? null;
-  if (reservedFor !== null && reservedFor !== bookingNumber) return false;
+  if (session.reservedAppointment !== null && !isBookedForVisit(session, visit)) return false;
 
   return !plan.sessions.some(
     (other) =>

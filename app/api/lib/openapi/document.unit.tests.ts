@@ -496,6 +496,7 @@ describe('OpenAPI feature permission contracts', () => {
     ['/api/v1/appointments/{id}/reschedule', 'post', 'appointment:reschedule'],
     ['/api/v1/appointments/export', 'get', 'appointment:export'],
     ['/api/v1/appointments/therapist-day/export', 'get', 'appointment:export'],
+    ['/api/v1/source-sync/status', 'get', 'appointment:read'],
     ['/api/v1/doctor-slots', 'get', 'doctor-slot:read'],
   ])('should document %s %s as requiring %s', (path, method, permission) => {
     const paths = openApiDocument.paths as Record<string, Record<string, unknown>>;
@@ -594,6 +595,53 @@ describe('OpenAPI Appointment contracts', () => {
     ]);
     expect(content.examples.pastProcedureTime.value.errors).toEqual([
       'Procedure time cannot be in the past.',
+    ]);
+  });
+});
+
+describe('OpenAPI Appointment Treatment contract', () => {
+  it('should document who may set the Treatment and every way it is refused', () => {
+    const operation = openApiDocument.paths['/api/v1/appointments/{id}/treatment'].put;
+
+    expect(operation.description).toContain(
+      'Requires `appointment:read` and `patient-treatment-plan:assign`.'
+    );
+    expect(Object.keys(operation.responses)).toEqual(
+      expect.arrayContaining(['200', '400', '401', '403', '404', '409', '500'])
+    );
+    expect(JSON.stringify(operation.responses['403'])).toContain(
+      'Only the Doctor of this Appointment or a Tenant Admin can change its Treatment.'
+    );
+    expect(
+      Object.keys(
+        openApiDocument.components.schemas.SetAppointmentTreatmentRequest.properties
+      ).sort()
+    ).toEqual(['notesForTherapist', 'totalSessions', 'treatmentId']);
+    expect(openApiDocument.components.schemas.Appointment.required).toContain('notesForTherapist');
+  });
+});
+
+describe('OpenAPI Appointment edit and delete contract', () => {
+  it('should document the Permissions and every way each is refused', () => {
+    const { patch, delete: remove } = openApiDocument.paths['/api/v1/appointments/{id}'];
+
+    expect(patch.description).toContain('Requires `appointment:update`');
+    expect(Object.keys(patch.responses)).toEqual(
+      expect.arrayContaining(['200', '400', '401', '403', '404', '409', '500'])
+    );
+    expect(remove.description).toContain('Requires `appointment:delete`');
+    expect(Object.keys(remove.responses)).toEqual(
+      expect.arrayContaining(['204', '400', '401', '403', '404', '409', '500'])
+    );
+    expect(
+      Object.keys(openApiDocument.components.schemas.UpdateAppointmentRequest.properties).sort()
+    ).toEqual([
+      'appointmentReasonId',
+      'appointmentTypeId',
+      'doctorId',
+      'remarks',
+      'roomId',
+      'therapistId',
     ]);
   });
 });
