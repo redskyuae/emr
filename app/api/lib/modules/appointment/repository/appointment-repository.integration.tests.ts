@@ -23,6 +23,8 @@ import { room as roomTable } from '@/app/db/schema/room';
 import { roomType as roomTypeTable } from '@/app/db/schema/room-type';
 import { staffProfile as staffProfileTable } from '@/app/db/schema/staff-profile';
 import { therapist as therapistTable } from '@/app/db/schema/therapist';
+import { therapistSkill as therapistSkillTable } from '@/app/db/schema/therapist-skill';
+import { therapistSkillAssignment as therapistSkillAssignmentTable } from '@/app/db/schema/therapist-skill-assignment';
 import {
   patientTreatmentPlan as patientTreatmentPlanTable,
   patientTreatmentPlanSession as patientTreatmentPlanSessionTable,
@@ -33,6 +35,7 @@ import {
   treatment as treatmentTable,
   treatmentSession as treatmentSessionTable,
 } from '@/app/db/schema/treatment';
+import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
 import { visitRepository } from '../../visit/repository/visit-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
@@ -341,6 +344,14 @@ async function createRepeatableTreatment(
     .returning({ id: treatmentSessionTable.id });
 
   return { treatmentId: treatment.id, templateId: template.id };
+}
+
+async function createTherapistSkill(tenantId: string, name: string) {
+  const [skill] = await db
+    .insert(therapistSkillTable)
+    .values({ name, tenantId })
+    .returning({ id: therapistSkillTable.id });
+  return skill.id;
 }
 
 function procedureData(
@@ -2083,5 +2094,575 @@ describe('Appointment repository', () => {
     ]) {
       await expect(appointmentRepository.getOpenConsultations(none)).resolves.toEqual([]);
     }
+  });
+});
+
+describe('Appointment repository setAppointmentTreatment', () => {
+  type Fixtures = Awaited<ReturnType<typeof createFixtures>>;
+
+  function treatmentChange(fixtures: Fixtures, id: number, treatmentId: number) {
+    return { id, treatmentId, tenantId: fixtures.tenantId, doctorId: fixtures.doctorId };
+  }
+
+  async function book(data: ValidatedCreateAppointmentData) {
+    const result = await appointmentRepository.createAppointment(data);
+    if (!result.success) throw new Error('Expected the Appointment to be created');
+    return result.data;
+  }
+
+  async function bookedPlan(appointmentId: number) {
+    const [row] = await db
+      .select({
+        planId: appointmentTable.patientTreatmentPlanId,
+        sessionId: appointmentTable.patientTreatmentPlanSessionId,
+      })
+      .from(appointmentTable)
+      .where(eq(appointmentTable.id, appointmentId));
+    return row;
+  }
+
+  async function planOverride(planId: number) {
+    const [row] = await db
+      .select({ statusOverride: patientTreatmentPlanTable.statusOverride })
+      .from(patientTreatmentPlanTable)
+      .where(eq(patientTreatmentPlanTable.id, planId));
+    return row.statusOverride;
+  }
+
+  async function activeReservations(tenantId: string) {
+    return db
+      .select({
+        appointmentId: patientTreatmentPlanSessionReservationTable.appointmentId,
+        sessionId: patientTreatmentPlanSessionReservationTable.patientTreatmentPlanSessionId,
+      })
+      .from(patientTreatmentPlanSessionReservationTable)
+      .where(
+        and(
+          eq(patientTreatmentPlanSessionReservationTable.tenantId, tenantId),
+          eq(patientTreatmentPlanSessionReservationTable.isDeleted, false)
+        )
+      );
+  }
+
+  it('should record a Treatment on a Consultation without starting a Plan', async () => {
+    const fixtures = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+
+    const result = await appointmentRepository.setAppointmentTreatment({
+      ...treatmentChange(fixtures, booked.id, fixtures.treatmentId),
+      bookingPath: 'CONSULTATION',
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      data: { id: booked.id, treatment: { id: fixtures.treatmentId }, treatmentSession: null },
+    });
+    expect(await bookedPlan(booked.id)).toEqual({ planId: null, sessionId: null });
+    expect(await activeReservations(fixtures.tenantId)).toEqual([]);
+  });
+
+  it('should keep the Notes for Therapist until they are changed', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const plan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, plan, { doctorId: fixtures.doctorId }));
+    const bookedBefore = await bookedPlan(booked.id);
+    const replacement = await createRepeatableTreatment(fixtures, `NOTES${sequence}`);
+    const { treatmentId, ...change } = {
+      ...treatmentChange(fixtures, booked.id, replacement.treatmentId),
+      bookingPath: 'PROCEDURE' as const,
+    };
+    expect(booked.notesForTherapist).toBeNull();
+
+    // Notes alone leave the Treatment, its Plan and the booked Session as they are.
+    const notes = { ...change, notesForTherapist: 'Warm oil only' };
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...notes, tenantId: other.tenantId })
+    ).toEqual({ success: false, outcome: 'not-found' });
+    expect(await appointmentRepository.setAppointmentTreatment(notes)).toMatchObject({
+      success: true,
+      data: { notesForTherapist: 'Warm oil only', treatment: { id: booked.treatment?.id } },
+    });
+    expect(await bookedPlan(booked.id)).toEqual(bookedBefore);
+
+    expect(
+      await appointmentRepository.setAppointmentTreatment({
+        ...change,
+        treatmentId,
+        totalSessions: 3,
+      })
+    ).toMatchObject({
+      success: true,
+      data: { notesForTherapist: 'Warm oil only', treatment: { id: treatmentId } },
+    });
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...change, notesForTherapist: null })
+    ).toMatchObject({ success: true, data: { notesForTherapist: null } });
+  });
+
+  it('should let a change without a Doctor, a Tenant Admin, through', async () => {
+    const fixtures = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+
+    expect(
+      await appointmentRepository.setAppointmentTreatment({
+        ...treatmentChange(fixtures, booked.id, fixtures.treatmentId),
+        doctorId: undefined,
+        bookingPath: 'CONSULTATION',
+      })
+    ).toMatchObject({ success: true, data: { treatment: { id: fixtures.treatmentId } } });
+  });
+
+  it('should move a Procedure to a new Plan and stop the unused one it replaces', async () => {
+    const fixtures = await createFixtures();
+    const oldPlan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, oldPlan, { doctorId: fixtures.doctorId }));
+    const replacement = await createRepeatableTreatment(fixtures, `NEW${sequence}`);
+
+    const result = await appointmentRepository.setAppointmentTreatment({
+      ...treatmentChange(fixtures, booked.id, replacement.treatmentId),
+      totalSessions: 3,
+      bookingPath: 'PROCEDURE',
+    });
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        startTime: '10:00',
+        endTime: '11:00',
+        therapist: { id: fixtures.therapistId },
+        treatment: { id: replacement.treatmentId },
+        treatmentSession: { id: replacement.templateId },
+      },
+    });
+    const { planId, sessionId } = await bookedPlan(booked.id);
+    expect(planId).not.toBe(oldPlan.planId);
+    expect(await activeReservations(fixtures.tenantId)).toEqual([
+      { appointmentId: booked.id, sessionId },
+    ]);
+    expect(await planOverride(oldPlan.planId)).toBe('STOPPED');
+    expect(await planOverride(planId!)).toBeNull();
+  });
+
+  it('should refuse a Treatment whose Therapist Skill the assigned Therapist lacks', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, therapistId } = fixtures;
+    const booked = await book(
+      procedureData(fixtures, await createExistingPlan(fixtures), { doctorId: fixtures.doctorId })
+    );
+    const before = await bookedPlan(booked.id);
+    const { treatmentId, templateId } = await createRepeatableTreatment(fixtures, `SK${sequence}`);
+    const treatmentSkill = await createTherapistSkill(tenantId, 'Massage');
+    const templateSkill = await createTherapistSkill(tenantId, 'Shirodhara');
+    await db
+      .update(treatmentTable)
+      .set({ therapistSkillId: treatmentSkill })
+      .where(eq(treatmentTable.id, treatmentId));
+    await db
+      .update(treatmentSessionTable)
+      .set({ therapistSkillId: templateSkill })
+      .where(eq(treatmentSessionTable.id, templateId));
+    // The Session template's Skill wins, so having the Treatment's own is not enough.
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ tenantId, therapistId, therapistSkillId: treatmentSkill });
+    const change = {
+      ...treatmentChange(fixtures, booked.id, treatmentId),
+      totalSessions: 3,
+      bookingPath: 'PROCEDURE' as const,
+    };
+
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-unskilled',
+    });
+    expect(await bookedPlan(booked.id)).toEqual(before);
+    expect(
+      await db
+        .select({ id: patientTreatmentPlanTable.id })
+        .from(patientTreatmentPlanTable)
+        .where(eq(patientTreatmentPlanTable.tenantId, tenantId))
+    ).toHaveLength(1);
+
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ tenantId, therapistId, therapistSkillId: templateSkill });
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toMatchObject({
+      success: true,
+      data: { treatment: { id: treatmentId } },
+    });
+  });
+
+  it('should keep the replaced Plan when another of its Sessions is still booked', async () => {
+    const fixtures = await createFixtures();
+    const { treatmentId } = await createRepeatableTreatment(fixtures, `REP${sequence}`);
+    const { patientTreatmentPlanId, patientTreatmentPlanSessionId, ...details } = procedureData(
+      fixtures,
+      { planId: 0, sessionId: 0 },
+      { doctorId: fixtures.doctorId }
+    );
+    expect([patientTreatmentPlanId, patientTreatmentPlanSessionId]).toEqual([0, 0]);
+    const first = await book({ ...details, treatmentId, totalSessions: 2 });
+    const { planId } = await bookedPlan(first.id);
+    const [, second] = await db
+      .select({ id: patientTreatmentPlanSessionTable.id })
+      .from(patientTreatmentPlanSessionTable)
+      .where(eq(patientTreatmentPlanSessionTable.patientTreatmentPlanId, planId!))
+      .orderBy(patientTreatmentPlanSessionTable.sessionNumber);
+    const plan = { planId: planId!, sessionId: second.id };
+    await book(procedureData(fixtures, plan, { startTime: '12:00', endTime: '13:00' }));
+
+    const result = await appointmentRepository.setAppointmentTreatment({
+      ...treatmentChange(fixtures, first.id, fixtures.treatmentId),
+      bookingPath: 'PROCEDURE',
+    });
+
+    expect(result.success).toBe(true);
+    expect(await planOverride(planId!)).toBeNull();
+  });
+
+  it('should book the given Session of a current Plan instead of starting a new one', async () => {
+    const fixtures = await createFixtures();
+    const { treatmentId } = await createRepeatableTreatment(fixtures, `REP${sequence}`);
+    const { patientTreatmentPlanId, patientTreatmentPlanSessionId, ...details } = procedureData(
+      fixtures,
+      { planId: 0, sessionId: 0 },
+      { doctorId: fixtures.doctorId }
+    );
+    expect([patientTreatmentPlanId, patientTreatmentPlanSessionId]).toEqual([0, 0]);
+    const booked = await book({ ...details, treatmentId, totalSessions: 1 });
+    const planSession = await createExistingPlan(fixtures);
+
+    const change = {
+      ...treatmentChange(fixtures, booked.id, fixtures.treatmentId),
+      planSession,
+      bookingPath: 'PROCEDURE' as const,
+    };
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toMatchObject({
+      success: true,
+    });
+    expect(await bookedPlan(booked.id)).toEqual(planSession);
+
+    // The Session is taken now, so nothing changes when it is asked for again.
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toEqual({
+      success: false,
+      outcome: 'plan-session-unavailable',
+    });
+    expect(await bookedPlan(booked.id)).toEqual(planSession);
+  });
+
+  it("should refuse another Tenant's or Doctor's Appointment, and one no longer open", async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+    const change = {
+      ...treatmentChange(fixtures, booked.id, fixtures.treatmentId),
+      bookingPath: 'CONSULTATION' as const,
+    };
+
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...change, tenantId: other.tenantId })
+    ).toEqual({ success: false, outcome: 'not-found' });
+    expect(
+      await appointmentRepository.setAppointmentTreatment({ ...change, doctorId: other.doctorId })
+    ).toEqual({ success: false, outcome: 'not-own' });
+    expect(
+      await appointmentRepository.setAppointmentTreatment({
+        ...change,
+        treatmentId: other.treatmentId,
+      })
+    ).toEqual({ success: false, outcome: 'treatment-invalid' });
+
+    await db
+      .update(appointmentTable)
+      .set({ appointmentStatusId: fixtures.cancelledStatus.id })
+      .where(eq(appointmentTable.id, booked.id));
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toEqual({
+      success: false,
+      outcome: 'ineligible',
+    });
+  });
+
+  it('should tell whose Visit an Appointment became', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+    const { tenantId, doctorId } = fixtures;
+
+    expect(await appointmentRepository.hasVisitWithDoctor(booked.id, doctorId, tenantId)).toBe(
+      false
+    );
+
+    await db.insert(visitTable).values({
+      tenantId,
+      doctorId,
+      appointmentId: booked.id,
+      patientId: fixtures.patient.id,
+      visitTypeId: fixtures.visitType.id,
+      visitNumber: 'VIS-1',
+      visitDate: '2099-12-31',
+      queueToken: 1,
+      status: 'CHECKED_IN',
+    });
+
+    expect(await appointmentRepository.hasVisitWithDoctor(booked.id, doctorId, tenantId)).toBe(
+      true
+    );
+    expect(
+      await appointmentRepository.hasVisitWithDoctor(booked.id, other.doctorId, tenantId)
+    ).toBe(false);
+    expect(
+      await appointmentRepository.hasVisitWithDoctor(booked.id, doctorId, other.tenantId)
+    ).toBe(false);
+  });
+});
+
+describe('Appointment repository updateAppointment and deleteAppointment', () => {
+  type Fixtures = Awaited<ReturnType<typeof createFixtures>>;
+
+  async function book(data: ValidatedCreateAppointmentData) {
+    const result = await appointmentRepository.createAppointment(data);
+    if (!result.success) throw new Error('Expected the Appointment to be created');
+    return result.data;
+  }
+
+  function edit(fixtures: Fixtures, id: number) {
+    return { id, tenantId: fixtures.tenantId, timeZone: 'Asia/Kolkata' };
+  }
+
+  async function addRoom(fixtures: Fixtures, roomNumber: string) {
+    const [{ roomTypeId }] = await db
+      .select({ roomTypeId: roomTable.roomTypeId })
+      .from(roomTable)
+      .where(eq(roomTable.id, fixtures.roomId));
+    const [room] = await db
+      .insert(roomTable)
+      .values({ roomTypeId, roomNumber, tenantId: fixtures.tenantId })
+      .returning({ id: roomTable.id });
+    return room.id;
+  }
+
+  it('should edit a Consultation in its own Tenant only, keeping its status and slots', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await book(appointmentData(fixtures, { remarks: 'Old' }));
+    const [type] = await db
+      .insert(appointmentTypeTable)
+      .values({ tenantId: fixtures.tenantId, name: 'Review', code: 'REV' })
+      .returning({ id: appointmentTypeTable.id });
+    await db
+      .update(appointmentTable)
+      .set({ appointmentStatusId: fixtures.confirmedStatus.id })
+      .where(eq(appointmentTable.id, booked.id));
+    const change = { ...edit(fixtures, booked.id), appointmentTypeId: type.id, remarks: null };
+
+    expect(
+      await appointmentRepository.updateAppointment({ ...change, tenantId: other.tenantId })
+    ).toEqual({ success: false, outcome: 'not-found' });
+    expect(await appointmentRepository.updateAppointment(change)).toMatchObject({
+      success: true,
+      data: {
+        remarks: null,
+        slots: booked.slots,
+        appointmentType: { id: type.id },
+        appointmentReason: { id: fixtures.reason.id },
+        appointmentStatus: { category: 'confirmed' },
+      },
+    });
+
+    await db
+      .update(appointmentTable)
+      .set({ appointmentStatusId: fixtures.cancelledStatus.id })
+      .where(eq(appointmentTable.id, booked.id));
+    expect(await appointmentRepository.updateAppointment(change)).toEqual({
+      success: false,
+      outcome: 'ineligible',
+    });
+  });
+
+  it('should move a Procedure only to a Room that is free and available', async () => {
+    const fixtures = await createFixtures();
+    const plan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, plan, { doctorId: fixtures.doctorId }));
+    const freeRoomId = await addRoom(fixtures, 'FREE');
+    const busyRoomId = await addRoom(fixtures, 'BUSY');
+    await db.insert(appointmentTable).values({
+      tenantId: fixtures.tenantId,
+      bookingPath: 'PROCEDURE',
+      bookingNumber: 'APT-BUSY',
+      roomId: busyRoomId,
+      patientId: (await createAdditionalPatient(fixtures)).id,
+      appointmentStatusId: fixtures.scheduledStatus.id,
+      slotDate: '2099-12-31',
+      startTime: '10:30',
+      endTime: '11:30',
+    });
+    const change = edit(fixtures, booked.id);
+
+    expect(
+      await appointmentRepository.updateAppointment({ ...change, roomId: busyRoomId })
+    ).toEqual({ success: false, outcome: 'room-unavailable' });
+    expect(
+      await appointmentRepository.updateAppointment({
+        ...change,
+        doctorId: null,
+        roomId: freeRoomId,
+        therapistId: fixtures.therapistId,
+      })
+    ).toMatchObject({
+      success: true,
+      data: { doctor: null, roomId: freeRoomId, therapist: { id: fixtures.therapistId } },
+    });
+
+    await db.update(roomTable).set({ isDeleted: true }).where(eq(roomTable.id, fixtures.roomId));
+    expect(
+      await appointmentRepository.updateAppointment({ ...change, roomId: fixtures.roomId })
+    ).toEqual({ success: false, outcome: 'invalid-reference' });
+  });
+
+  it('should reassign the Therapist only while free and not in the past', async () => {
+    const fixtures = await createFixtures();
+    const plan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, plan));
+    const userId = `${fixtures.tenantId}-second-therapist`;
+    await db.insert(user).values({ id: userId, name: 'Devi', email: `${userId}@example.com` });
+    await db.insert(staffProfileTable).values({ userId, tenantId: fixtures.tenantId });
+    const [therapist] = await db
+      .insert(therapistTable)
+      .values({ userId, isActive: true, tenantId: fixtures.tenantId })
+      .returning({ id: therapistTable.id });
+    const [busy] = await db
+      .insert(appointmentTable)
+      .values({
+        tenantId: fixtures.tenantId,
+        bookingPath: 'PROCEDURE',
+        bookingNumber: 'APT-BUSY',
+        therapistId: therapist.id,
+        patientId: (await createAdditionalPatient(fixtures)).id,
+        appointmentStatusId: fixtures.scheduledStatus.id,
+        slotDate: '2099-12-31',
+        startTime: '10:30',
+        endTime: '11:30',
+      })
+      .returning({ id: appointmentTable.id });
+    const change = { ...edit(fixtures, booked.id), therapistId: therapist.id };
+
+    expect(await appointmentRepository.updateAppointment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-unavailable',
+    });
+
+    expect(await appointmentRepository.deleteAppointment(busy.id, fixtures.tenantId)).toBe(
+      'deleted'
+    );
+
+    const therapistSkillId = await createTherapistSkill(fixtures.tenantId, 'Shirodhara');
+    await db
+      .update(treatmentTable)
+      .set({ therapistSkillId })
+      .where(eq(treatmentTable.id, fixtures.treatmentId));
+    expect(await appointmentRepository.updateAppointment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-unskilled',
+    });
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ therapistSkillId, tenantId: fixtures.tenantId, therapistId: therapist.id });
+
+    await db
+      .update(appointmentTable)
+      .set({ slotDate: '2020-01-01' })
+      .where(eq(appointmentTable.id, booked.id));
+    expect(await appointmentRepository.updateAppointment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-past',
+    });
+
+    await db
+      .update(appointmentTable)
+      .set({ slotDate: '2099-12-31' })
+      .where(eq(appointmentTable.id, booked.id));
+    expect(await appointmentRepository.updateAppointment(change)).toMatchObject({
+      success: true,
+      data: { therapist: { id: therapist.id } },
+    });
+  });
+
+  it('should delete a Consultation in its own Tenant only and free its slots', async () => {
+    const fixtures = await createFixtures();
+    const other = await createFixtures();
+    const booked = await book(appointmentData(fixtures));
+
+    expect(await appointmentRepository.deleteAppointment(booked.id, other.tenantId)).toBe(
+      'not-found'
+    );
+    expect(await appointmentRepository.deleteAppointment(booked.id, fixtures.tenantId)).toBe(
+      'deleted'
+    );
+    expect(
+      await appointmentRepository.getAppointmentById(booked.id, fixtures.tenantId)
+    ).toBeUndefined();
+    expect(await appointmentRepository.deleteAppointment(booked.id, fixtures.tenantId)).toBe(
+      'not-found'
+    );
+
+    const [row] = await db
+      .select({ isDeleted: appointmentTable.isDeleted, deletedOn: appointmentTable.deletedOn })
+      .from(appointmentTable)
+      .where(eq(appointmentTable.id, booked.id));
+    expect(row).toEqual({ isDeleted: true, deletedOn: expect.any(Date) });
+
+    // The same slots can be booked again, under a new Booking Number.
+    const rebooked = await book(appointmentData(fixtures));
+    expect(rebooked.bookingNumber).not.toBe(booked.bookingNumber);
+  });
+
+  it('should make the Plan Session of a deleted Procedure bookable again', async () => {
+    const fixtures = await createFixtures();
+    const plan = await createExistingPlan(fixtures);
+    const booked = await book(procedureData(fixtures, plan));
+
+    expect(await appointmentRepository.deleteAppointment(booked.id, fixtures.tenantId)).toBe(
+      'deleted'
+    );
+    expect((await book(procedureData(fixtures, plan))).id).not.toBe(booked.id);
+  });
+
+  it('should keep an Appointment that is checked in or has a Visit', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, doctorId } = fixtures;
+    const booked = await book(appointmentData(fixtures));
+    const [checkedIn] = await db
+      .select({ id: appointmentStatusTable.id })
+      .from(appointmentStatusTable)
+      .where(
+        and(
+          eq(appointmentStatusTable.tenantId, tenantId),
+          eq(appointmentStatusTable.category, 'CHECKED_IN')
+        )
+      );
+    const setStatus = (appointmentStatusId: number) =>
+      db
+        .update(appointmentTable)
+        .set({ appointmentStatusId })
+        .where(eq(appointmentTable.id, booked.id));
+
+    await setStatus(checkedIn.id);
+    expect(await appointmentRepository.deleteAppointment(booked.id, tenantId)).toBe('ineligible');
+
+    await db.insert(visitTable).values({
+      tenantId,
+      doctorId,
+      appointmentId: booked.id,
+      patientId: fixtures.patient.id,
+      visitTypeId: fixtures.visitType.id,
+      visitNumber: 'VIS-1',
+      visitDate: '2099-12-31',
+      queueToken: 1,
+      status: 'CANCELLED',
+    });
+    await setStatus(fixtures.cancelledStatus.id);
+    expect(await appointmentRepository.deleteAppointment(booked.id, tenantId)).toBe('has-visit');
+    expect(await appointmentRepository.getAppointmentById(booked.id, tenantId)).toBeDefined();
   });
 });

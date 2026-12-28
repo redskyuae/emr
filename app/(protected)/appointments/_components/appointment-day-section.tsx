@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import type { TreatmentEditor } from '../_utils/appointment-treatment';
 import { AppointmentsTable, AppointmentsTableSkeleton } from './appointments-table';
 
 const EMPTY_COPY = {
@@ -43,6 +44,14 @@ type AppointmentDaySectionProps = {
   isLoading: boolean;
   isFetching: boolean;
   onPageChange: (page: number) => void;
+  onOpen: (appointment: Appointment) => void;
+  /** Omitted without `appointment:update`. */
+  onEdit?: (appointment: Appointment) => void;
+  /** Omitted without `appointment:delete`. */
+  onDelete?: (appointment: Appointment) => void;
+  /** Omitted without the Permissions to assign a Treatment. */
+  onSetTreatment?: (appointment: Appointment) => void;
+  treatmentEditor: TreatmentEditor;
   /** Omitted without `appointment:cancel`. */
   onCancel?: (appointment: Appointment) => void;
   canReschedule: boolean;
@@ -64,6 +73,11 @@ export function AppointmentDaySection({
   isLoading,
   isFetching,
   onPageChange,
+  onOpen,
+  onEdit,
+  onDelete,
+  onSetTreatment,
+  treatmentEditor,
   onCancel,
   canReschedule,
 }: AppointmentDaySectionProps) {
@@ -101,6 +115,11 @@ export function AppointmentDaySection({
             pageSize={pageSize}
             isFetching={isFetching}
             onPageChange={onPageChange}
+            onOpen={onOpen}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onSetTreatment={onSetTreatment}
+            treatmentEditor={treatmentEditor}
             onCancel={onCancel}
             canReschedule={canReschedule}
           />

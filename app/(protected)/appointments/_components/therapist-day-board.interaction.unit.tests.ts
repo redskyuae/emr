@@ -17,6 +17,7 @@ function appointment(overrides: Partial<Appointment> = {}): Appointment {
     cancelledAt: null,
     remarks: null,
     rescheduleReason: null,
+    notesForTherapist: null,
     rotaName: null,
     doctorRotaId: null,
     bookingNumber: 'APT-1001',
@@ -163,6 +164,30 @@ describe('Therapist Day View board', () => {
       )
     ).toBeTruthy();
     expect(screen.queryByText(/10:00 AM – 10:00 AM/)).toBeNull();
+  });
+
+  it('should mark only the bookings that have Notes for Therapist', () => {
+    renderBoard({
+      appointments: [
+        appointment({ notesForTherapist: 'Warm oil only' }),
+        appointment({ id: 2, startTime: '11:00', endTime: '12:00' }),
+        appointment({
+          id: 3,
+          startTime: '13:00',
+          endTime: '13:15',
+          notesForTherapist: 'Avoid the left knee',
+        }),
+      ],
+    });
+
+    const grid = screen.getByRole('region', { name: 'Therapist Day View grid' });
+    expect(within(grid).getAllByText('Notes')).toHaveLength(2);
+    expect(within(grid).getAllByRole('button', { name: /has Notes for Therapist/ })).toHaveLength(
+      2
+    );
+    expect(
+      within(screen.getByRole('list', { name: 'Neethu Appointments' })).getAllByText('Notes')
+    ).toHaveLength(2);
   });
 
   it('should open the Appointment when its booking is chosen', async () => {

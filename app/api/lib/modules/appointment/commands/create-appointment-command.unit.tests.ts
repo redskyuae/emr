@@ -46,6 +46,7 @@ const appointment: Appointment = {
   rotaName: 'Morning',
   remarks: null,
   rescheduleReason: null,
+  notesForTherapist: null,
   createdOn: new Date(),
   treatment: null,
   treatmentSession: null,

@@ -1,4 +1,5 @@
 import { AppointmentDaySectionSkeleton } from '@/app/(protected)/appointments/_components/appointment-day-section';
+import { SourceSyncBadgeSkeleton } from '@/app/(protected)/appointments/_components/source-sync-badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -12,7 +13,10 @@ export default function AppointmentsPageLoader() {
             className="h-10 w-[42rem] max-w-full rounded-full"
             aria-label="Loading Appointment tabs"
           />
-          <Skeleton className="h-9 w-44" aria-label="Loading Book Appointment action" />
+          <div className="flex flex-wrap items-center gap-3">
+            <SourceSyncBadgeSkeleton />
+            <Skeleton className="h-9 w-44" aria-label="Loading Book Appointment action" />
+          </div>
         </div>
 
         <div className="space-y-4">

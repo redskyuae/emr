@@ -22,6 +22,7 @@ import { getDatabaseError } from '@/app/api/lib/utils/db-errors';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type { SyncedPlanValues, SyncedSessionValues } from '../schemas/treatment-sync-schema';
+import { waitUntilBlocking } from '@/test/helpers';
 import { treatmentSyncRepository } from './treatment-sync-repository';
 
 const tenantA = 'tenant-a-test';
@@ -460,6 +461,98 @@ describe('treatmentSyncRepository plans', () => {
     ).toBe('sessions-booked');
     expect(await readPlan(planId)).toMatchObject({ totalSessions: 3, sourceVersion: 1 });
   });
+
+  it('should move the Appointment that booked a session with its Source status', async () => {
+    const planId = await treatmentSyncRepository.createSyncedPlan(
+      tenantA,
+      stamp(1),
+      planValues(patientId)
+    );
+    const [session] = await readSessions(planId);
+    const appointmentId = await createAppointment(tenantA, patientId);
+    const [scheduled, done] = await db
+      .insert(appointmentStatusTable)
+      .values([
+        { tenantId: tenantA, name: 'System', code: 'SYS', category: 'SCHEDULED', isSystem: true },
+        { tenantId: tenantA, name: 'Done', code: 'CMP', category: 'COMPLETED', isSystem: true },
+      ])
+      .returning({ id: appointmentStatusTable.id });
+    await db
+      .update(appointmentTable)
+      .set({ patientTreatmentPlanId: planId, patientTreatmentPlanSessionId: session.id })
+      .where(eq(appointmentTable.id, appointmentId));
+    await db
+      .insert(reservationTable)
+      .values({ tenantId: tenantA, appointmentId, patientTreatmentPlanSessionId: session.id });
+    const statusId = async () => {
+      const [row] = await db
+        .select({ statusId: appointmentTable.appointmentStatusId })
+        .from(appointmentTable)
+        .where(eq(appointmentTable.id, appointmentId));
+      return row.statusId;
+    };
+
+    await treatmentSyncRepository.writeSyncedSession(
+      tenantA,
+      session.id,
+      stamp(1, HASH_1, 501),
+      completed
+    );
+    expect(await statusId()).toBe(done.id);
+
+    await treatmentSyncRepository.releaseSyncedSession(tenantA, session.id, stamp(2, HASH_2, 501));
+    expect(await statusId()).toBe(scheduled.id);
+  });
+
+  it.each(['releasing', 'moving'] as const)(
+    'should wait for the Appointment before locking its session when %s a Source session',
+    async (operation) => {
+      const planId = await treatmentSyncRepository.createSyncedPlan(
+        tenantA,
+        stamp(1),
+        planValues(patientId)
+      );
+      const [session, target] = await readSessions(planId);
+      const appointmentId = await createAppointment(tenantA, patientId);
+      await db
+        .update(appointmentTable)
+        .set({ patientTreatmentPlanId: planId, patientTreatmentPlanSessionId: session.id })
+        .where(eq(appointmentTable.id, appointmentId));
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        session.id,
+        stamp(1, HASH_1, 501),
+        completed
+      );
+
+      let write: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: appointmentTable.id })
+          .from(appointmentTable)
+          .where(eq(appointmentTable.id, appointmentId))
+          .for('update');
+
+        const next = stamp(2, HASH_2, 501);
+        write =
+          operation === 'releasing'
+            ? treatmentSyncRepository.releaseSyncedSession(tenantA, session.id, next)
+            : treatmentSyncRepository.writeSyncedSession(tenantA, target.id, next, completed);
+        await waitUntilBlocking(tx);
+
+        // Completing the Visit locks in this order. It must not find the session taken.
+        await expect(
+          tx
+            .select({ id: sessionTable.id })
+            .from(sessionTable)
+            .where(eq(sessionTable.id, session.id))
+            .for('update', { noWait: true })
+        ).resolves.toHaveLength(1);
+      });
+
+      expect(await write).toBe(operation === 'releasing' ? true : 'updated');
+    }
+  );
 
   it('should not drop a session that was completed', async () => {
     const planId = await treatmentSyncRepository.createSyncedPlan(

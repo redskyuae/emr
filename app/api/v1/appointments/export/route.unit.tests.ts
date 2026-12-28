@@ -11,6 +11,9 @@ import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/ut
 import { getConfiguredBrandLogoVariant } from '@/components/brand/brand-config';
 import { GET } from './route';
 
+vi.mock('@/app/api/lib/modules/appointment/appointment-doctor-scope', () => ({
+  resolveAppointmentDoctorScope: vi.fn(async () => ({ restricted: false })),
+}));
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }));
 vi.mock('@/app/api/lib/modules/appointment/export/appointment-export', () => ({
   createAppointmentExport: vi.fn(),
@@ -132,6 +135,7 @@ describe('Appointment export route', () => {
 
     expect(getAppointments).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
+      doctorScope: { restricted: false },
       filters: {
         slotDate: '08-10-2026',
         fromDate: undefined,
@@ -173,6 +177,7 @@ describe('Appointment export route', () => {
 
     expect(getAppointments).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
+      doctorScope: { restricted: false },
       filters: {
         slotDate: undefined,
         fromDate: '09-10-2026',
@@ -214,6 +219,18 @@ describe('Appointment export route', () => {
     expect(response.headers.get('Content-Disposition')).toBe(
       'attachment; filename="appointments-2026-10-08.pdf"'
     );
+  });
+
+  it('should export No Show Appointments when their category is asked for', async () => {
+    getAppointments.mockResolvedValue({
+      success: true,
+      data: [{ id: 4, appointmentStatus: { category: 'no_show' } }] as never,
+      total: 1,
+    });
+
+    await GET(request('?format=pdf&fromDate=08-10-2026&statusCategory=NO_SHOW'));
+
+    expect(createExport.mock.calls[0][1]).toEqual([expect.objectContaining({ id: 4 })]);
   });
 
   it('should omit cancelled and no-show Appointments from the exported day schedule', async () => {

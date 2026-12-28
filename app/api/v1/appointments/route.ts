@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import { type NextRequest, NextResponse } from 'next/server';
 
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { createAppointmentCommand } from '@/app/api/lib/modules/appointment/commands/create-appointment-command';
 import { getAppointmentsQuery } from '@/app/api/lib/modules/appointment/queries/get-appointments-query';
 import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
@@ -27,8 +28,13 @@ export async function GET(request: NextRequest) {
       .map((category) => category.trim())
       .filter(Boolean);
 
+    const doctorScope = await resolveAppointmentDoctorScope(
+      tenantSession.session.user.id,
+      tenantSession.tenantId
+    );
     const queryResult = await getAppointmentsQuery({
       tenantId: tenantSession.tenantId,
+      doctorScope,
       filters: {
         slotDate: searchParams.get('slotDate')?.trim() || undefined,
         fromDate: searchParams.get('fromDate')?.trim() || undefined,

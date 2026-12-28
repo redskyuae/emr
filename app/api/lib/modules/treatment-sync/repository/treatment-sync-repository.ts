@@ -13,6 +13,7 @@ import {
   treatmentSession as templateTable,
 } from '@/app/db/schema/treatment';
 import { visit as visitTable } from '@/app/db/schema/visit';
+import { appointmentStatusSyncRepository } from '../../appointment/repository/appointment-status-sync-repository';
 import { sourceSyncRepository } from '../../source-sync/repository/source-sync-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
 import type {
@@ -642,6 +643,14 @@ async function writeSyncedSession(
   return db.transaction(async (tx): Promise<SessionWrite> => {
     const namedVisitId = values.completedVisitId ?? values.startedVisitId;
     const visit = namedVisitId === null ? undefined : await lockVisit(tx, tenantId, namedVisitId);
+    // The row the Source session moves off returns to pending, so its Appointments change too.
+    const [previous] = await tx
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.tenantId, tenantId), eq(sessionTable.sourceId, stamp.sourceId)));
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+      sessionIds: previous ? [targetId, previous.id] : [targetId],
+    });
     const [located] = await tx
       .select({ planId: sessionTable.patientTreatmentPlanId })
       .from(sessionTable)
@@ -712,6 +721,15 @@ async function writeSyncedSession(
       })
       .where(and(eq(sessionTable.id, targetId), eq(sessionTable.tenantId, tenantId)));
 
+    // The Procedure Appointments that booked a Session follow it, as they do for one started or
+    // completed here. A Session that was and stays pending has nothing to pass on.
+    const changed = sessionProgress(target) > 0 || sessionProgress(written) > 0 ? [targetId] : [];
+    await appointmentStatusSyncRepository.syncAppointmentsForSessions(
+      holder && holder.id !== targetId ? [...changed, holder.id] : changed,
+      tenantId,
+      tx
+    );
+
     return 'updated';
   });
 }
@@ -727,6 +745,9 @@ async function releaseSyncedSession(
   stamp: SourceStamp
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+      sessionIds: [sessionId],
+    });
     const [released] = await tx
       .update(sessionTable)
       .set({ ...pendingColumns, modifiedOn: new Date() })
@@ -749,6 +770,7 @@ async function releaseSyncedSession(
 
     if (!released) return false;
 
+    await appointmentStatusSyncRepository.syncAppointmentsForSessions([released.id], tenantId, tx);
     await sourceSyncRepository.recordRemoval(tenantId, 'treatment-session', stamp, tx);
     return true;
   });
@@ -793,6 +815,9 @@ async function linkSourceVisitSessions(
     const sourceId = await db.transaction(async (tx) => {
       if (!(await lockVisit(tx, tenantId, visit.id))) return null;
 
+      await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+        sessionIds: [candidate.id],
+      });
       await lockPlan(tx, tenantId, candidate.planId);
 
       if (await isVisitTaken(tx, tenantId, candidate.planId, candidate.id, visit.id)) {
@@ -813,6 +838,15 @@ async function linkSourceVisitSessions(
           )
         )
         .returning({ sourceId: sessionTable.sourceId });
+
+      // Knowing the Visit's day can show that a No Show Appointment was attended after all.
+      if (row) {
+        await appointmentStatusSyncRepository.syncAppointmentsForSessions(
+          [candidate.id],
+          tenantId,
+          tx
+        );
+      }
 
       return row?.sourceId ?? null;
     });

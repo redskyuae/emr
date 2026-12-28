@@ -7,6 +7,7 @@ import { parkedSourceVisit as parkedSourceVisitTable } from '@/app/db/schema/par
 import { patient as patientTable } from '@/app/db/schema/patient';
 import { visit as visitTable } from '@/app/db/schema/visit';
 import { visitType as visitTypeTable } from '@/app/db/schema/visit-type';
+import { appointmentStatusSyncRepository } from '../../appointment/repository/appointment-status-sync-repository';
 import { patientTreatmentPlanRepository } from '../../patient-treatment-plan/repository/patient-treatment-plan-repository';
 import { allocateQueueToken, allocateVisitNumber } from '../../visit/repository/visit-repository';
 import type { SourceStamp } from '../../source-sync/schemas/source-sync-schema';
@@ -237,6 +238,12 @@ async function updateSyncedVisit(
       return 'stale';
     }
 
+    if (values.status === 'COMPLETED' || values.status === 'CANCELLED') {
+      await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+        visitId,
+      });
+    }
+
     // Treatment Sessions started in the Visit finish with it, or return to pending when it is
     // cancelled, exactly as a Visit transition in the EMR does.
     if (values.status === 'COMPLETED') {
@@ -275,6 +282,9 @@ async function deleteSyncedVisit(
     }
 
     // A deleted Visit must not keep a Treatment Session started, exactly as deleting one here does.
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+      visitId,
+    });
     await patientTreatmentPlanRepository.releaseStartedSessionsForVisit(visitId, tenantId, tx);
 
     return true;

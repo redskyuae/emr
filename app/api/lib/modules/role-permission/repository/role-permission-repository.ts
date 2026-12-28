@@ -55,6 +55,7 @@ const DEFAULT_PERMISSION_NAMES_BY_SYSTEM_ROLE = {
     'patient-timeline:read',
     'appointment:read',
     'appointment:create',
+    'appointment:update',
     'appointment:cancel',
     'appointment:reschedule',
     'appointment:export',

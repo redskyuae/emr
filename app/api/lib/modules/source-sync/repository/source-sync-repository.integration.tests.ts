@@ -91,3 +91,38 @@ describe('sourceSyncRepository drain lock', () => {
     });
   });
 });
+
+describe('sourceSyncRepository status', () => {
+  const first = new Date('2026-12-24T05:10:00Z');
+  const second = new Date('2026-12-24T05:20:00Z');
+
+  it('should have no status until a delivery is recorded, and keep it to its Tenant', async () => {
+    expect(await sourceSyncRepository.getStatus(tenantA)).toBeUndefined();
+
+    await sourceSyncRepository.recordStatus(tenantA, 'SUCCEEDED', first);
+
+    expect(await sourceSyncRepository.getStatus(tenantA)).toEqual({
+      lastOutcome: 'SUCCEEDED',
+      lastSyncedOn: first,
+      lastSucceededOn: first,
+    });
+    expect(await sourceSyncRepository.getStatus(tenantB)).toBeUndefined();
+  });
+
+  it('should keep the time of the last success when a later delivery fails', async () => {
+    await sourceSyncRepository.recordStatus(tenantA, 'SUCCEEDED', first);
+    await sourceSyncRepository.recordStatus(tenantA, 'FAILED', second);
+
+    expect(await sourceSyncRepository.getStatus(tenantA)).toEqual({
+      lastOutcome: 'FAILED',
+      lastSyncedOn: second,
+      lastSucceededOn: first,
+    });
+  });
+
+  it('should have no last success when the first delivery fails', async () => {
+    await sourceSyncRepository.recordStatus(tenantA, 'FAILED', first);
+
+    expect(await sourceSyncRepository.getStatus(tenantA)).toMatchObject({ lastSucceededOn: null });
+  });
+});

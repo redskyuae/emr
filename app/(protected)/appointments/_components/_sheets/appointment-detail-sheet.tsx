@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { CiFloppyDisk } from 'react-icons/ci';
+import { PiSparkleLight } from 'react-icons/pi';
+
+import type { Appointment } from '@/app/api/lib/modules/appointment/schemas/appointment-schema';
 import { getApiErrorMessage } from '@/app/queries/api-error';
 import { useTenantTimeZone } from '@/app/queries/identity-access/useCurrentUser';
 import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
@@ -18,6 +21,11 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toDisplayDate } from '../../_utils/appointment-date';
+import {
+  canSetAppointmentTreatment,
+  setTreatmentLabel,
+  type TreatmentEditor,
+} from '../../_utils/appointment-treatment';
 import { DetailField } from '../detail-field';
 import { TherapistNotesField, TherapistNotesFieldSkeleton } from '../therapist-notes-field';
 
@@ -38,7 +46,7 @@ function AppointmentDetailSkeleton({ showTherapistNotes }: { showTherapistNotes:
         <Skeleton className="h-6 w-24 rounded-full" />
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        {Array.from({ length: 6 }, (_, field) => (
+        {Array.from({ length: 7 }, (_, field) => (
           <DetailFieldSkeleton key={field} />
         ))}
       </div>
@@ -50,10 +58,16 @@ function AppointmentDetailSkeleton({ showTherapistNotes }: { showTherapistNotes:
 
 export function AppointmentDetailSheet({
   appointmentId,
+  treatmentEditor,
   showTherapistNotes,
+  onSetTreatment,
   onClose,
 }: {
   appointmentId: number | null;
+  /** Decides, with the Appointment, whether its Treatment can be set. */
+  treatmentEditor: TreatmentEditor;
+  /** Omitted without the Permissions to assign a Treatment. */
+  onSetTreatment?: (appointment: Appointment) => void;
   showTherapistNotes: boolean;
   onClose: () => void;
 }) {
@@ -116,6 +130,16 @@ export function AppointmentDetailSheet({
                     label="Reason"
                     value={appointment.appointmentReason?.name ?? 'N/A'}
                   />
+                  <DetailField
+                    label="Treatment"
+                    value={
+                      appointment.treatment
+                        ? [appointment.treatment.name, appointment.treatmentSession?.label]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : 'N/A'
+                    }
+                  />
                   {appointment.appointmentCancelledReason ? (
                     <DetailField
                       label="Cancellation reason"
@@ -136,6 +160,20 @@ export function AppointmentDetailSheet({
                 </div>
 
                 <DetailField label="Remarks" value={appointment.remarks} />
+                {appointment.notesForTherapist ? (
+                  <DetailField label="Notes for Therapist" value={appointment.notesForTherapist} />
+                ) : null}
+
+                {onSetTreatment && canSetAppointmentTreatment(appointment, treatmentEditor) ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => onSetTreatment(appointment)}
+                  >
+                    <PiSparkleLight className="size-4" />
+                    {setTreatmentLabel(appointment)}
+                  </Button>
+                ) : null}
 
                 {showTherapistNotes ? (
                   <TherapistNotesField value={therapistNotes} onChange={setTherapistNotes} />

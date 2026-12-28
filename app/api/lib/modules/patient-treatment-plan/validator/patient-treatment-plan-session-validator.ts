@@ -3,6 +3,7 @@ import { StatusCodes } from 'http-status-codes';
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { patientRepository } from '../../patient/repository/patient-repository';
 import { visitRepository } from '../../visit/repository/visit-repository';
+import { formatVisitDate } from '../../visit/schemas/visit-schema';
 import { patientTreatmentPlanRepository } from '../repository/patient-treatment-plan-repository';
 import {
   patientTreatmentPlanIdSchema,
@@ -196,7 +197,17 @@ export async function validateStartPatientTreatmentPlanSession(
   const visitBookingNumber = visit.appointment?.bookingNumber ?? null;
   const reservedBookingNumber = session.reservedAppointment?.bookingNumber ?? null;
 
-  if (reservedBookingNumber !== null && reservedBookingNumber !== visitBookingNumber) {
+  // A walk-in or synced Visit names no Appointment, so a Session booked for the Visit's own day
+  // may start in it: that is the booking being kept, and its Appointment follows the Session.
+  const isBookedForVisitDay =
+    session.reservedAppointment !== null &&
+    formatVisitDate(session.reservedAppointment.slotDate) === visit.visitDate;
+
+  if (
+    reservedBookingNumber !== null &&
+    reservedBookingNumber !== visitBookingNumber &&
+    !isBookedForVisitDay
+  ) {
     return conflict(
       `Session ${session.sessionNumber} is booked for Appointment ${reservedBookingNumber}.`
     );

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { db } from '@/app/db';
 import { member, organization, user } from '@/app/db/schema/auth';
+import { DEFAULT_TENANT_TIME_ZONE } from '@/lib/tenant-time-zone';
 
 import { tenantRepository } from './tenant-repository';
 
@@ -54,6 +55,22 @@ const createTestMember = async (userId: string, organizationId: string, role: st
 };
 
 describe('Tenant repository', () => {
+  it('should list the time zone of every active Tenant', async () => {
+    await createTestOrganization(tenantA, 'Hospital A', 'hospital-a');
+    await createTestOrganization(tenantB, 'Hospital B', 'hospital-b');
+    await createTestOrganization('tenant-c-test', 'Hospital C', 'hospital-c');
+    await db
+      .update(organization)
+      .set({ metadata: JSON.stringify({ isActive: true, timeZone: 'Asia/Dubai' }) })
+      .where(eq(organization.id, tenantB));
+    await tenantRepository.setTenantActive('tenant-c-test', false);
+
+    expect(await tenantRepository.getActiveTenantTimeZones()).toEqual([
+      { id: tenantA, timeZone: DEFAULT_TENANT_TIME_ZONE },
+      { id: tenantB, timeZone: 'Asia/Dubai' },
+    ]);
+  });
+
   it('should get tenant by id', async () => {
     await createTestOrganization(tenantA, 'Hospital A', 'hospital-a');
 

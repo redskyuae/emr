@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { eq, sql } from 'drizzle-orm';
+import { expect, vi } from 'vitest';
 
 import { db } from '@/app/db';
 import { member, organization, user } from '@/app/db/schema/auth';
@@ -64,4 +65,23 @@ export async function waitForBlockedQuery() {
   }
 
   throw new Error('No query became blocked on a lock.');
+}
+
+/** Waits until another connection is blocked by a lock this transaction holds. */
+export async function waitUntilBlocking(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+): Promise<void> {
+  const {
+    rows: [{ pid }],
+  } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+
+  await vi.waitFor(
+    async () => {
+      const { rows } = await db.execute(
+        sql`select pid from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
+      );
+      expect(rows).toHaveLength(1);
+    },
+    { timeout: 10_000, interval: 100 }
+  );
 }

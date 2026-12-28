@@ -55,6 +55,8 @@ describe('0056 operational permissions migration', () => {
       'appointment:cancel',
       'appointment:reschedule',
       'appointment:export',
+      'appointment:update',
+      'appointment:delete',
       'doctor-slot:read',
     ]);
     const expectedPermissionNames = permissionSeedData

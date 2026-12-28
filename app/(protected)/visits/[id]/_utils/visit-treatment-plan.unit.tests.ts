@@ -35,10 +35,10 @@ function reserved(bookingNumber: string, overrides: Partial<PatientTreatmentPlan
   });
 }
 
-const walkIn = { id: 7, appointment: null };
-const booked = { id: 7, appointment: { bookingNumber: 'APT-1001' } } as Pick<
+const walkIn = { id: 7, visitDate: '05-11-2026', appointment: null };
+const booked = { ...walkIn, appointment: { bookingNumber: 'APT-1001' } } as Pick<
   Visit,
-  'id' | 'appointment'
+  'id' | 'visitDate' | 'appointment'
 >;
 const plan = (sessions: PatientTreatmentPlanReadSession[]) =>
   ({ sessions }) as PatientTreatmentPlan;
@@ -63,6 +63,13 @@ describe('planSessionLabel', () => {
 
   it('should label a Session reserved for another Appointment as booked', () => {
     expect(planSessionLabel(reserved('APT-2002'), booked)).toBe('Booked');
+  });
+
+  it('should label the Session booked for the day of a walk-in Visit as today', () => {
+    const sameDay = { ...walkIn, visitDate: '06-11-2026' };
+
+    expect(planSessionLabel(reserved('APT-2002'), sameDay)).toBe('Today');
+    expect(planSessionLabel(reserved('APT-2002'), walkIn)).toBe('Booked');
   });
 
   it('should not label an unreserved Session as today on a walk-in Visit', () => {
@@ -125,14 +132,24 @@ describe('currentPlanSession', () => {
 describe('canStartPlanSession', () => {
   const activeWalkIn = { ...walkIn, status: 'IN_CONSULTATION' } as Pick<
     Visit,
-    'id' | 'appointment' | 'status'
+    'id' | 'status' | 'visitDate' | 'appointment'
   >;
   const activeBooked = { ...booked, status: 'CHECKED_IN' } as Pick<
     Visit,
-    'id' | 'appointment' | 'status'
+    'id' | 'status' | 'visitDate' | 'appointment'
   >;
   const current = (sessions: PatientTreatmentPlanReadSession[]) =>
     ({ status: 'IN_PROGRESS', sessions }) as PatientTreatmentPlan;
+
+  it('should start a Session booked for the day of a Visit without that Appointment', () => {
+    const today = reserved('APT-2002');
+    const booking = { ...plan([today]), status: 'PENDING' } as PatientTreatmentPlan;
+
+    expect(canStartPlanSession(booking, today, activeWalkIn)).toBe(false);
+    expect(canStartPlanSession(booking, today, { ...activeWalkIn, visitDate: '06-11-2026' })).toBe(
+      true
+    );
+  });
 
   it('should allow a pending Session of a current Plan in an active Visit', () => {
     const next = session({});

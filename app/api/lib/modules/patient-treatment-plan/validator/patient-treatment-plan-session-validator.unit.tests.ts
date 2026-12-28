@@ -259,6 +259,24 @@ describe('Patient Treatment Plan Session validator', () => {
       });
     });
 
+    it('should reject a Session booked for another day in a walk-in Visit', async () => {
+      mockPlan(session(102, 2, reservedFor('APT-2026-0042')));
+      mockVisit({ visitDate: '09-11-2026' });
+
+      await expect(
+        validateStartPatientTreatmentPlanSession(params, { visitId: 5120 })
+      ).resolves.toMatchObject({ success: false, status: StatusCodes.CONFLICT });
+    });
+
+    it('should allow a Session booked for the day of a Visit without that Appointment', async () => {
+      mockPlan(session(102, 2, reservedFor('APT-2026-0042')));
+      mockVisit({ visitDate: '10-11-2026' });
+
+      await expect(
+        validateStartPatientTreatmentPlanSession(params, { visitId: 5120 })
+      ).resolves.toMatchObject({ success: true });
+    });
+
     it('should allow the Session booked for this Visit Appointment', async () => {
       mockPlan(session(101, 1), session(102, 2, reservedFor('APT-2026-0042')));
       mockVisit({ appointment: { id: 7, bookingNumber: 'APT-2026-0042' } });

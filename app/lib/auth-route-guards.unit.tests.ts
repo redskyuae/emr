@@ -6,6 +6,7 @@ import {
   getSafeNextPath,
   hasDoctorRole,
   isPublicPagePath,
+  isTenantAdmin,
   isTenantOwner,
 } from './auth-route-guards';
 
@@ -102,5 +103,21 @@ describe('auth route guards', () => {
     expect(isTenantOwner({ role: 'admin, owner' })).toBe(true);
     expect(isTenantOwner({ role: 'admin' })).toBe(false);
     expect(isTenantOwner({ role: 'member' })).toBe(false);
+  });
+});
+
+describe('isTenantAdmin', () => {
+  it.each([
+    ['owner', []],
+    ['member, admin', []],
+    ['member', [{ code: 'TENANT_ADMIN' }]],
+  ])('should accept membership %j with roles %j', (role, roles) => {
+    expect(isTenantAdmin({ roles, membership: { role } })).toBe(true);
+  });
+
+  it('should refuse a member with other Roles only', () => {
+    expect(isTenantAdmin({ roles: [{ code: 'DOCTOR' }], membership: { role: 'member' } })).toBe(
+      false
+    );
   });
 });

@@ -16,6 +16,7 @@ function appointment(overrides: Partial<Appointment> = {}): Appointment {
     cancelledAt: null,
     remarks: null,
     rescheduleReason: null,
+    notesForTherapist: null,
     rotaName: 'Morning',
     doctorRotaId: 6,
     roomId: null,

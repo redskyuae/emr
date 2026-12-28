@@ -2,6 +2,7 @@ import { StatusCodes } from 'http-status-codes';
 import { type NextRequest, NextResponse } from 'next/server';
 import type { LookupAppointmentResponse } from './types';
 
+import { resolveAppointmentDoctorScope } from '@/app/api/lib/modules/appointment/appointment-doctor-scope';
 import { getAppointmentByBookingNumberQuery } from '@/app/api/lib/modules/appointment/queries/get-appointment-by-booking-number-query';
 import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 
@@ -14,7 +15,15 @@ export async function GET(request: NextRequest) {
     }
 
     const bookingNumber = request.nextUrl.searchParams.get('bookingNumber')?.trim();
-    const result = await getAppointmentByBookingNumberQuery(bookingNumber, tenantSession.tenantId);
+    const doctorScope = await resolveAppointmentDoctorScope(
+      tenantSession.session.user.id,
+      tenantSession.tenantId
+    );
+    const result = await getAppointmentByBookingNumberQuery(
+      bookingNumber,
+      tenantSession.tenantId,
+      doctorScope
+    );
 
     if (!result.success) {
       const status = result.status ?? StatusCodes.BAD_REQUEST;
