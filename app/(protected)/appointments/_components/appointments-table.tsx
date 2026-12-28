@@ -30,6 +30,22 @@ import {
 } from '../_utils/appointment-treatment';
 import { appointmentTypeLabel } from '../_utils/appointment-type-label';
 
+// Actions stays in view while the other columns scroll under it, so its cells are opaque: the
+// header band and row hover tints are mixed into the card colour. The divider is a pseudo-element
+// because a collapsed table border does not move with a sticky cell.
+const stickyActionsClass =
+  'sticky right-0 z-10 text-right before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border';
+const actionsHeadCellClass = cn(
+  tableHeadCellClass,
+  stickyActionsClass,
+  'bg-[color-mix(in_oklab,var(--muted)_60%,var(--card))]'
+);
+const actionsCellClass = cn(
+  tableCellClass,
+  stickyActionsClass,
+  'bg-card group-hover/row:bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))]'
+);
+
 function formatSlotRange(appointment: Appointment) {
   if (appointment.startTime && appointment.endTime) {
     return `${appointment.startTime}-${appointment.endTime}`;
@@ -91,7 +107,12 @@ export function AppointmentsTable({
 }) {
   return (
     <div className="bg-card overflow-hidden rounded-xl border" aria-busy={isFetching}>
-      <div className={cn('overflow-x-auto', isFetching && 'opacity-70 transition-opacity')}>
+      <div
+        className={cn(
+          'scroll-pr-28 overflow-x-auto',
+          isFetching && 'opacity-70 transition-opacity'
+        )}
+      >
         <table aria-label={label} className="w-full min-w-[1080px] text-sm">
           <thead>
             <tr className={cn(tableHeadRowClass, 'whitespace-nowrap')}>
@@ -103,7 +124,7 @@ export function AppointmentsTable({
               <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
               <th className={tableHeadCellClass}>Status</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
+              <th className={actionsHeadCellClass}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -114,7 +135,10 @@ export function AppointmentsTable({
               const cancellable = canCancelAppointment(appointment.appointmentStatus.category);
 
               return (
-                <tr key={appointment.id} className="hover:bg-muted/50 border-b last:border-b-0">
+                <tr
+                  key={appointment.id}
+                  className="group/row hover:bg-muted/50 border-b last:border-b-0"
+                >
                   <td className={tableCellClass}>
                     <p className="font-mono text-sm font-medium whitespace-nowrap">
                       {appointment.bookingNumber}
@@ -170,7 +194,7 @@ export function AppointmentsTable({
                       {appointment.appointmentStatus.name}
                     </Badge>
                   </td>
-                  <td className={cn(tableCellClass, 'text-right')}>
+                  <td className={actionsCellClass}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -305,7 +329,7 @@ export function AppointmentsTableSkeleton() {
               <th className={tableHeadCellClass}>Treatment</th>
               <th className={tableHeadCellClass}>Type</th>
               <th className={tableHeadCellClass}>Status</th>
-              <th className={cn(tableHeadCellClass, 'text-right')}>Actions</th>
+              <th className={actionsHeadCellClass}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -348,7 +372,7 @@ export function AppointmentsTableSkeleton() {
                 <td className={tableCellClass}>
                   <Skeleton className="h-6 w-20 rounded-full" />
                 </td>
-                <td className={tableCellClass}>
+                <td className={actionsCellClass}>
                   <Skeleton className="ml-auto size-9" />
                 </td>
               </tr>
