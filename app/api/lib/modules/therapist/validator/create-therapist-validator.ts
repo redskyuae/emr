@@ -1,7 +1,7 @@
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
 import { createTherapistSchema, type CreateTherapistInput } from '../schemas/therapist-schema';
-import { validateTherapistRegistrationUniqueness } from './therapist-uniqueness-validator';
+import { validateTherapistUniqueness } from './therapist-uniqueness-validator';
 import { validateTherapistSkillReferences } from './therapist-skill-reference-validator';
 
 export async function validateCreateTherapist(
@@ -10,11 +10,11 @@ export async function validateCreateTherapist(
 ): Promise<ValidationResult<CreateTherapistInput>> {
   const result = createTherapistSchema.safeParse(payload);
   if (!result.success) return { success: false, errors: formatValidationErrors(result.error) };
-  const [registration, skills] = await Promise.all([
-    validateTherapistRegistrationUniqueness(tenantId, result.data.registrationNumber),
+  const [uniqueness, skills] = await Promise.all([
+    validateTherapistUniqueness(tenantId, result.data),
     validateTherapistSkillReferences(result.data.therapistSkillIds, tenantId),
   ]);
-  if (!registration.success) return registration;
+  if (!uniqueness.success) return uniqueness;
   if (!skills.success) return skills;
   return { success: true, data: result.data };
 }
