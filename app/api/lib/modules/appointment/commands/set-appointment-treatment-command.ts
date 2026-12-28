@@ -46,6 +46,14 @@ export async function setAppointmentTreatmentCommand(
         status: StatusCodes.CONFLICT,
         errors: [`Treatment ${validation.data.treatmentId} is Invalid.`],
       };
+    case 'therapist-unskilled':
+      return {
+        success: false,
+        status: StatusCodes.CONFLICT,
+        errors: [
+          'The assigned Therapist does not have the Therapist Skill this Treatment requires.',
+        ],
+      };
     case 'plan-session-unavailable':
       return {
         success: false,

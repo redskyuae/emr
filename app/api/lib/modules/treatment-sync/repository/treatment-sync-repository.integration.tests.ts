@@ -1,5 +1,5 @@
-import { and, asc, eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { db } from '@/app/db';
 import { appointment as appointmentTable } from '@/app/db/schema/appointment';
@@ -502,6 +502,67 @@ describe('treatmentSyncRepository plans', () => {
     await treatmentSyncRepository.releaseSyncedSession(tenantA, session.id, stamp(2, HASH_2, 501));
     expect(await statusId()).toBe(scheduled.id);
   });
+
+  it.each(['releasing', 'moving'] as const)(
+    'should wait for the Appointment before locking its session when %s a Source session',
+    async (operation) => {
+      const planId = await treatmentSyncRepository.createSyncedPlan(
+        tenantA,
+        stamp(1),
+        planValues(patientId)
+      );
+      const [session, target] = await readSessions(planId);
+      const appointmentId = await createAppointment(tenantA, patientId);
+      await db
+        .update(appointmentTable)
+        .set({ patientTreatmentPlanId: planId, patientTreatmentPlanSessionId: session.id })
+        .where(eq(appointmentTable.id, appointmentId));
+      await treatmentSyncRepository.writeSyncedSession(
+        tenantA,
+        session.id,
+        stamp(1, HASH_1, 501),
+        completed
+      );
+
+      let write: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        const {
+          rows: [{ pid }],
+        } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+        await tx
+          .select({ id: appointmentTable.id })
+          .from(appointmentTable)
+          .where(eq(appointmentTable.id, appointmentId))
+          .for('update');
+
+        const next = stamp(2, HASH_2, 501);
+        write =
+          operation === 'releasing'
+            ? treatmentSyncRepository.releaseSyncedSession(tenantA, session.id, next)
+            : treatmentSyncRepository.writeSyncedSession(tenantA, target.id, next, completed);
+        await vi.waitFor(
+          async () => {
+            const { rows } = await db.execute(
+              sql`select pid from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
+            );
+            expect(rows).toHaveLength(1);
+          },
+          { timeout: 10_000, interval: 100 }
+        );
+
+        // Completing the Visit locks in this order. It must not find the session taken.
+        await expect(
+          tx
+            .select({ id: sessionTable.id })
+            .from(sessionTable)
+            .where(eq(sessionTable.id, session.id))
+            .for('update', { noWait: true })
+        ).resolves.toHaveLength(1);
+      });
+
+      expect(await write).toBe(operation === 'releasing' ? true : 'updated');
+    }
+  );
 
   it('should not drop a session that was completed', async () => {
     const planId = await treatmentSyncRepository.createSyncedPlan(

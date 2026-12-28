@@ -34,6 +34,8 @@ import { appointmentType as appointmentTypeTable } from '@/app/db/schema/appoint
 import { user as userTable } from '@/app/db/schema/auth';
 import { doctor as doctorTable } from '@/app/db/schema/doctor';
 import { therapist as therapistTable } from '@/app/db/schema/therapist';
+import { therapistSkill as therapistSkillTable } from '@/app/db/schema/therapist-skill';
+import { therapistSkillAssignment as therapistSkillAssignmentTable } from '@/app/db/schema/therapist-skill-assignment';
 import {
   doctorCustomSchedule as doctorCustomScheduleTable,
   doctorCustomScheduleRota as doctorCustomScheduleRotaTable,
@@ -1051,6 +1053,7 @@ export type UpdateAppointmentRepositoryResult =
         | 'therapist-past'
         | 'room-unavailable'
         | 'invalid-reference'
+        | 'therapist-unskilled'
         | 'therapist-unavailable';
     };
 
@@ -1061,7 +1064,12 @@ export type SetAppointmentTreatmentRepositoryResult =
   | {
       success: false;
       outcome:
-        'not-found' | 'ineligible' | 'not-own' | 'treatment-invalid' | 'plan-session-unavailable';
+        | 'not-found'
+        | 'ineligible'
+        | 'not-own'
+        | 'treatment-invalid'
+        | 'therapist-unskilled'
+        | 'plan-session-unavailable';
     };
 
 async function releasePlanSessionReservationForTerminalStatus(
@@ -1761,6 +1769,81 @@ async function cancelAppointment(
 }
 
 /**
+ * Whether the Therapist has the Therapist Skill the Treatment needs: its Session template's, or
+ * else its own. Without a template id the first one counts, as for a new Plan. Call it with the
+ * Appointment locked, so neither half of the pair can change before it is written.
+ */
+async function hasRequiredTherapistSkill(
+  tx: Transaction,
+  {
+    tenantId,
+    treatmentId,
+    therapistId,
+    treatmentSessionId,
+  }: {
+    tenantId: string;
+    treatmentId: number;
+    therapistId: number;
+    treatmentSessionId?: number | null;
+  }
+) {
+  const [[treatment], [template]] = [
+    await tx
+      .select({ skillId: treatmentTable.therapistSkillId })
+      .from(treatmentTable)
+      .where(
+        and(
+          eq(treatmentTable.id, treatmentId),
+          eq(treatmentTable.tenantId, tenantId),
+          eq(treatmentTable.isDeleted, false)
+        )
+      )
+      .limit(1),
+    treatmentSessionId === null
+      ? []
+      : await tx
+          .select({ skillId: treatmentSessionTable.therapistSkillId })
+          .from(treatmentSessionTable)
+          .where(
+            and(
+              eq(treatmentSessionTable.treatmentId, treatmentId),
+              eq(treatmentSessionTable.tenantId, tenantId),
+              eq(treatmentSessionTable.isDeleted, false),
+              treatmentSessionId === undefined
+                ? undefined
+                : eq(treatmentSessionTable.id, treatmentSessionId)
+            )
+          )
+          .orderBy(asc(treatmentSessionTable.sessionNumber))
+          .limit(1),
+  ];
+  const skillId = template?.skillId ?? treatment?.skillId ?? null;
+
+  if (skillId === null) return true;
+
+  const [assignment] = await tx
+    .select({ id: therapistSkillAssignmentTable.id })
+    .from(therapistSkillAssignmentTable)
+    .innerJoin(
+      therapistSkillTable,
+      and(
+        eq(therapistSkillTable.id, therapistSkillAssignmentTable.therapistSkillId),
+        eq(therapistSkillTable.isDeleted, false)
+      )
+    )
+    .where(
+      and(
+        eq(therapistSkillAssignmentTable.tenantId, tenantId),
+        eq(therapistSkillAssignmentTable.therapistId, therapistId),
+        eq(therapistSkillAssignmentTable.therapistSkillId, skillId)
+      )
+    )
+    .limit(1);
+
+  return assignment !== undefined;
+}
+
+/**
  * Sets the Treatment of an Appointment, for its own Doctor or a Tenant Admin. A Consultation only
  * records it. A Procedure delivers a Session, so its reservation moves to the new Treatment's
  * Plan: the given Session of a current Plan, or the first of a new one. The Plan it replaces is
@@ -1775,6 +1858,7 @@ async function setAppointmentTreatment(
       .select({
         doctorId: appointmentTable.doctorId,
         patientId: appointmentTable.patientId,
+        therapistId: appointmentTable.therapistId,
         bookingPath: appointmentTable.bookingPath,
         planId: appointmentTable.patientTreatmentPlanId,
         statusCategory: appointmentStatusTable.category,
@@ -1847,7 +1931,22 @@ async function setAppointmentTreatment(
         );
 
         if (!planSession) return { success: false, outcome: 'plan-session-unavailable' };
-      } else {
+      }
+
+      // Checked before a new Plan is created, since returning here keeps what was written.
+      if (
+        current.therapistId !== null &&
+        !(await hasRequiredTherapistSkill(tx, {
+          tenantId: data.tenantId,
+          treatmentId: data.treatmentId,
+          therapistId: current.therapistId,
+          treatmentSessionId: planSession?.treatmentSessionId,
+        }))
+      ) {
+        return { success: false, outcome: 'therapist-unskilled' };
+      }
+
+      if (!planSession) {
         const plan = await patientTreatmentPlanRepository.createPlanFromTreatment(
           {
             tenantId: data.tenantId,
@@ -1990,7 +2089,9 @@ async function updateAppointment(
         slotDate: appointmentTable.slotDate,
         startTime: appointmentTable.startTime,
         therapistId: appointmentTable.therapistId,
+        treatmentId: appointmentTable.treatmentId,
         statusCategory: appointmentStatusTable.category,
+        treatmentSessionId: appointmentTable.treatmentSessionId,
       })
       .from(appointmentTable)
       .innerJoin(
@@ -2023,6 +2124,18 @@ async function updateAppointment(
 
     if (!(await lockAssignableResources(tx, { roomId, doctorId, tenantId, therapistId }))) {
       return { success: false, outcome: 'invalid-reference' };
+    }
+    if (
+      therapistId !== undefined &&
+      current.treatmentId !== null &&
+      !(await hasRequiredTherapistSkill(tx, {
+        tenantId,
+        therapistId,
+        treatmentId: current.treatmentId,
+        treatmentSessionId: current.treatmentSessionId,
+      }))
+    ) {
+      return { success: false, outcome: 'therapist-unskilled' };
     }
 
     if ((roomId !== undefined || therapistId !== undefined) && startTime && endTime) {

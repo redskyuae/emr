@@ -55,6 +55,11 @@ describe('setAppointmentTreatmentCommand', () => {
     ['ineligible', StatusCodes.CONFLICT, 'not changeable'],
     ['treatment-invalid', StatusCodes.CONFLICT, 'Treatment 41 is Invalid.'],
     [
+      'therapist-unskilled',
+      StatusCodes.CONFLICT,
+      'The assigned Therapist does not have the Therapist Skill this Treatment requires.',
+    ],
+    [
       'plan-session-unavailable',
       StatusCodes.CONFLICT,
       'Patient Treatment Plan Session is not available.',

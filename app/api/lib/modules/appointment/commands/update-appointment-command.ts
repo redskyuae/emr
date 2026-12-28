@@ -18,6 +18,7 @@ const CONFLICT_ERRORS: Record<Exclude<FailedOutcome, 'not-found'>, string> = {
   ineligible: APPOINTMENT_NOT_EDITABLE_ERROR,
   'room-unavailable': 'The selected Room is already booked for this time.',
   'therapist-unavailable': 'The selected Therapist is already booked for this time.',
+  'therapist-unskilled': 'The selected Therapist does not have the required Therapist Skill.',
   'therapist-past': 'The Therapist of a past Appointment cannot be changed.',
   'invalid-reference': 'The selected Doctor, Room or Therapist is no longer available.',
 };

@@ -175,7 +175,8 @@ async function followDeliveredSessions(tx: Transaction, tenantId: string, sessio
   const checkedIn = await moveAppointments(
     tx,
     tenantId,
-    ['SCHEDULED', 'CONFIRMED'],
+    // Completed too: the Source System can correct a completed Session back to in progress.
+    ['SCHEDULED', 'CONFIRMED', 'COMPLETED'],
     'CHECKED_IN',
     and(booked, bookedSession(tx, tenantId, isStarted))
   );
@@ -184,15 +185,16 @@ async function followDeliveredSessions(tx: Transaction, tenantId: string, sessio
 }
 
 /**
- * Takes back a No Show when its Session turns out to have been delivered in a Visit on the
- * Appointment's own day, as when the Source System sends the day's Sessions late. A Session
- * booked again since stays with its new Appointment.
+ * Takes back a No Show when one of these Sessions, its own or another of the same plan, turns
+ * out to have been delivered in a Visit on the Appointment's own day, as when the Source System
+ * sends the day's Sessions late. This is the rule `settleAppointments` marks by. A booked
+ * Session that was booked again since stays with its new Appointment.
  */
 async function reopenAttendedNoShows(tx: Transaction, tenantId: string, sessionIds: number[]) {
   const attended = await tx
-    .select({
+    .selectDistinct({
       id: appointmentTable.id,
-      sessionId: sessionTable.id,
+      bookedSessionId: appointmentTable.patientTreatmentPlanSessionId,
     })
     .from(appointmentTable)
     .innerJoin(
@@ -206,7 +208,7 @@ async function reopenAttendedNoShows(tx: Transaction, tenantId: string, sessionI
     .innerJoin(
       sessionTable,
       and(
-        eq(sessionTable.id, appointmentTable.patientTreatmentPlanSessionId),
+        eq(sessionTable.patientTreatmentPlanId, appointmentTable.patientTreatmentPlanId),
         eq(sessionTable.tenantId, tenantId),
         eq(sessionTable.isDeleted, false)
       )
@@ -232,18 +234,18 @@ async function reopenAttendedNoShows(tx: Transaction, tenantId: string, sessionI
       )
     );
 
-  if (attended.length === 0) return;
+  const reservations = attended.flatMap(({ id, bookedSessionId }) =>
+    bookedSessionId === null
+      ? []
+      : [{ tenantId, appointmentId: id, patientTreatmentPlanSessionId: bookedSessionId }]
+  );
+
+  if (reservations.length === 0) return;
 
   // Skips a Session that already has a reservation, which the unique index allows only once.
   const reserved = await tx
     .insert(reservationTable)
-    .values(
-      attended.map(({ id, sessionId }) => ({
-        tenantId,
-        appointmentId: id,
-        patientTreatmentPlanSessionId: sessionId,
-      }))
-    )
+    .values(reservations)
     .onConflictDoNothing()
     .returning({ appointmentId: reservationTable.appointmentId });
 
@@ -262,35 +264,40 @@ async function reopenAttendedNoShows(tx: Transaction, tenantId: string, sessionI
 }
 
 /**
- * Locks the Appointments that booked the Sessions before the Sessions themselves are written:
- * changing an Appointment's Treatment locks in that order too, so the two cannot deadlock.
+ * Locks every Appointment of the Sessions' plans, which are all that syncing them can change.
+ * Call it before the Sessions themselves are written: changing an Appointment's Treatment and
+ * every other Session write lock in that order too, so no two of them can deadlock.
  */
 async function lockAppointmentsForSessions(
   tx: Transaction,
   tenantId: string,
-  sessions: { sessionId: number } | { startedVisitId: number }
+  sessions: { sessionIds: number[] } | { startedVisitId: number }
 ): Promise<void> {
   await tx
     .select({ id: appointmentTable.id })
     .from(appointmentTable)
-    .innerJoin(
-      sessionTable,
-      and(
-        eq(sessionTable.id, appointmentTable.patientTreatmentPlanSessionId),
-        eq(sessionTable.tenantId, tenantId)
-      )
-    )
     .where(
       and(
         eq(appointmentTable.tenantId, tenantId),
         eq(appointmentTable.isDeleted, false),
-        'sessionId' in sessions
-          ? eq(sessionTable.id, sessions.sessionId)
-          : eq(sessionTable.startedVisitId, sessions.startedVisitId)
+        inArray(
+          appointmentTable.patientTreatmentPlanId,
+          tx
+            .select({ planId: sessionTable.patientTreatmentPlanId })
+            .from(sessionTable)
+            .where(
+              and(
+                eq(sessionTable.tenantId, tenantId),
+                'sessionIds' in sessions
+                  ? inArray(sessionTable.id, sessions.sessionIds)
+                  : eq(sessionTable.startedVisitId, sessions.startedVisitId)
+              )
+            )
+        )
       )
     )
     .orderBy(appointmentTable.id)
-    .for('update', { of: appointmentTable });
+    .for('update');
 }
 
 /**

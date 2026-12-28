@@ -1086,7 +1086,7 @@ async function startSession(
     if (completedInVisit) return 'visit-taken' as const;
 
     await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, input.tenantId, {
-      sessionId: input.patientTreatmentPlanSessionId,
+      sessionIds: [input.patientTreatmentPlanSessionId],
     });
 
     const startedAt = new Date();

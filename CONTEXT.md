@@ -310,7 +310,7 @@ The system-defined lifecycle meaning assigned to an AppointmentStatus: Scheduled
 
 ## No Show
 
-The AppointmentStatus category of an Appointment the Patient missed. The system sets it once the Appointment's day is over in the Tenant Time Zone, on an Appointment still Scheduled or Confirmed. A Procedure Appointment is missed when neither its Patient Treatment Plan Session nor another Session of the same plan was delivered that day, even if the Patient came for something else; any other Appointment is missed when the Patient has no Visit that day. A Session that turns out to have been delivered that day, such as one synced late, takes its Appointment out of No Show.
+The AppointmentStatus category of an Appointment the Patient missed. The system sets it once the Appointment's day is over in the Tenant Time Zone, on an Appointment still Scheduled or Confirmed. A Procedure Appointment is missed when neither its Patient Treatment Plan Session nor another Session of the same plan was delivered that day, even if the Patient came for something else; any other Appointment is missed when the Patient has no Visit that day. A Session of the plan that turns out to have been delivered that day, such as one synced late, takes the Appointment out of No Show.
 
 ## System Appointment Status
 
@@ -354,7 +354,7 @@ A Patient-specific planned occurrence within a Patient Treatment Plan. It carrie
 
 ## Patient Treatment Plan Session Reservation
 
-The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again. While it holds the reservation, the Appointment follows its Session, whichever Visit delivers it: Checked In once the Session is started, Completed with it, and Scheduled again if the Session returns to pending. A reserved Session may be started in its Appointment's Visit or in any Visit of the Patient on the Appointment's date.
+The exclusive reservation of one Patient Treatment Plan Session for a Procedure Appointment. Cancelling or marking the Appointment as No Show releases the reservation so the incomplete Session may be booked again. While it holds the reservation, the Appointment follows its Session, whichever Visit delivers it: Checked In once the Session is started, Completed with it, Checked In again if the Source System corrects it back to in progress, and Scheduled again if the Session returns to pending. A reserved Session may be started in its Appointment's Visit or in any Visit of the Patient on the Appointment's date.
 
 ## VisitType
 

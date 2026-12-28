@@ -643,8 +643,13 @@ async function writeSyncedSession(
   return db.transaction(async (tx): Promise<SessionWrite> => {
     const namedVisitId = values.completedVisitId ?? values.startedVisitId;
     const visit = namedVisitId === null ? undefined : await lockVisit(tx, tenantId, namedVisitId);
+    // The row the Source session moves off returns to pending, so its Appointments change too.
+    const [previous] = await tx
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.tenantId, tenantId), eq(sessionTable.sourceId, stamp.sourceId)));
     await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
-      sessionId: targetId,
+      sessionIds: previous ? [targetId, previous.id] : [targetId],
     });
     const [located] = await tx
       .select({ planId: sessionTable.patientTreatmentPlanId })
@@ -740,6 +745,9 @@ async function releaseSyncedSession(
   stamp: SourceStamp
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
+    await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+      sessionIds: [sessionId],
+    });
     const [released] = await tx
       .update(sessionTable)
       .set({ ...pendingColumns, modifiedOn: new Date() })
@@ -807,6 +815,9 @@ async function linkSourceVisitSessions(
     const sourceId = await db.transaction(async (tx) => {
       if (!(await lockVisit(tx, tenantId, visit.id))) return null;
 
+      await appointmentStatusSyncRepository.lockAppointmentsForSessions(tx, tenantId, {
+        sessionIds: [candidate.id],
+      });
       await lockPlan(tx, tenantId, candidate.planId);
 
       if (await isVisitTaken(tx, tenantId, candidate.planId, candidate.id, visit.id)) {

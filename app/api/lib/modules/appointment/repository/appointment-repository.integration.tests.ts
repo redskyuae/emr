@@ -23,6 +23,8 @@ import { room as roomTable } from '@/app/db/schema/room';
 import { roomType as roomTypeTable } from '@/app/db/schema/room-type';
 import { staffProfile as staffProfileTable } from '@/app/db/schema/staff-profile';
 import { therapist as therapistTable } from '@/app/db/schema/therapist';
+import { therapistSkill as therapistSkillTable } from '@/app/db/schema/therapist-skill';
+import { therapistSkillAssignment as therapistSkillAssignmentTable } from '@/app/db/schema/therapist-skill-assignment';
 import {
   patientTreatmentPlan as patientTreatmentPlanTable,
   patientTreatmentPlanSession as patientTreatmentPlanSessionTable,
@@ -342,6 +344,14 @@ async function createRepeatableTreatment(
     .returning({ id: treatmentSessionTable.id });
 
   return { treatmentId: treatment.id, templateId: template.id };
+}
+
+async function createTherapistSkill(tenantId: string, name: string) {
+  const [skill] = await db
+    .insert(therapistSkillTable)
+    .values({ name, tenantId })
+    .returning({ id: therapistSkillTable.id });
+  return skill.id;
 }
 
 function procedureData(
@@ -2234,6 +2244,55 @@ describe('Appointment repository setAppointmentTreatment', () => {
     expect(await planOverride(planId!)).toBeNull();
   });
 
+  it('should refuse a Treatment whose Therapist Skill the assigned Therapist lacks', async () => {
+    const fixtures = await createFixtures();
+    const { tenantId, therapistId } = fixtures;
+    const booked = await book(
+      procedureData(fixtures, await createExistingPlan(fixtures), { doctorId: fixtures.doctorId })
+    );
+    const before = await bookedPlan(booked.id);
+    const { treatmentId, templateId } = await createRepeatableTreatment(fixtures, `SK${sequence}`);
+    const treatmentSkill = await createTherapistSkill(tenantId, 'Massage');
+    const templateSkill = await createTherapistSkill(tenantId, 'Shirodhara');
+    await db
+      .update(treatmentTable)
+      .set({ therapistSkillId: treatmentSkill })
+      .where(eq(treatmentTable.id, treatmentId));
+    await db
+      .update(treatmentSessionTable)
+      .set({ therapistSkillId: templateSkill })
+      .where(eq(treatmentSessionTable.id, templateId));
+    // The Session template's Skill wins, so having the Treatment's own is not enough.
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ tenantId, therapistId, therapistSkillId: treatmentSkill });
+    const change = {
+      ...treatmentChange(fixtures, booked.id, treatmentId),
+      totalSessions: 3,
+      bookingPath: 'PROCEDURE' as const,
+    };
+
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-unskilled',
+    });
+    expect(await bookedPlan(booked.id)).toEqual(before);
+    expect(
+      await db
+        .select({ id: patientTreatmentPlanTable.id })
+        .from(patientTreatmentPlanTable)
+        .where(eq(patientTreatmentPlanTable.tenantId, tenantId))
+    ).toHaveLength(1);
+
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ tenantId, therapistId, therapistSkillId: templateSkill });
+    expect(await appointmentRepository.setAppointmentTreatment(change)).toMatchObject({
+      success: true,
+      data: { treatment: { id: treatmentId } },
+    });
+  });
+
   it('should keep the replaced Plan when another of its Sessions is still booked', async () => {
     const fixtures = await createFixtures();
     const { treatmentId } = await createRepeatableTreatment(fixtures, `REP${sequence}`);
@@ -2496,6 +2555,20 @@ describe('Appointment repository updateAppointment and deleteAppointment', () =>
     expect(await appointmentRepository.deleteAppointment(busy.id, fixtures.tenantId)).toBe(
       'deleted'
     );
+
+    const therapistSkillId = await createTherapistSkill(fixtures.tenantId, 'Shirodhara');
+    await db
+      .update(treatmentTable)
+      .set({ therapistSkillId })
+      .where(eq(treatmentTable.id, fixtures.treatmentId));
+    expect(await appointmentRepository.updateAppointment(change)).toEqual({
+      success: false,
+      outcome: 'therapist-unskilled',
+    });
+    await db
+      .insert(therapistSkillAssignmentTable)
+      .values({ therapistSkillId, tenantId: fixtures.tenantId, therapistId: therapist.id });
+
     await db
       .update(appointmentTable)
       .set({ slotDate: '2020-01-01' })

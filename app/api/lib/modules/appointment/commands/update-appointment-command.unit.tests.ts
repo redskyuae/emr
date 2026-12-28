@@ -57,6 +57,11 @@ describe('updateAppointmentCommand', () => {
       'The selected Therapist is already booked for this time.',
     ],
     [
+      'therapist-unskilled',
+      StatusCodes.CONFLICT,
+      'The selected Therapist does not have the required Therapist Skill.',
+    ],
+    [
       'therapist-past',
       StatusCodes.CONFLICT,
       'The Therapist of a past Appointment cannot be changed.',

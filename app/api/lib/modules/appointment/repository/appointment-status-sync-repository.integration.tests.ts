@@ -266,6 +266,44 @@ describe('Procedure Appointments following their Session', () => {
     expect(await isReserved(booked.appointmentId)).toBe(true);
   });
 
+  it('should return a Completed Appointment to Checked In when its Session is started again', async () => {
+    const booked = await bookSession(tenant, { category: 'COMPLETED' });
+    await db
+      .update(sessionTable)
+      .set({
+        startedAt: new Date('2026-12-27T05:00:00Z'),
+        startedVisitId: await createVisit(tenant, booked.patientId),
+      })
+      .where(eq(sessionTable.id, booked.sessionId));
+
+    await sync(booked.sessionId);
+
+    expect(await statusesOf(booked.appointmentId)).toEqual(['CHECKED_IN']);
+  });
+
+  it('should take back a No Show when another Session of its plan was delivered that day', async () => {
+    const attended = await bookSession(tenant, { category: 'NO_SHOW', reserve: false });
+    const anotherDay = await bookSession(tenant, { category: 'NO_SHOW', reserve: false });
+    await complete(attended.otherSessionId, await createVisit(tenant, attended.patientId));
+    await complete(
+      anotherDay.otherSessionId,
+      await createVisit(tenant, anotherDay.patientId, { visitDate: TODAY })
+    );
+
+    await sync(attended.otherSessionId);
+    await sync(anotherDay.otherSessionId);
+
+    expect(await statusesOf(attended.appointmentId, anotherDay.appointmentId)).toEqual([
+      'SCHEDULED',
+      'NO_SHOW',
+    ]);
+    expect(await isReserved(attended.appointmentId)).toBe(true);
+    expect(await isReserved(anotherDay.appointmentId)).toBe(false);
+    expect(await appointmentStatusSyncRepository.settleAppointments(tenantA, TODAY)).toMatchObject({
+      noShows: 0,
+    });
+  });
+
   it('should leave an Appointment with its own Visit, a cancelled one and another Tenant alone', async () => {
     const own = await bookSession(tenant, { category: 'CHECKED_IN' });
     await createVisit(tenant, own.patientId, { appointmentId: own.appointmentId });
