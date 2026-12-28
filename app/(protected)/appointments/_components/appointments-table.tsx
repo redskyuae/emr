@@ -31,10 +31,8 @@ import {
 import { appointmentTypeLabel } from '../_utils/appointment-type-label';
 
 // Actions stays in view while the other columns scroll under it, so its cells are opaque: the
-// header band and row hover tints are mixed into the card colour. The divider is a pseudo-element
-// because a collapsed table border does not move with a sticky cell.
-const stickyActionsClass =
-  'sticky right-0 z-10 text-right before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border';
+// header band and row hover tints are mixed into the card colour.
+const stickyActionsClass = 'sticky right-0 z-10 text-right';
 const actionsHeadCellClass = cn(
   tableHeadCellClass,
   stickyActionsClass,
