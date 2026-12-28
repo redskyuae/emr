@@ -120,6 +120,8 @@ export function VisitBillingFields({
   const paymentEnteredByStaff = useRef(false);
   const calculatedBalance =
     Number(chargeAmount || 0) - (paymentTiming === 'NOW' ? Number(amountReceived || 0) : 0);
+  // The suggestion made once loading ends would replace an amount entered before it.
+  const suggestionPending = loading || error;
   const balance =
     chargeAmount && Number.isFinite(calculatedBalance) ? Math.max(0, calculatedBalance) : null;
 
@@ -360,7 +362,7 @@ export function VisitBillingFields({
                         chargeItems={chargeItems}
                         search={chargeItemSearch}
                         treatmentChargeItem={treatmentChargeItem}
-                        disabled={loading || error}
+                        disabled={suggestionPending}
                         invalid={Boolean(errors.chargeItemId)}
                         onBlur={field.onBlur}
                         onSelect={(item) => {
@@ -406,6 +408,7 @@ export function VisitBillingFields({
                         field.onChange(event);
                       }}
                       id="visit-charge-amount"
+                      disabled={suggestionPending}
                       aria-required
                       type="number"
                       min="0"
@@ -431,6 +434,7 @@ export function VisitBillingFields({
                           field.onChange(event);
                         }}
                         id="visit-amount-received"
+                        disabled={suggestionPending}
                         type="number"
                         min="0"
                         step="0.01"

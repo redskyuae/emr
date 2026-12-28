@@ -604,7 +604,8 @@ export function CreateVisitPageImpl({
                       chargeItemSearchQuery.isFetching,
                     onSearch: setChargeItemSearch,
                   }}
-                  loading={chargeItemsLoading}
+                  // The suggested charge depends on the Patient type as well.
+                  loading={chargeItemsLoading || patientTypeQuery.isLoading}
                   error={chargeItemsError}
                   onRetry={() => {
                     void chargeItemsQuery.refetch();

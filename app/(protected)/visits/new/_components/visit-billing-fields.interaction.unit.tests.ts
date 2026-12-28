@@ -26,6 +26,8 @@ function Form({
   treatmentId = null,
   searchResults = [],
   onSearch = () => {},
+  loading = false,
+  error = false,
 }: {
   chargeItems?: ChargeItem[];
   hasRecentDoctorVisit?: boolean;
@@ -33,6 +35,8 @@ function Form({
   treatmentId?: number | null;
   searchResults?: ChargeItem[];
   onSearch?: (query: string) => void;
+  loading?: boolean;
+  error?: boolean;
 }) {
   const [visitTypeCode, setVisitTypeCode] = useState<'FUP' | 'OPD' | 'PROC'>('FUP');
   const form = useForm<CreateVisitFormValues>({
@@ -77,8 +81,8 @@ function Form({
       patientType: 'ESTABLISHED',
       visitDate: '2026-10-26',
       hasRecentDoctorVisit,
-      loading: false,
-      error: false,
+      loading,
+      error,
       onRetry: () => {},
     }),
     createElement('output', { 'data-testid': 'charge-item-id' }, chargeItemId),
@@ -255,6 +259,35 @@ describe('Visit Billing', () => {
 
     await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('20'));
   });
+
+  it.each([
+    ['is loading', { loading: true }],
+    ['could not be loaded', { error: true }],
+  ])(
+    'should not take amounts that the suggestion would replace while the price %s',
+    async (_case, pending) => {
+      const user = userEvent.setup();
+      const props = { chargeItems: [session], treatmentId: 7 };
+      const view = render(createElement(Form, { ...props, ...pending }));
+      await user.click(screen.getByRole('button', { name: 'Change to PROC' }));
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      const charge = screen.getByLabelText(/Visit charge/) as HTMLInputElement;
+      const payment = screen.getByLabelText('Amount received') as HTMLInputElement;
+      expect(charge.disabled).toBe(true);
+      expect(payment.disabled).toBe(true);
+
+      view.rerender(createElement(Form, { ...props, treatmentChargeItem: abhyanga }));
+      await waitFor(() => expect(charge.value).toBe('320'));
+      expect(payment.value).toBe('320');
+
+      await user.clear(payment);
+      await user.type(payment, '50');
+      await user.clear(charge);
+      await user.type(charge, '300');
+      expect(charge.value).toBe('300');
+      expect(payment.value).toBe('50');
+    }
+  );
 
   describe('when the Treatment price is refreshed', () => {
     const steam = { ...abhyanga, id: 22, code: 'STM', name: 'Steam', unitPrice: 90 };
