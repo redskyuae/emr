@@ -268,15 +268,13 @@ export function DoctorSchedulesPageImpl() {
               canSaveRegular ? <Button onClick={openRegular}>Set Regular Schedule</Button> : null
             }
           />
-        ) : (
+        ) : params.view === 'month' ? (
           <>
-            {params.view === 'month' ? (
-              <RosterMonth {...rosterProps} />
-            ) : (
-              <RosterGrid {...rosterProps} showCover={hasCover && !filteredDoctor} />
-            )}
+            <RosterMonth {...rosterProps} />
             <RosterLegend />
           </>
+        ) : (
+          <RosterGrid {...rosterProps} showCover={hasCover && !filteredDoctor} />
         )}
         {!filteredDoctor && unscheduledDoctors.length > 0 ? (
           <div className="border-t px-5 py-2">
