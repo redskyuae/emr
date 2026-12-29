@@ -199,6 +199,39 @@ describe('Appointments page for a Tenant Admin', () => {
   });
 });
 
+describe('Appointments page Book Appointment and Create Visit', () => {
+  const canBook = [...PERMISSIONS, 'appointment:create'];
+
+  it.each(['', '?view=upcoming'])('should hide both from a Doctor (%j)', (search) => {
+    mocks.currentUser = { ...user({ id: 11, isActive: true }), permissions: canBook };
+    mocks.doctorScope = { isDoctor: true, doctorId: 11 };
+    renderPage(search);
+
+    expect(screen.queryByRole('link', { name: 'Book Appointment' })).toBeNull();
+    expect(mocks.section).toHaveBeenLastCalledWith(
+      expect.objectContaining({ canCreate: false, showCreateVisit: false })
+    );
+  });
+
+  it.each([
+    ['a user who is not a Doctor', user(null), { isDoctor: false }],
+    [
+      'a Tenant Admin who is also a Doctor',
+      user({ id: 11, isActive: true }, 'owner'),
+      { isDoctor: true, doctorId: 11 },
+    ],
+  ])('should show both to %s', (_who, currentUser, doctorScope) => {
+    mocks.currentUser = { ...currentUser, permissions: canBook };
+    mocks.doctorScope = doctorScope;
+    renderPage();
+
+    expect(screen.getByRole('link', { name: 'Book Appointment' })).toBeTruthy();
+    expect(mocks.section).toHaveBeenLastCalledWith(
+      expect.objectContaining({ canCreate: true, showCreateVisit: true })
+    );
+  });
+});
+
 describe('Appointments page Edit and Delete', () => {
   const scheduled = { id: 42, doctor: null, appointmentStatus: { category: 'scheduled' } };
 

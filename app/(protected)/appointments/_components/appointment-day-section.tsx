@@ -55,6 +55,8 @@ type AppointmentDaySectionProps = {
   /** Omitted without `appointment:cancel`. */
   onCancel?: (appointment: Appointment) => void;
   canReschedule: boolean;
+  /** False for a Doctor, which hides Create Visit. */
+  showCreateVisit?: boolean;
 };
 
 export function AppointmentDaySection({
@@ -80,6 +82,7 @@ export function AppointmentDaySection({
   treatmentEditor,
   onCancel,
   canReschedule,
+  showCreateVisit,
 }: AppointmentDaySectionProps) {
   const Icon = kind === 'today' ? CiCalendar : CiCalendarDate;
 
@@ -122,6 +125,7 @@ export function AppointmentDaySection({
             treatmentEditor={treatmentEditor}
             onCancel={onCancel}
             canReschedule={canReschedule}
+            showCreateVisit={showCreateVisit}
           />
         ) : (
           <Card>
