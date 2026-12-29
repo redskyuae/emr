@@ -21,6 +21,7 @@ import { useLanguageOptionsQuery } from '@/app/queries/global-references/languag
 import { useNationalityOptionsQuery } from '@/app/queries/global-references/nationalities/useNationalities';
 import { useReligionOptionsQuery } from '@/app/queries/global-references/religions/useReligions';
 import { useStateOptionsQuery } from '@/app/queries/global-references/states/useStates';
+import { PhoneNumberInput } from '@/components/app/phone-number-input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { joinPhoneNumber, splitPhoneNumber } from '@/lib/phone-numbers';
 
 import { patientFormSchema, type PatientFormValues } from '../_utils/patient-form-schema';
 import {
@@ -50,7 +52,6 @@ import {
   PATIENT_TITLE_OPTIONS,
 } from '../_utils/patient-value-sets';
 import { IdentityDocumentsFieldArray } from './identity-documents-field-array';
-import { PhoneCountryCodePicker } from './phone-country-code-picker';
 
 const NONE = 'none';
 
@@ -502,7 +503,7 @@ type PhoneFieldProps = {
   required?: boolean;
 };
 
-/** Country code picker plus digits-only number; the number is validated per country. */
+/** Binds the shared phone input to the form's separate country and number values. */
 function PhoneField({ id, label, name, countryName, control, trigger, required }: PhoneFieldProps) {
   return (
     <Controller
@@ -514,34 +515,35 @@ function PhoneField({ id, label, name, countryName, control, trigger, required }
             {label}
             {required ? <RequiredMark /> : null}
           </FieldLabel>
-          <div className="flex gap-2">
-            <Controller
-              control={control}
-              name={countryName}
-              render={({ field: countryField }) => (
-                <PhoneCountryCodePicker
-                  value={countryField.value}
-                  onChange={(iso) => {
-                    countryField.onChange(iso);
-                    // The length rule depends on the country, so re-check what was typed.
-                    if (field.value) {
-                      void trigger(name);
-                    }
-                  }}
-                />
-              )}
-            />
-            <Input
-              id={id}
-              type="tel"
-              inputMode="numeric"
-              {...field}
-              value={field.value ?? ''}
-              onChange={(event) => field.onChange(event.target.value.replace(/\D/g, ''))}
-              aria-required={required}
-              aria-invalid={fieldState.invalid}
-            />
-          </div>
+          <Controller
+            control={control}
+            name={countryName}
+            render={({ field: countryField }) => (
+              <PhoneNumberInput
+                {...field}
+                id={id}
+                value={field.value ? joinPhoneNumber(countryField.value, field.value) : ''}
+                onChange={(phone) => {
+                  const next = splitPhoneNumber(phone);
+                  // An empty phone says nothing about the country, so it is left as it was.
+                  const countryChanged = phone !== '' && next.country !== countryField.value;
+
+                  if (countryChanged) {
+                    countryField.onChange(next.country);
+                  }
+
+                  field.onChange(next.number);
+
+                  // The number rule depends on the country, so re-check what was typed.
+                  if (countryChanged && field.value) {
+                    void trigger(name);
+                  }
+                }}
+                aria-required={required}
+                aria-invalid={fieldState.invalid}
+              />
+            )}
+          />
           {fieldState.error ? (
             <p className="text-destructive text-xs">{fieldState.error.message}</p>
           ) : null}
@@ -564,7 +566,7 @@ function ContactSection({ control, trigger }: PhoneSectionProps) {
         <CardDescription>How this Patient can be reached.</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <PhoneField
             id="patient-phone"
             label="Phone"
@@ -1022,7 +1024,7 @@ function NextOfKinSection({ control, trigger }: PhoneSectionProps) {
         <CardDescription>The person to reach on this Patient&apos;s behalf.</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Controller
             control={control}
             name="emergencyContactName"

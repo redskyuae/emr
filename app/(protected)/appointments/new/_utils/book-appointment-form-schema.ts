@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { UAE_MOBILE_PATTERN } from '@/lib/phone-numbers';
+import {
+  getPhoneCountry,
+  isMobilePhone,
+  splitPhoneNumber,
+  UAE_MOBILE_PATTERN,
+} from '@/lib/phone-numbers';
 
 import { PROCEDURE_SELECTION_MODE_VALUES } from './book-appointment-types';
 
@@ -27,9 +32,23 @@ const optionalTrimmedString = (maxLength: number, message: string) =>
 
 // 0501234567 or +971501234567, using the same UAE mobile rule as Patient
 // Registration; the API stores either as +971501234567.
-export const BOOKING_PHONE_PATTERN = new RegExp(
-  `^(?:0|\\+971)${UAE_MOBILE_PATTERN.source.slice(1)}`
-);
+const UAE_BOOKING_PHONE_PATTERN = new RegExp(`^(?:0|\\+971)${UAE_MOBILE_PATTERN.source.slice(1)}`);
+
+/** A booking needs a mobile number, checked against the selected country's own mobile numbers. */
+export function getBookingPhoneError(phone: string) {
+  if (!phone.startsWith('+') || phone.startsWith('+971')) {
+    return UAE_BOOKING_PHONE_PATTERN.test(phone)
+      ? null
+      : 'Enter a valid UAE mobile number, e.g. 0501234567 or +971501234567';
+  }
+
+  if (isMobilePhone(phone)) {
+    return null;
+  }
+
+  const { name, dialCode } = getPhoneCountry(splitPhoneNumber(phone).country)!;
+  return `Enter a valid mobile number for ${name} (+${dialCode})`;
+}
 
 export const bookAppointmentFormSchema = z
   .object({
@@ -124,12 +143,12 @@ export const bookAppointmentFormSchema = z
           path: ['phone'],
           message: 'Patient phone is required',
         });
-      } else if (!BOOKING_PHONE_PATTERN.test(data.phone)) {
-        context.addIssue({
-          code: 'custom',
-          path: ['phone'],
-          message: 'Enter a valid UAE mobile number, e.g. 0501234567 or +971501234567',
-        });
+      } else {
+        const phoneError = getBookingPhoneError(data.phone);
+
+        if (phoneError) {
+          context.addIssue({ code: 'custom', path: ['phone'], message: phoneError });
+        }
       }
     }
 

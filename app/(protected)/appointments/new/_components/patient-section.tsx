@@ -11,6 +11,7 @@ import { Controller, useFormState, type Control } from 'react-hook-form';
 
 import { BookingStatusBadge } from './booking-status-badge';
 import { PatientVisitHistory } from './patient-visit-history';
+import { PhoneNumberInput } from '@/components/app/phone-number-input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -263,15 +264,11 @@ export function PatientSection({
                         *
                       </span>
                     </FieldLabel>
-                    <Input
+                    <PhoneNumberInput
                       {...field}
                       id="provisional-patient-phone"
                       aria-required="true"
                       aria-invalid={Boolean(errors.phone)}
-                      autoComplete="tel"
-                      inputMode="tel"
-                      type="tel"
-                      placeholder="050 123 4567"
                     />
                     <FieldError errors={[errors.phone]} />
                   </Field>

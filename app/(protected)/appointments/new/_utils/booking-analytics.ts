@@ -4,7 +4,7 @@
 import type { BookingRejectionKind, BookingStep } from '@/lib/analytics/events/funnel-events';
 
 import {
-  BOOKING_PHONE_PATTERN,
+  getBookingPhoneError,
   type BookAppointmentFormValues,
 } from './book-appointment-form-schema';
 
@@ -60,7 +60,7 @@ function isPatientComplete(values: BookingProgressValues) {
   return (
     filled(values.firstName) &&
     filled(values.lastName) &&
-    BOOKING_PHONE_PATTERN.test(values.phone.replace(/\s+/g, ''))
+    getBookingPhoneError(values.phone.replace(/\s+/g, '')) === null
   );
 }
 

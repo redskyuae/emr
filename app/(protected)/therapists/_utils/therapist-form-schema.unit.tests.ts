@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { therapistFormSchema } from './therapist-form-schema';
+import {
+  buildCreateTherapistRequest,
+  buildUpdateTherapistRequest,
+  EMPTY_THERAPIST_FORM_VALUES,
+} from './therapist-form-values';
 
 const validTherapistForm = {
   name: 'Anjali Nair',
@@ -52,5 +57,31 @@ describe('therapistFormSchema', () => {
     const result = therapistFormSchema.safeParse({ ...validTherapistForm, dateOfBirth: '' });
 
     expect(result.success).toBe(true);
+  });
+
+  it('should check the phone against its country and leave an unchanged saved one alone', () => {
+    const errorsOf = (phone: string, savedPhone?: string) =>
+      therapistFormSchema
+        .safeParse({ ...validTherapistForm, phone, savedPhone })
+        .error?.issues.map(({ path, message }) => ({ path, message })) ?? [];
+
+    expect(errorsOf('')).toEqual([]);
+    expect(errorsOf('+919876543210')).toEqual([]);
+    expect(errorsOf('+9198765', '9876543210')).toEqual([
+      { path: ['phone'], message: 'Phone must be 10 digits for India (+91).' },
+    ]);
+    expect(errorsOf('9876543210', '9876543210')).toEqual([]);
+  });
+
+  it('should not send the saved phone to the API', () => {
+    const values = { ...EMPTY_THERAPIST_FORM_VALUES, phone: '+919876543210', savedPhone: '98765' };
+
+    for (const request of [
+      buildCreateTherapistRequest(values),
+      buildUpdateTherapistRequest(values),
+    ]) {
+      expect(request).toMatchObject({ phone: '+919876543210' });
+      expect(request).not.toHaveProperty('savedPhone');
+    }
   });
 });

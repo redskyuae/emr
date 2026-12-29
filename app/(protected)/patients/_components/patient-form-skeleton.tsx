@@ -81,7 +81,7 @@ export function PatientFormSkeleton() {
           <CardTitle>Contact</CardTitle>
           <Skeleton className="h-4 w-52 max-w-full" />
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
+        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <FieldsSkeleton count={3} />
         </CardContent>
       </Card>
@@ -106,7 +106,7 @@ export function PatientFormSkeleton() {
           <CardTitle>Next of Kin</CardTitle>
           <Skeleton className="h-4 w-64 max-w-full" />
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <FieldsSkeleton count={4} />
         </CardContent>
       </Card>
