@@ -17,8 +17,8 @@ import { InputGroup, InputGroupInput } from '@/components/ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   getPhoneCountry,
+  hasUnsupportedCountryCode,
   joinPhoneNumber,
-  normalisePhone,
   PHONE_COUNTRIES,
   splitPhoneNumber,
 } from '@/lib/phone-numbers';
@@ -71,7 +71,10 @@ export function PhoneNumberInput({
   const [open, setOpen] = useState(false);
   // An empty phone holds no calling code, so the picked country is kept here.
   const [emptyCountry, setEmptyCountry] = useState(saved.country);
-  const country = value ? saved.country : emptyCountry;
+  // Shown exactly as entered, without a calling code of ours in front of it.
+  const unsupported = hasUnsupportedCountryCode(value);
+  const country = value && !unsupported ? saved.country : emptyCountry;
+  const number = value && !unsupported ? saved.number : '';
   const { name, dialCode } = getPhoneCountry(country)!;
 
   function changePhone(iso: string, digits: string) {
@@ -82,20 +85,25 @@ export function PhoneNumberInput({
   }
 
   function changeText(text: string) {
-    const compact = text.replace(/[\s().-]/g, '');
+    const compact = text.replace(/[^\d+]/g, '');
 
-    // A pasted or autofilled full number brings its own country code.
-    if (/^(\+|00)/.test(compact)) {
-      const result = normalisePhone(compact);
-
-      if (result.success) {
-        const pasted = splitPhoneNumber(result.phone);
-        changePhone(pasted.country, pasted.number);
-        return;
-      }
+    if (!/^(\+|00)/.test(compact)) {
+      changePhone(country, compact.replace(/\D/g, ''));
+      return;
     }
 
-    changePhone(country, text.replace(/\D/g, ''));
+    // A full number brings its own country code, valid or not. Reading its
+    // digits under the selected country could make a different, valid number.
+    const phone = `+${compact.replace(/^00/, '').replace(/\D/g, '')}`;
+
+    if (hasUnsupportedCountryCode(phone)) {
+      setEmptyCountry(country);
+      onChange(phone);
+      return;
+    }
+
+    const entered = splitPhoneNumber(phone);
+    changePhone(entered.country, entered.number);
   }
 
   return (
@@ -127,7 +135,7 @@ export function PhoneNumberInput({
                   value={`${option.name} ${option.iso} +${option.dialCode}`}
                   data-checked={option.iso === country}
                   onSelect={() => {
-                    changePhone(option.iso, value ? saved.number : '');
+                    changePhone(option.iso, number);
                     setOpen(false);
                   }}
                 >
@@ -142,16 +150,18 @@ export function PhoneNumberInput({
           </Command>
         </PopoverContent>
       </Popover>
-      <label htmlFor={id} className="cursor-text pl-3 text-base tabular-nums md:text-sm">
-        +{dialCode}
-      </label>
+      {unsupported ? null : (
+        <label htmlFor={id} className="cursor-text pl-3 text-base tabular-nums md:text-sm">
+          +{dialCode}
+        </label>
+      )}
       <InputGroupInput
         autoComplete="tel"
         {...props}
         id={id}
         type="tel"
         disabled={disabled}
-        value={value ? saved.number : ''}
+        value={unsupported ? value : number}
         onChange={(event) => changeText(event.target.value)}
         className="pl-1.5 tabular-nums"
       />

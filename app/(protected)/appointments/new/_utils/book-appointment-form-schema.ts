@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   getPhoneCountry,
+  hasUnsupportedCountryCode,
   isMobilePhone,
   splitPhoneNumber,
   UAE_MOBILE_PATTERN,
@@ -40,6 +41,10 @@ export function getBookingPhoneError(phone: string) {
     return UAE_BOOKING_PHONE_PATTERN.test(phone)
       ? null
       : 'Enter a valid UAE mobile number, e.g. 0501234567 or +971501234567';
+  }
+
+  if (hasUnsupportedCountryCode(phone)) {
+    return 'Patient phone must start with a supported country code';
   }
 
   if (isMobilePhone(phone)) {

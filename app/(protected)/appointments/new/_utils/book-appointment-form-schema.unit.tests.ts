@@ -314,6 +314,12 @@ describe('Provisional Patient phone validation', () => {
     expect(errorsOf(parsePhone(phone))).toContain(`Enter a valid mobile number for ${country}`);
   });
 
+  it('should reject an unsupported country code without naming another country', () => {
+    expect(errorsOf(parsePhone('+35242345'))).toContain(
+      'Patient phone must start with a supported country code'
+    );
+  });
+
   it.each(['', '   '])('should require a phone number when the value is "%s"', (phone) => {
     const result = parsePhone(phone);
 

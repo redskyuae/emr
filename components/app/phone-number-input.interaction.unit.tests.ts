@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { createElement, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { getPhoneError } from '@/lib/phone-numbers';
+
 import { PhoneNumberInput } from './phone-number-input';
 
 function renderInput(initial = '') {
@@ -126,6 +128,76 @@ describe('PhoneNumberInput', () => {
 
     await user.click(input);
     await user.paste('+91 98765-43210');
+
+    expect(input.value).toBe('9876543210');
+    expect(onChange).toHaveBeenLastCalledWith('+919876543210');
+  });
+
+  it.each([
+    ['an incomplete number', '+52 1234567', '1234567', '+521234567', 'Mexico +52'],
+    ['an incomplete number with 00', '0052 1234567', '1234567', '+521234567', 'Mexico +52'],
+    ['a number after a hidden mark', '\u202a+52 1234567', '1234567', '+521234567', 'Mexico +52'],
+    ['an invalid number', '+1 111 111 1111', '1111111111', '+11111111111', 'Canada +1'],
+    ['a number that is too long', '+91 98765432101', '98765432101', '+9198765432101', 'India +91'],
+  ])(
+    'should keep the country of %s pasted while UAE is selected',
+    async (_case, pasted, number, phone, country) => {
+      const { user, input, picker, onChange } = renderInput();
+
+      await user.click(input);
+      await user.paste(pasted);
+
+      expect(input.value).toBe(number);
+      expect(onChange).toHaveBeenLastCalledWith(phone);
+      expect(picker().getAttribute('aria-label')).toContain(country);
+      expect(getPhoneError(phone)).not.toBeNull();
+    }
+  );
+
+  it('should replace a number of one country with a pasted number of another', async () => {
+    const { user, input, picker, onChange } = renderInput('+919876543210');
+
+    await user.tripleClick(input);
+    await user.paste('+966 51 234 5678');
+
+    expect(input.value).toBe('512345678');
+    expect(onChange).toHaveBeenLastCalledWith('+966512345678');
+    expect(picker().getAttribute('aria-label')).toContain('Saudi Arabia +966');
+  });
+
+  it('should read the country code when an international number is typed', async () => {
+    const { user, input, onChange } = renderInput();
+
+    await user.type(input, '+521234567');
+
+    expect(input.value).toBe('1234567');
+    expect(onChange).toHaveBeenLastCalledWith('+521234567');
+  });
+
+  it('should keep a number with an unsupported country code as entered', async () => {
+    const { user, input, picker, onChange } = renderInput();
+
+    await user.click(input);
+    // Read as a UAE number, 35242345 would be a valid landline.
+    await user.paste('+352 42345');
+
+    expect(input.value).toBe('+35242345');
+    expect(screen.queryByText('+971')).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith('+35242345');
+    expect(getPhoneError('+35242345')).toBe('Phone must start with a supported country code.');
+
+    // Picking a country starts again rather than moving the digits under it.
+    await user.click(picker());
+    await user.click(screen.getByRole('option', { name: /^United Arab Emirates/ }));
+
+    expect(onChange).toHaveBeenLastCalledWith('');
+  });
+
+  it('should read a pasted local number under the selected country', async () => {
+    const { user, input, onChange } = renderInput('+919123456780');
+
+    await user.tripleClick(input);
+    await user.paste('098765 43210');
 
     expect(input.value).toBe('9876543210');
     expect(onChange).toHaveBeenLastCalledWith('+919876543210');

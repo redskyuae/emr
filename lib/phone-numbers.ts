@@ -216,6 +216,10 @@ export function getPhoneNumberError(iso: string, number: string, label = 'Phone'
     return 'Select a country code.';
   }
 
+  if (hasUnsupportedCountryCode(number)) {
+    return `${label} must start with a supported country code.`;
+  }
+
   const violation = getPhoneRuleViolation(country, number);
   return violation ? `${label} ${violation}.` : null;
 }
@@ -262,6 +266,11 @@ function parsePhone(stored: string) {
 export function splitPhoneNumber(stored: string) {
   const { country, number } = parsePhone(stored);
   return { country: country.iso, number };
+}
+
+/** True for a `+`/`00` phone whose calling code is not in PHONE_COUNTRIES, or not complete yet. */
+export function hasUnsupportedCountryCode(phone: string) {
+  return !parsePhone(phone).codeMatched;
 }
 
 type NormalisedPhone = { success: true; phone: string } | { success: false; rule: string };

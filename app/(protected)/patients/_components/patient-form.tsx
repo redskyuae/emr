@@ -36,7 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { joinPhoneNumber, splitPhoneNumber } from '@/lib/phone-numbers';
+import { hasUnsupportedCountryCode, joinPhoneNumber, splitPhoneNumber } from '@/lib/phone-numbers';
 
 import { patientFormSchema, type PatientFormValues } from '../_utils/patient-form-schema';
 import {
@@ -522,8 +522,18 @@ function PhoneField({ id, label, name, countryName, control, trigger, required }
               <PhoneNumberInput
                 {...field}
                 id={id}
-                value={field.value ? joinPhoneNumber(countryField.value, field.value) : ''}
+                value={
+                  !field.value || hasUnsupportedCountryCode(field.value)
+                    ? (field.value ?? '')
+                    : joinPhoneNumber(countryField.value, field.value)
+                }
                 onChange={(phone) => {
+                  // Has no country to split off, so it is kept whole and fails validation.
+                  if (hasUnsupportedCountryCode(phone)) {
+                    field.onChange(phone);
+                    return;
+                  }
+
                   const next = splitPhoneNumber(phone);
                   // An empty phone says nothing about the country, so it is left as it was.
                   const countryChanged = phone !== '' && next.country !== countryField.value;

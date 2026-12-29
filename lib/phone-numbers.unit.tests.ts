@@ -103,6 +103,14 @@ describe('Phone countries', () => {
     expect(getPhoneNumberError('IN', '98765-4321')).toBe('Phone must contain only digits.');
   });
 
+  it('should reject a number that brings an unsupported country code', () => {
+    for (const phone of ['+35242345', '+']) {
+      expect(getPhoneNumberError('AE', phone, 'Alternate phone')).toBe(
+        'Alternate phone must start with a supported country code.'
+      );
+    }
+  });
+
   it('should name the field being validated in the message', () => {
     expect(getPhoneNumberError('IN', '12345', 'Next of Kin Phone')).toBe(
       'Next of Kin Phone must be 10 digits for India (+91).'
