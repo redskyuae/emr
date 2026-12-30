@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
 
@@ -10,6 +10,7 @@ import { getApiErrorMessage, getApiErrors } from '@/app/queries/api-error';
 import { useCreateTherapist } from '@/app/queries/therapists/useCreateTherapist';
 import { useUpdateTherapist } from '@/app/queries/therapists/useUpdateTherapist';
 import { useTherapistSkillsQuery } from '@/app/queries/therapist-skills/useTherapistSkills';
+import { PhoneNumberInput } from '@/components/app/phone-number-input';
 import { Button } from '@/components/ui/button';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -126,7 +127,19 @@ export function TherapistFormSheet({ open, therapist, onClose }: Props) {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="therapist-phone">Phone</FieldLabel>
-                <Input id="therapist-phone" {...form.register('phone')} />
+                <Controller
+                  control={form.control}
+                  name="phone"
+                  render={({ field, fieldState }) => (
+                    <PhoneNumberInput
+                      {...field}
+                      id="therapist-phone"
+                      value={field.value ?? ''}
+                      aria-invalid={fieldState.invalid}
+                    />
+                  )}
+                />
+                <FieldError errors={[form.formState.errors.phone]} />
               </Field>
               <Field>
                 <FieldLabel htmlFor="therapist-staff-code">Staff code</FieldLabel>

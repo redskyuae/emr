@@ -1,5 +1,7 @@
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
+
 // One phone format for every write and every compare: `+<country code><number>`.
-// Shared by the Patient form, the Patient and Appointment APIs, the booking
+// Shared by every phone field, the Patient and Appointment APIs, the booking
 // duplicate check and Patient search, so all of them agree on what a number is.
 
 // Country calling codes with the length of the national number (without the
@@ -11,12 +13,12 @@ type PhoneCountry = {
   dialCode: string;
   minLength: number;
   maxLength: number;
-  // Stricter numbering rule where the plain length check is not enough. The
-  // rule text follows the field name, e.g. "Phone must be …".
+  // Our own numbering rule, used instead of the length and numbering plan
+  // checks. The rule text follows the field name, e.g. "Phone must be …".
   pattern?: RegExp;
   patternRule?: string;
-  // Italian numbers keep their leading 0 after the country code; everywhere
-  // else a leading 0 is the domestic trunk prefix and is dropped.
+  // Italian and Ivorian numbers keep their leading 0 after the country code;
+  // everywhere else a leading 0 is the domestic trunk prefix and is dropped.
   keepsLeadingZero?: boolean;
 };
 
@@ -28,7 +30,7 @@ export const UAE_MOBILE_PATTERN = /^5[0234568]\d{7}$/;
 export const PHONE_COUNTRIES: PhoneCountry[] = [
   { iso: 'AF', name: 'Afghanistan', dialCode: '93', minLength: 9, maxLength: 9 },
   { iso: 'DZ', name: 'Algeria', dialCode: '213', minLength: 8, maxLength: 9 },
-  { iso: 'AR', name: 'Argentina', dialCode: '54', minLength: 10, maxLength: 10 },
+  { iso: 'AR', name: 'Argentina', dialCode: '54', minLength: 10, maxLength: 11 },
   { iso: 'AM', name: 'Armenia', dialCode: '374', minLength: 8, maxLength: 8 },
   { iso: 'AU', name: 'Australia', dialCode: '61', minLength: 9, maxLength: 9 },
   { iso: 'AT', name: 'Austria', dialCode: '43', minLength: 7, maxLength: 13 },
@@ -47,7 +49,14 @@ export const PHONE_COUNTRIES: PhoneCountry[] = [
   { iso: 'CN', name: 'China', dialCode: '86', minLength: 10, maxLength: 11 },
   { iso: 'CO', name: 'Colombia', dialCode: '57', minLength: 10, maxLength: 10 },
   { iso: 'KM', name: 'Comoros', dialCode: '269', minLength: 7, maxLength: 7 },
-  { iso: 'CI', name: "Côte d'Ivoire", dialCode: '225', minLength: 10, maxLength: 10 },
+  {
+    iso: 'CI',
+    name: "Côte d'Ivoire",
+    dialCode: '225',
+    minLength: 10,
+    maxLength: 10,
+    keepsLeadingZero: true,
+  },
   { iso: 'HR', name: 'Croatia', dialCode: '385', minLength: 8, maxLength: 9 },
   { iso: 'CY', name: 'Cyprus', dialCode: '357', minLength: 8, maxLength: 8 },
   { iso: 'CZ', name: 'Czechia', dialCode: '420', minLength: 9, maxLength: 9 },
@@ -185,12 +194,18 @@ function getPhoneRuleViolation(country: PhoneCountry, number: string) {
   const { minLength, maxLength, name, dialCode } = country;
   const { length } = nationalNumber;
 
-  if (length >= minLength && length <= maxLength) {
-    return null;
+  if (length < minLength || length > maxLength) {
+    const digits = minLength === maxLength ? `${minLength}` : `${minLength} to ${maxLength}`;
+    return `must be ${digits} digits for ${name} (+${dialCode})`;
   }
 
-  const digits = minLength === maxLength ? `${minLength}` : `${minLength} to ${maxLength}`;
-  return `must be ${digits} digits for ${name} (+${dialCode})`;
+  const parsed = parsePhoneNumberFromString(`+${dialCode}${nationalNumber}`);
+
+  // The parser drops extra prefixes such as a second 0, which would be saved as
+  // typed, so the number it read must be the number it was given.
+  return parsed?.isValid() && parsed.nationalNumber === nationalNumber
+    ? null
+    : `is not a valid number for ${name} (+${dialCode})`;
 }
 
 /** Form message for a national number, or null when it is valid. */
@@ -199,6 +214,10 @@ export function getPhoneNumberError(iso: string, number: string, label = 'Phone'
 
   if (!country) {
     return 'Select a country code.';
+  }
+
+  if (hasUnsupportedCountryCode(number)) {
+    return `${label} must start with a supported country code.`;
   }
 
   const violation = getPhoneRuleViolation(country, number);
@@ -249,6 +268,11 @@ export function splitPhoneNumber(stored: string) {
   return { country: country.iso, number };
 }
 
+/** True for a `+`/`00` phone whose calling code is not in PHONE_COUNTRIES, or not complete yet. */
+export function hasUnsupportedCountryCode(phone: string) {
+  return !parsePhone(phone).codeMatched;
+}
+
 type NormalisedPhone = { success: true; phone: string } | { success: false; rule: string };
 
 /**
@@ -272,6 +296,32 @@ export function normalisePhone(raw: string): NormalisedPhone {
   return violation
     ? { success: false, rule: violation }
     : { success: true, phone: `+${country.dialCode}${number}` };
+}
+
+/**
+ * Form message for an optional phone held as one string, or null when it is
+ * fine. An unchanged saved phone is left alone, so one that predates the rules
+ * never blocks an unrelated edit.
+ */
+export function getPhoneError(phone: string, savedPhone = '') {
+  if (phone === '' || phone === savedPhone.trim()) {
+    return null;
+  }
+
+  const result = normalisePhone(phone);
+  return result.success ? null : `Phone ${result.rule}.`;
+}
+
+/** True for a valid number its country uses for mobiles, or for mobiles and landlines alike. */
+export function isMobilePhone(phone: string) {
+  const result = normalisePhone(phone);
+
+  if (!result.success) {
+    return false;
+  }
+
+  const type = parsePhoneNumberFromString(result.phone)?.getType();
+  return type === 'MOBILE' || type === 'FIXED_LINE_OR_MOBILE';
 }
 
 /**

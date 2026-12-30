@@ -16,6 +16,7 @@ import { useRemoveStaffRole } from '@/app/queries/identity-access/useRemoveStaff
 import { useStaffByIdQuery } from '@/app/queries/identity-access/useStaff';
 import { useStaffRolesQuery } from '@/app/queries/identity-access/useStaffRoles';
 import { useUpdateStaff } from '@/app/queries/identity-access/useUpdateStaff';
+import { PhoneNumberInput } from '@/components/app/phone-number-input';
 import { SkeletonCrossfade } from '@/components/app/skeleton-crossfade';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -71,6 +72,7 @@ const CREATE_DEFAULTS: StaffCreateFormValues = {
 const EDIT_DEFAULTS: StaffEditFormValues = {
   name: '',
   phone: '',
+  savedPhone: '',
   staffCode: '',
   designation: '',
   gender: '',
@@ -170,24 +172,26 @@ function ProfileFields({
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Controller
-          control={control}
-          name="phone"
-          render={({ field }) => (
-            <Field>
-              <FieldLabel htmlFor="staff-phone">Phone</FieldLabel>
-              <Input
-                id="staff-phone"
-                type="tel"
-                autoComplete="tel"
-                {...field}
-                disabled={disabled}
-              />
-            </Field>
-          )}
-        />
+      <Controller
+        control={control}
+        name="phone"
+        render={({ field, fieldState }) => (
+          <Field>
+            <FieldLabel htmlFor="staff-phone">Phone</FieldLabel>
+            <PhoneNumberInput
+              {...field}
+              id="staff-phone"
+              disabled={disabled}
+              aria-invalid={fieldState.invalid}
+            />
+            {fieldState.error ? (
+              <p className="text-destructive text-xs">{fieldState.error.message}</p>
+            ) : null}
+          </Field>
+        )}
+      />
 
+      <div className="grid gap-4 sm:grid-cols-2">
         <Controller
           control={control}
           name="gender"
@@ -566,6 +570,7 @@ function EditUserForm({
     form.reset({
       name: staff.name,
       phone: staff.phone ?? '',
+      savedPhone: staff.phone ?? '',
       staffCode: staff.staffCode ?? '',
       designation: staff.designation ?? '',
       gender: staff.gender ?? '',
@@ -696,8 +701,8 @@ function EditUserFormSkeleton() {
           <FieldSkeleton label="w-20" />
           <FieldSkeleton label="w-24" />
         </div>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <FieldSkeleton label="w-14" />
+        <FieldSkeleton label="w-14" />
+        <div className="grid gap-4 sm:grid-cols-2">
           <FieldSkeleton label="w-16" />
           <FieldSkeleton label="w-24" />
         </div>

@@ -299,6 +299,27 @@ describe('Provisional Patient phone validation', () => {
       );
   });
 
+  it.each(['+919876543210', '+966512345678', '+12025550123'])(
+    'should accept the mobile number %s of another country',
+    (phone) => {
+      expect(parsePhone(phone).success).toBe(true);
+    }
+  );
+
+  it.each([
+    ['too short', '+91987654321', 'India (+91)'],
+    ['a landline', '+912212345678', 'India (+91)'],
+    ['a UAE number', '+966501234', 'Saudi Arabia (+966)'],
+  ])('should reject a number that is %s for its country', (_reason, phone, country) => {
+    expect(errorsOf(parsePhone(phone))).toContain(`Enter a valid mobile number for ${country}`);
+  });
+
+  it('should reject an unsupported country code without naming another country', () => {
+    expect(errorsOf(parsePhone('+35242345'))).toContain(
+      'Patient phone must start with a supported country code'
+    );
+  });
+
   it.each(['', '   '])('should require a phone number when the value is "%s"', (phone) => {
     const result = parsePhone(phone);
 

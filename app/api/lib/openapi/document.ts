@@ -52,7 +52,7 @@ const patientPhoneRequestSchema = (required: boolean) => ({
   maxLength: 20,
   pattern: '^\\+?\\d+$',
   description:
-    'Accepts +<country code><number>, 00<country code><number>, or a UAE number without a code (0501234567); a leading trunk 0 is dropped. Stored as +<country code><number>, e.g. +971501234567. The number must pass its country rule: UAE is a 9-digit mobile starting with 5 (50, 52, 53, 54, 55, 56, 58) or an 8-digit landline; other countries are checked by length, e.g. India is 10 digits. On Patient update, a value equal to the saved phone is accepted unchanged even if it predates these rules.',
+    'Accepts +<country code><number>, 00<country code><number>, or a UAE number without a code (0501234567); a leading trunk 0 is dropped. Stored as +<country code><number>, e.g. +971501234567. The number must pass its country rule: UAE is a 9-digit mobile starting with 5 (50, 52, 53, 54, 55, 56, 58) or an 8-digit landline; other countries are checked by length and against their numbering plan, e.g. India is 10 digits. On Patient update, a value equal to the saved phone is accepted unchanged even if it predates these rules.',
   examples: ['+971501234567', '0501234567', '+919876543210'],
 });
 
@@ -3432,6 +3432,13 @@ const patientValidationFailed = {
           value: {
             message: 'Validation failed',
             errors: ['Patient phone must be 10 digits for India (+91)'],
+          },
+        },
+        invalidPhoneForCountry: {
+          summary: 'Phone has the right length but is not a number its country uses',
+          value: {
+            message: 'Validation failed',
+            errors: ['Patient phone is not a valid number for United States / Canada (+1)'],
           },
         },
         unsupportedPhoneCountryCode: {

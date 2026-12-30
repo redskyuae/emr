@@ -1,6 +1,9 @@
+import examples from 'libphonenumber-js/examples.mobile.json';
+import { getExampleNumber, type CountryCode } from 'libphonenumber-js/max';
 import { describe, expect, it } from 'vitest';
 
 import {
+  isMobilePhone,
   getPhoneMatchKeys,
   getPhoneNumberError,
   getPhoneSearch,
@@ -60,6 +63,35 @@ describe('Phone countries', () => {
     );
   });
 
+  it('should reject a number of the right length that its country does not use', () => {
+    expect(getPhoneNumberError('US', '2025550123')).toBeNull();
+    expect(getPhoneNumberError('US', '1111111111')).toBe(
+      'Phone is not a valid number for United States / Canada (+1).'
+    );
+    expect(normalisePhone('+11111111111')).toEqual({
+      success: false,
+      rule: 'is not a valid number for United States / Canada (+1)',
+    });
+  });
+
+  it('should accept an example mobile number of every country and keep it unchanged', () => {
+    for (const { iso, dialCode } of PHONE_COUNTRIES) {
+      const number = String(getExampleNumber(iso as CountryCode, examples)!.nationalNumber);
+      const phone = `+${dialCode}${number}`;
+
+      expect(getPhoneNumberError(iso, number)).toBeNull();
+      expect(isMobilePhone(phone)).toBe(true);
+      expect(joinPhoneNumber(iso, number)).toBe(phone);
+      expect(splitPhoneNumber(phone)).toEqual({ country: iso, number });
+    }
+  });
+
+  it('should tell a mobile number from a landline or an invalid number', () => {
+    expect(isMobilePhone('+971501234567')).toBe(true);
+    expect(isMobilePhone('+97142345678')).toBe(false);
+    expect(isMobilePhone('+9715012')).toBe(false);
+  });
+
   it('should describe a length range for countries with variable lengths', () => {
     expect(getPhoneNumberError('LB', '1234567')).toBeNull();
     expect(getPhoneNumberError('LB', '123456')).toBe(
@@ -69,6 +101,14 @@ describe('Phone countries', () => {
 
   it('should reject non-digit characters', () => {
     expect(getPhoneNumberError('IN', '98765-4321')).toBe('Phone must contain only digits.');
+  });
+
+  it('should reject a number that brings an unsupported country code', () => {
+    for (const phone of ['+35242345', '+']) {
+      expect(getPhoneNumberError('AE', phone, 'Alternate phone')).toBe(
+        'Alternate phone must start with a supported country code.'
+      );
+    }
   });
 
   it('should name the field being validated in the message', () => {

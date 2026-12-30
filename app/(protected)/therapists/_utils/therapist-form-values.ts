@@ -22,6 +22,7 @@ export function therapistToFormValues(therapist: Therapist): TherapistFormValues
     email: therapist.email,
     password: '',
     phone: therapist.phone ?? '',
+    savedPhone: therapist.phone ?? '',
     staffCode: therapist.staffCode ?? '',
     designation: therapist.designation ?? '',
     gender: therapist.gender ?? undefined,
@@ -33,14 +34,16 @@ export function therapistToFormValues(therapist: Therapist): TherapistFormValues
 }
 
 export function buildCreateTherapistRequest(values: TherapistFormValues): SaveTherapistRequest {
+  const { savedPhone: _savedPhone, ...request } = values;
+
   return {
-    ...values,
+    ...request,
     password: values.password ?? '',
     therapistSkillIds: values.therapistSkillIds,
   };
 }
 
 export function buildUpdateTherapistRequest(values: TherapistFormValues) {
-  const { email: _email, password: _password, ...request } = values;
+  const { email: _email, password: _password, savedPhone: _savedPhone, ...request } = values;
   return request;
 }
