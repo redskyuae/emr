@@ -89,7 +89,6 @@ export function AppointmentsPageImpl() {
   const [debouncedSearch] = useDebouncedValue(searchTerm, { wait: 300 });
 
   const { data: currentUser } = useCurrentUserQuery();
-  const canCreate = currentUser?.permissions.includes('appointment:create') ?? false;
   const canCancel = currentUser?.permissions.includes('appointment:cancel') ?? false;
   const canReschedule = currentUser?.permissions.includes('appointment:reschedule') ?? false;
   const canExport = currentUser?.permissions.includes('appointment:export') ?? false;
@@ -122,6 +121,8 @@ export function AppointmentsPageImpl() {
   // for them; the lists wait for the Current User rather than showing the wrong filter first.
   const { data: doctorScope } = useDoctorScope();
   const isDoctor = !isAdmin && (doctorScope?.isDoctor ?? false);
+  // Booking and checking in are not offered to a Doctor on this page.
+  const canCreate = !isDoctor && (currentUser?.permissions.includes('appointment:create') ?? false);
   const ownDoctorId =
     !isAdmin && doctorScope?.isDoctor ? (doctorScope.doctorId ?? undefined) : undefined;
   const isUnlinkedDoctor = isDoctor && ownDoctorId === undefined;
@@ -419,6 +420,7 @@ export function AppointmentsPageImpl() {
               treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
+              showCreateVisit={!isDoctor}
             />
           )}
         </TabsContent>
@@ -483,6 +485,7 @@ export function AppointmentsPageImpl() {
               treatmentEditor={treatmentEditor}
               onCancel={openCancel}
               canReschedule={canReschedule}
+              showCreateVisit={!isDoctor}
             />
           )}
         </TabsContent>

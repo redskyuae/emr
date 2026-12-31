@@ -76,6 +76,18 @@ describe('Appointment list Create Visit action', () => {
       '/visits/new?appointmentId=42'
     );
   });
+
+  it('should hide only Create Visit when it is not shown', async () => {
+    await openActions({ showCreateVisit: false, onEdit: () => {} });
+
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'View Details',
+      'Edit Appointment',
+      'Reschedule',
+      'Cancel Appointment',
+      'Open Patient',
+    ]);
+  });
 });
 
 describe('Appointment list permission-gated actions', () => {

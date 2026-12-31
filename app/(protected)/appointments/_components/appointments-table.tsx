@@ -78,6 +78,7 @@ export function AppointmentsTable({
   onSetTreatment,
   treatmentEditor,
   canReschedule,
+  showCreateVisit = true,
   label = 'Appointments',
 }: {
   appointments: Appointment[];
@@ -101,6 +102,8 @@ export function AppointmentsTable({
   onCancel?: (appointment: Appointment) => void;
   /** The user holds `appointment:reschedule`; without it Reschedule is hidden. */
   canReschedule: boolean;
+  /** False for a Doctor, which hides Create Visit. */
+  showCreateVisit?: boolean;
   label?: string;
 }) {
   return (
@@ -253,12 +256,14 @@ export function AppointmentsTable({
                             Open Patient
                           </Link>
                         </DropdownMenuItem>
-                        <DropdownMenuItem asChild>
-                          <Link href={`/visits/new?appointmentId=${appointment.id}`}>
-                            <PiPlusLight className="size-4" />
-                            Create Visit
-                          </Link>
-                        </DropdownMenuItem>
+                        {showCreateVisit ? (
+                          <DropdownMenuItem asChild>
+                            <Link href={`/visits/new?appointmentId=${appointment.id}`}>
+                              <PiPlusLight className="size-4" />
+                              Create Visit
+                            </Link>
+                          </DropdownMenuItem>
+                        ) : null}
                         {onDelete ? (
                           <DropdownMenuItem
                             disabled={!canDeleteAppointment(appointment.appointmentStatus.category)}
