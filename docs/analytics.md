@@ -7,7 +7,7 @@ not an audit trail. The decisions behind it are in
 
 ## The rules
 
-Analytics is an **allow-list**. Allowed content is fixed system categories (Booking Path, Visit
+Analytics is an **allow-list**. Allowed content is fixed system categories (Booking Path,  Visit
 Status, Payment Method), Master codes that classify workflow (AppointmentMode, VisitType,
 AppointmentReason, AppointmentCancelledReason, Admit Source, AdmissionType, Clinical Note type,
 Work Order type and priority), yes/no flags, counts and whole-number durations.
