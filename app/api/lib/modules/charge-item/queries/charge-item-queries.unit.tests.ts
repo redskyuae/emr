@@ -19,11 +19,10 @@ const chargeItem = {
   category: 'CONSULTATION' as const,
   unitPrice: 500,
   isActive: true,
-  cashPrice: null,
-  insuranceContractPrice: null,
   freeFollowUpEligible: false,
   effectiveDate: null,
   visitChargeKind: null,
+  treatments: [],
   description: null,
   createdOn: new Date(),
   modifiedOn: new Date(),
@@ -89,6 +88,8 @@ describe('ChargeItem queries', () => {
         query: 'cons',
         category: 'CONSULTATION',
         isActive: true,
+        forVisit: true,
+        treatmentId: '12',
       });
 
       expect(repo.getChargeItems).toHaveBeenCalledWith({
@@ -98,6 +99,8 @@ describe('ChargeItem queries', () => {
         limit: 5,
         query: 'cons',
         isActive: true,
+        forVisit: true,
+        treatmentId: 12,
       });
     });
 

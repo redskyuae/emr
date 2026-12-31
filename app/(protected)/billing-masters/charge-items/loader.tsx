@@ -10,7 +10,8 @@ export default function ChargeItemsPageLoader() {
           <Skeleton className="h-10 w-full lg:max-w-sm" />
           <Skeleton className="h-10 w-full lg:w-48" />
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end lg:ml-auto">
-            <Skeleton className="h-9 w-40" />
+            <Skeleton className="h-10 w-32" />
+            <Skeleton className="h-10 w-44" />
           </div>
         </CardContent>
       </Card>

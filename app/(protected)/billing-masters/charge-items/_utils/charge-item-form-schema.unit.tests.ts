@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { chargeItemFormSchema } from './charge-item-form-schema';
+import { chargeItemFormSchema, treatmentIdsToSave } from './charge-item-form-schema';
 
 const base = {
   name: 'General Consultation',
@@ -8,8 +8,7 @@ const base = {
   codeType: 'LOCAL' as const,
   category: 'CONSULTATION' as const,
   unitPrice: '500',
-  cashPrice: '',
-  insuranceContractPrice: '',
+  treatments: [],
   effectiveDate: '',
   freeFollowUpEligible: false,
   visitChargeKind: '' as const,
@@ -77,5 +76,38 @@ describe('chargeItemFormSchema code type', () => {
 
     expect(errors).toContain('Code is required.');
     expect(errors).not.toContain(CPT_MESSAGE);
+  });
+});
+
+describe('chargeItemFormSchema name', () => {
+  it('should accept the + and . that Treatment names use', () => {
+    const name = 'Abhyanga + Swedana 1.5 hr';
+
+    expect(chargeItemFormSchema.parse({ ...base, name }).name).toBe(name);
+    expect(chargeItemFormSchema.safeParse({ ...base, name: 'Oil * massage' }).success).toBe(false);
+  });
+});
+
+describe('treatmentIdsToSave', () => {
+  const oil = { id: 4, name: 'Oil', code: 'OIL' };
+  const steam = { id: 5, name: 'Steam', code: 'STM' };
+
+  it('should leave out links that did not change', () => {
+    const values = { category: 'PROCEDURE' as const, treatments: [steam, oil] };
+
+    expect(treatmentIdsToSave(values, [oil, steam])).toBeUndefined();
+  });
+
+  it('should send the whole list when a link was added, swapped or cleared', () => {
+    const save = (treatments: Array<typeof oil>) =>
+      treatmentIdsToSave({ category: 'PROCEDURE', treatments }, [oil]);
+
+    expect(save([oil, steam])).toEqual([4, 5]);
+    expect(save([steam])).toEqual([5]);
+    expect(save([])).toEqual([]);
+  });
+
+  it('should clear the links when the item is no longer a Procedure', () => {
+    expect(treatmentIdsToSave({ category: 'OTHER', treatments: [oil] }, [oil])).toEqual([]);
   });
 });

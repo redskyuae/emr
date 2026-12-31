@@ -99,7 +99,7 @@ function AddLineForm({ invoiceId, onClose }: { invoiceId: number; onClose: () =>
 
   function handleSelectChargeItem(chargeItem: ChargeItem, onChange: (value: string) => void) {
     onChange(String(chargeItem.id));
-    setValue('unitPrice', String(chargeItem.cashPrice ?? chargeItem.unitPrice));
+    setValue('unitPrice', String(chargeItem.unitPrice));
   }
 
   const handleSave = form.handleSubmit(async (values) => {
@@ -198,7 +198,7 @@ function AddLineForm({ invoiceId, onClose }: { invoiceId: number; onClose: () =>
             <FieldError>{errors.unitPrice.message}</FieldError>
           ) : (
             <p className="text-muted-foreground text-xs">
-              Prefilled from Cash Price, or Standard Price when no Cash Price is configured.
+              Prefilled from the Charge Item. You can change it for this Invoice.
             </p>
           )}
         </Field>

@@ -16,7 +16,6 @@ const base = {
   paymentClassification: 'SELF_PAY' as const,
   insurer: '',
   policyReference: '',
-  chargeKind: '' as const,
   chargeItemId: '',
   chargeAmount: '',
   amountReceived: '0',
@@ -73,7 +72,7 @@ describe('createVisitFormSchema', () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.issues.map((issue) => issue.path[0])).toEqual(
-        expect.arrayContaining(['chargeKind', 'chargeAmount'])
+        expect.arrayContaining(['chargeItemId', 'chargeAmount'])
       );
     }
   });
@@ -82,7 +81,6 @@ describe('createVisitFormSchema', () => {
     const valid = {
       ...base,
       createInvoice: true,
-      chargeKind: 'FOLLOW_UP_CONSULTATION' as const,
       chargeItemId: '7',
       chargeAmount: '500.00',
       amountReceived: '250.00',
@@ -97,7 +95,6 @@ describe('createVisitFormSchema', () => {
     const result = createVisitFormSchema.safeParse({
       ...base,
       createInvoice: true,
-      chargeKind: 'FOLLOW_UP_CONSULTATION',
       chargeItemId: '7',
       chargeAmount: '1.001',
       amountReceived: '0',
@@ -110,7 +107,6 @@ describe('createVisitFormSchema', () => {
       createVisitFormSchema.safeParse({
         ...base,
         createInvoice: true,
-        chargeKind: 'FOLLOW_UP_CONSULTATION',
         chargeItemId: '7',
         chargeAmount: '500',
         amountReceived: '',
@@ -123,7 +119,6 @@ describe('createVisitFormSchema', () => {
       ...base,
       createInvoice: true,
       paymentTiming: 'NOW',
-      chargeKind: 'FOLLOW_UP_CONSULTATION',
       chargeItemId: '7',
       chargeAmount: '500',
       amountReceived: '0',
@@ -152,7 +147,6 @@ describe('createVisitFormSchema', () => {
       paymentClassification: 'REIMBURSEMENT',
       insurer: 'x'.repeat(151),
       policyReference: 'x'.repeat(101),
-      chargeKind: 'FOLLOW_UP_CONSULTATION',
       chargeItemId: '7',
       chargeAmount: '500',
       amountReceived: '100',

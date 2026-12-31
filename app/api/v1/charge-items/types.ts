@@ -15,13 +15,13 @@ export type SaveChargeItemRequest = {
   codeType?: ChargeItemCodeType;
   category: ChargeItemCategory;
   unitPrice: number;
-  cashPrice?: number | null;
-  insuranceContractPrice?: number | null;
   freeFollowUpEligible?: boolean;
   effectiveDate?: string | null;
   visitChargeKind?: VisitChargeKind | null;
   description?: string | null;
   isActive?: boolean;
+  // The Treatments this item prices; replaces the stored links.
+  treatmentIds?: number[];
 };
 
 export type SaveChargeItemResponse = {

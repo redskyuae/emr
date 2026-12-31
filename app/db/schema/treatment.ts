@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, integer, pgTable, text, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
 
+import { chargeItem as chargeItemTable } from './charge-item';
 import { masterColumns } from './helpers';
 import { therapistSkill } from './therapist-skill';
 
@@ -29,6 +30,7 @@ export const treatment = pgTable(
     roomType: varchar('room_type', { length: 100 }),
     therapistSkill: varchar('therapist_skill', { length: 100 }),
     therapistSkillId: integer('therapist_skill_id').references(() => therapistSkill.id),
+    chargeItemId: integer('charge_item_id').references(() => chargeItemTable.id),
     isDeleted,
     createdOn,
     modifiedOn,
@@ -53,6 +55,7 @@ export const treatment = pgTable(
       .on(table.tenantId, sql`lower(${table.legacySourceIdentity})`)
       .where(sql`${table.isDeleted} = false and ${table.legacySourceIdentity} is not null`),
     tenantIdx: index('treatment_tenant_idx').on(table.tenantId),
+    chargeItemIdx: index('treatment_charge_item_idx').on(table.chargeItemId),
   })
 );
 

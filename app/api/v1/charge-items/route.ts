@@ -5,7 +5,7 @@ import type { ListChargeItemsResponse, SaveChargeItemResponse } from './types';
 import { recordMasterRecordChanged } from '@/app/api/lib/analytics/access-master-event';
 import { createChargeItemCommand } from '@/app/api/lib/modules/charge-item/commands/create-charge-item-command';
 import { getChargeItemsQuery } from '@/app/api/lib/modules/charge-item/queries/get-charge-items-query';
-import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
+import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import { parsePositiveInteger } from '@/app/api/lib/utils/parser';
 
 function mutationMessage(status: number, errors: string[]) {
@@ -43,6 +43,8 @@ export async function GET(request: NextRequest) {
       request.nextUrl.searchParams.get('search')?.trim() ||
       undefined;
     const category = request.nextUrl.searchParams.get('category') ?? undefined;
+    const treatmentId = request.nextUrl.searchParams.get('treatmentId') ?? undefined;
+    const forVisit = request.nextUrl.searchParams.get('forVisit') === 'true';
     const isActive = parseIsActive(request.nextUrl.searchParams.get('isActive'));
 
     const safePage = Math.max(1, Math.floor(page));
@@ -55,6 +57,8 @@ export async function GET(request: NextRequest) {
       query,
       category,
       isActive,
+      forVisit,
+      treatmentId,
     });
 
     if (!queryResult.success) {
@@ -97,6 +101,12 @@ export async function POST(request: NextRequest) {
 
     if (tenantSession instanceof Response) {
       return tenantSession;
+    }
+
+    const forbidden = await requireTenantPermissions(tenantSession, ['charge-item:create']);
+
+    if (forbidden) {
+      return forbidden;
     }
 
     let payload: unknown;

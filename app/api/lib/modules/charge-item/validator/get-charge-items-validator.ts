@@ -1,5 +1,6 @@
 import type { ValidationResult } from '@/app/api/lib/utils/types';
 import { formatValidationErrors } from '@/app/api/lib/utils/utils';
+import { treatmentIdSchema } from '../../treatment/schemas/treatment-schema';
 import {
   chargeItemCategoryFilterSchema,
   chargeItemTenantIdSchema,
@@ -8,19 +9,25 @@ import {
 
 export type GetChargeItemsFilters = {
   tenantId: string;
+  treatmentId?: number;
   category?: ChargeItemCategory;
 };
 
 export function validateGetChargeItems(
   tenantId: unknown,
-  category: unknown
+  category: unknown,
+  treatmentId?: unknown
 ): ValidationResult<GetChargeItemsFilters> {
   const tenantIdResult = chargeItemTenantIdSchema.safeParse(tenantId);
   const categoryResult = chargeItemCategoryFilterSchema.safeParse(
     category === '' || category === null ? undefined : category
   );
 
-  if (!tenantIdResult.success || !categoryResult.success) {
+  const treatmentIdResult = treatmentIdSchema
+    .optional()
+    .safeParse(treatmentId === '' || treatmentId === null ? undefined : treatmentId);
+
+  if (!tenantIdResult.success || !categoryResult.success || !treatmentIdResult.success) {
     const errors: string[] = [];
 
     if (!tenantIdResult.success) {
@@ -31,6 +38,10 @@ export function validateGetChargeItems(
       errors.push(`Charge item category ${String(category)} is Invalid.`);
     }
 
+    if (!treatmentIdResult.success) {
+      errors.push(`Treatment ${String(treatmentId)} is Invalid.`);
+    }
+
     return { success: false, errors };
   }
 
@@ -39,6 +50,7 @@ export function validateGetChargeItems(
     data: {
       tenantId: tenantIdResult.data,
       category: categoryResult.data,
+      treatmentId: treatmentIdResult.data,
     },
   };
 }

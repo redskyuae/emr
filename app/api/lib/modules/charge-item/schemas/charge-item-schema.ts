@@ -5,6 +5,15 @@ import {
   CHARGE_ITEM_CODE_TYPES,
   VISIT_CHARGE_KINDS,
 } from '@/app/db/schema/charge-item';
+import { treatmentIdSchema, type TreatmentSummary } from '../../treatment/schemas/treatment-schema';
+
+export const TREATMENTS_NEED_PROCEDURE = 'Only Procedure Charge Items can price Treatments';
+
+// Import links by matching code, so it enforces this limit too: every imported item stays editable.
+export const MAX_LINKED_TREATMENTS = 2000;
+
+export const tooManyTreatmentsError = (code: string, total: number) =>
+  `Charge item code ${code} matches ${total} Treatments. A Charge Item can price at most ${MAX_LINKED_TREATMENTS}.`;
 
 export { CHARGE_ITEM_CODE_TYPES };
 
@@ -19,7 +28,7 @@ const chargeItemNameSchema = z
   .min(1, 'Charge item name cannot be empty')
   .max(150, 'Charge item name must be at most 150 characters')
   .regex(
-    /^(?=.*\p{L})[\p{L}\p{N} ,&'()\p{Pd}/-]+$/u,
+    /^(?=.*\p{L})[\p{L}\p{N} +,&'()\p{Pd}/_.:;{}[\]-]+$/u,
     'Charge item name contains unsupported characters.'
   );
 
@@ -67,26 +76,21 @@ const chargeItemCategorySchema = z.enum(CHARGE_ITEM_CATEGORIES, {
 // required price silently pass validation as free — treat blank/null the same
 // as absent so the "is required" error fires instead of a $0 Charge Item.
 const chargeItemUnitPriceSchema = z.preprocess(
-  (value) =>
-    value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value,
-  z.coerce
-    .number({ error: 'Charge item unit price is required' })
+  (value) => {
+    if (typeof value !== 'string') return value ?? undefined;
+    return value.trim() === '' ? undefined : Number(value);
+  },
+  z
+    .number({
+      error: ({ input }) =>
+        input === undefined
+          ? 'Charge item unit price is required'
+          : 'Charge item unit price must be a number',
+    })
     .nonnegative('Charge item unit price must be zero or more')
     .max(9_999_999_999, 'Charge item unit price is too large')
     .transform((value) => Math.round(value * 100) / 100)
 );
-
-const optionalPriceSchema = (label: string) =>
-  z.preprocess(
-    (value) => (value === '' ? null : typeof value === 'string' ? Number(value) : value),
-    z
-      .number({ error: `${label} must be a number` })
-      .nonnegative(`${label} must be zero or more`)
-      .max(9_999_999_999, `${label} is too large`)
-      .transform((value) => Math.round(value * 100) / 100)
-      .nullable()
-      .optional()
-  );
 
 const effectiveDateSchema = z
   .union([
@@ -109,7 +113,8 @@ const chargeItemDescriptionSchema = z
   })
   .optional();
 
-const chargeItemIsActiveSchema = z.boolean().optional().default(true);
+const activeFlagSchema = z.boolean({ error: 'Charge item active must be true or false' });
+const chargeItemIsActiveSchema = activeFlagSchema.optional().default(true);
 
 export const chargeItemIdSchema = z.coerce
   .number({ error: 'Charge item ID is required' })
@@ -126,13 +131,21 @@ const chargeItemBaseSchema = z.object({
   codeType: chargeItemCodeTypeSchema.optional(),
   category: chargeItemCategorySchema,
   unitPrice: chargeItemUnitPriceSchema,
-  cashPrice: optionalPriceSchema('Cash price'),
-  insuranceContractPrice: optionalPriceSchema('Insurance contract price'),
   freeFollowUpEligible: z.boolean().optional(),
   effectiveDate: effectiveDateSchema,
   visitChargeKind: z.enum(VISIT_CHARGE_KINDS).nullable().optional(),
+  // The Treatments this Charge Item prices. The list replaces the stored links;
+  // omitting it on update leaves them as they are.
+  treatmentIds: z
+    .array(treatmentIdSchema)
+    .max(
+      MAX_LINKED_TREATMENTS,
+      `A Charge Item can price at most ${MAX_LINKED_TREATMENTS} Treatments`
+    )
+    .transform((ids) => [...new Set(ids)])
+    .optional(),
   description: chargeItemDescriptionSchema,
-  isActive: z.boolean().optional(),
+  isActive: activeFlagSchema.optional(),
 });
 
 function validateVisitPricing(
@@ -162,6 +175,13 @@ function validateVisitPricing(
       code: 'custom',
       path: ['visitChargeKind'],
       message: 'Consultation Charge Items must have Consultation category',
+    });
+  }
+  if (value.treatmentIds?.length && value.category !== 'PROCEDURE') {
+    context.addIssue({
+      code: 'custom',
+      path: ['treatmentIds'],
+      message: TREATMENTS_NEED_PROCEDURE,
     });
   }
   if (
@@ -211,8 +231,6 @@ export type ChargeItem = {
   codeType: ChargeItemCodeType;
   isActive: boolean;
   unitPrice: number;
-  cashPrice: number | null;
-  insuranceContractPrice: number | null;
   freeFollowUpEligible: boolean;
   effectiveDate: string | null;
   visitChargeKind: VisitChargeKind | null;
@@ -220,6 +238,7 @@ export type ChargeItem = {
   modifiedOn: Date;
   description: string | null;
   category: ChargeItemCategory;
+  treatments: TreatmentSummary[];
 };
 
 export type ChargeItemListParams = {
@@ -228,5 +247,7 @@ export type ChargeItemListParams = {
   query?: string;
   tenantId: string;
   isActive?: boolean;
+  forVisit?: boolean;
+  treatmentId?: number;
   category?: ChargeItemCategory;
 };

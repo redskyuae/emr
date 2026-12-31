@@ -183,22 +183,17 @@ describe('Invoice validators', () => {
       });
     });
 
-    it('uses Cash Price for patient billing and rejects a future-effective service', async () => {
+    it('should default to the Charge Item price and reject a future-effective service', async () => {
       chargeItemRepo.getChargeItemById.mockResolvedValue({
         id: 1,
         code: '99213',
         name: 'Established Patient Level Three',
         unitPrice: 150,
-        cashPrice: 130,
         effectiveDate: '2026-01-01',
         isActive: true,
       } as never);
-      const cashLine = await validateAddInvoiceLine(
-        '1',
-        { chargeItemId: 1, quantity: 1 },
-        'tenant-1'
-      );
-      expect(cashLine).toMatchObject({ success: true, data: { unitPrice: 130 } });
+      const line = await validateAddInvoiceLine('1', { chargeItemId: 1, quantity: 1 }, 'tenant-1');
+      expect(line).toMatchObject({ success: true, data: { unitPrice: 150 } });
 
       chargeItemRepo.getChargeItemById.mockResolvedValue({
         id: 1,

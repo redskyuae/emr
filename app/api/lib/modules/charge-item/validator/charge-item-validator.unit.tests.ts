@@ -14,6 +14,7 @@ vi.mock('../repository/charge-item-repository', () => ({
     findActiveByName: vi.fn(),
     findActiveByCode: vi.fn(),
     getChargeItemById: vi.fn(),
+    findTreatmentLinks: vi.fn(),
   },
 }));
 
@@ -27,11 +28,10 @@ const existing = {
   category: 'CONSULTATION' as const,
   unitPrice: 500,
   isActive: true,
-  cashPrice: null,
-  insuranceContractPrice: null,
   freeFollowUpEligible: false,
   effectiveDate: null,
   visitChargeKind: null,
+  treatments: [],
   description: null,
   createdOn: new Date(),
   modifiedOn: new Date(),
@@ -50,6 +50,7 @@ describe('ChargeItem validators', () => {
     repo.findActiveByName.mockResolvedValue(undefined);
     repo.findActiveByCode.mockResolvedValue(undefined);
     repo.getChargeItemById.mockResolvedValue(existing);
+    repo.findTreatmentLinks.mockResolvedValue([]);
   });
 
   describe('validateCreateChargeItem', () => {
@@ -97,6 +98,57 @@ describe('ChargeItem validators', () => {
         status: StatusCodes.CONFLICT,
         errors: ['Charge item code CONS already exists.'],
       });
+    });
+  });
+
+  describe('linked Treatments', () => {
+    const procedure = { ...validPayload, category: 'PROCEDURE', treatmentIds: [4] };
+
+    it('should reject a Treatment that is not in the tenant', async () => {
+      await expect(validateCreateChargeItem(procedure, 'tenant-1')).resolves.toEqual({
+        success: false,
+        errors: ['Treatment 4 is Invalid.'],
+      });
+      expect(repo.findTreatmentLinks).toHaveBeenCalledWith('tenant-1', [4]);
+    });
+
+    it('should report a Treatment that another Charge Item prices as a conflict', async () => {
+      repo.findTreatmentLinks.mockResolvedValue([{ id: 4, name: 'Abhyanga', chargeItemId: 9 }]);
+
+      await expect(validateCreateChargeItem(procedure, 'tenant-1')).resolves.toEqual({
+        success: false,
+        status: StatusCodes.CONFLICT,
+        errors: ['Treatment Abhyanga is already priced by another Charge Item.'],
+      });
+    });
+
+    it('should accept a free Treatment, and on update one the item already prices', async () => {
+      repo.findTreatmentLinks.mockResolvedValue([{ id: 4, name: 'Abhyanga', chargeItemId: null }]);
+      await expect(validateCreateChargeItem(procedure, 'tenant-1')).resolves.toMatchObject({
+        success: true,
+        data: { treatmentIds: [4] },
+      });
+
+      repo.findTreatmentLinks.mockResolvedValue([{ id: 4, name: 'Abhyanga', chargeItemId: 7 }]);
+      await expect(validateUpdateChargeItem('7', procedure, 'tenant-1')).resolves.toMatchObject({
+        success: true,
+      });
+    });
+
+    it('should not turn an item with kept Treatment links into another category', async () => {
+      repo.getChargeItemById.mockResolvedValue({
+        ...existing,
+        category: 'PROCEDURE',
+        treatments: [{ id: 4, name: 'Abhyanga', code: 'ABH' }],
+      });
+
+      await expect(validateUpdateChargeItem('1', validPayload, 'tenant-1')).resolves.toEqual({
+        success: false,
+        errors: ['Only Procedure Charge Items can price Treatments'],
+      });
+      await expect(
+        validateUpdateChargeItem('1', { ...validPayload, treatmentIds: [] }, 'tenant-1')
+      ).resolves.toMatchObject({ success: true });
     });
   });
 
@@ -242,6 +294,17 @@ describe('ChargeItem validators', () => {
       expect(validateGetChargeItems('tenant-1', '')).toEqual({
         success: true,
         data: { tenantId: 'tenant-1', category: undefined },
+      });
+    });
+
+    it('should parse the Treatment filter and reject an invalid one', () => {
+      expect(validateGetChargeItems('tenant-1', undefined, '12')).toMatchObject({
+        success: true,
+        data: { treatmentId: 12 },
+      });
+      expect(validateGetChargeItems('tenant-1', undefined, 'abc')).toEqual({
+        success: false,
+        errors: ['Treatment abc is Invalid.'],
       });
     });
 
