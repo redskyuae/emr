@@ -206,7 +206,7 @@ export function AppointmentsTable({
                           <PiDotsThreeLight className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
+                      <DropdownMenuContent align="end" className="w-56">
                         <DropdownMenuItem onSelect={() => onOpen(appointment)}>
                           <PiEyeLight className="size-4" />
                           View Details
