@@ -2,7 +2,7 @@
 
 Source Sync keeps the EMR's Patients, Visits, Patient Treatment Plans and the clinical record of
 each consultation in step with the Source System. The Source System publishes each change on Ably channels (for example
-`MVC:AyurvedicTest:patients` and `MVC:AyurvedicTest:visits`), and an Ably queue rule routes them
+`MVC:Dhathrigram:patients` and `MVC:Dhathrigram:visits`), and an Ably queue rule routes them
 all into one Ably Queue. A
 long-running worker, `scripts/ably-source-sync-worker.ts`, consumes the queue over AMQP and
 applies every record to one Tenant:
@@ -29,7 +29,7 @@ route applies it straight away, with the same code the worker and the drain use.
 2. In the Ably dashboard, under Integrations, add a rule of type **Webhook**:
    - URL: `https://<your-domain>/api/v1/source-sync/webhook`
    - Source: **Message**, with a channel filter that matches the Source System's channels
-     (for example `^MVC:AyurvedicTest:`)
+     (for example `^MVC:Dhathrigram:`)
    - Encoding: **JSON** (MessagePack is refused with 415). Batched or single, enveloped or not:
      the route reads every form
    - Sign with key: the key in `ABLY_API_KEY`. The route refuses (401) any request without a
