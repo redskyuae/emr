@@ -5,7 +5,7 @@ import type { ListChargeItemsResponse, SaveChargeItemResponse } from './types';
 import { recordMasterRecordChanged } from '@/app/api/lib/analytics/access-master-event';
 import { createChargeItemCommand } from '@/app/api/lib/modules/charge-item/commands/create-charge-item-command';
 import { getChargeItemsQuery } from '@/app/api/lib/modules/charge-item/queries/get-charge-items-query';
-import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
+import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 import { parsePositiveInteger } from '@/app/api/lib/utils/parser';
 
 function mutationMessage(status: number, errors: string[]) {
@@ -101,6 +101,12 @@ export async function POST(request: NextRequest) {
 
     if (tenantSession instanceof Response) {
       return tenantSession;
+    }
+
+    const forbidden = await requireTenantPermissions(tenantSession, ['charge-item:create']);
+
+    if (forbidden) {
+      return forbidden;
     }
 
     let payload: unknown;

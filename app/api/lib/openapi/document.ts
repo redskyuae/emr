@@ -8576,71 +8576,76 @@ export const openApiDocument = {
       security: [{ cookieAuth: [] }],
       operationErrorResponses: authenticatedErrorResponses,
     }),
-    '/api/v1/charge-items': collectionOperations({
-      tag: 'Charge Item',
-      entity: 'Charge Item',
-      summaryEntity: 'Charge Items',
-      schemaName: 'ChargeItem',
-      createSchemaName: 'CreateChargeItemRequest',
-      example: {
-        name: 'Established Patient Level 3',
-        code: '99213',
-        codeType: 'CPT',
-        category: 'CONSULTATION',
-        unitPrice: 150,
-        freeFollowUpEligible: false,
-        effectiveDate: '2026-01-01',
-        visitChargeKind: 'ESTABLISHED_CONSULTATION',
-        treatmentIds: [],
-        description: 'Configured outpatient consultation service',
-        isActive: true,
-      },
-      security: [{ cookieAuth: [] }],
-      listErrorResponses: authenticatedListErrorResponses,
-      mutationErrorResponses: {
-        ...authenticatedErrorResponses,
-        '400': chargeItemValidationResponse,
-        '409': {
-          description:
-            'The Charge Item name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
-          content: jsonContent(schemaRef('ValidationError'), {
-            message: 'Charge item code CONS already exists.',
-            errors: ['Charge item code CONS already exists.'],
-          }),
+    '/api/v1/charge-items': withOperationDescriptions(
+      collectionOperations({
+        tag: 'Charge Item',
+        entity: 'Charge Item',
+        summaryEntity: 'Charge Items',
+        schemaName: 'ChargeItem',
+        createSchemaName: 'CreateChargeItemRequest',
+        example: {
+          name: 'Established Patient Level 3',
+          code: '99213',
+          codeType: 'CPT',
+          category: 'CONSULTATION',
+          unitPrice: 150,
+          freeFollowUpEligible: false,
+          effectiveDate: '2026-01-01',
+          visitChargeKind: 'ESTABLISHED_CONSULTATION',
+          treatmentIds: [],
+          description: 'Configured outpatient consultation service',
+          isActive: true,
         },
-      },
-      extraListParameters: [
-        {
-          name: 'category',
-          in: 'query',
-          required: false,
-          description: 'Filter to one Charge Item Category.',
-          schema: schemaRef('ChargeItemCategory'),
+        security: [{ cookieAuth: [] }],
+        listErrorResponses: authenticatedListErrorResponses,
+        mutationErrorResponses: {
+          ...authenticatedErrorResponses,
+          '400': chargeItemValidationResponse,
+          '409': {
+            description:
+              'The Charge Item name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Charge item code CONS already exists.',
+              errors: ['Charge item code CONS already exists.'],
+            }),
+          },
         },
-        {
-          name: 'isActive',
-          in: 'query',
-          required: false,
-          description: 'Filter by active flag. Omit for all Charge Items.',
-          schema: { type: 'boolean' },
-        },
-        {
-          name: 'treatmentId',
-          in: 'query',
-          required: false,
-          description: 'Only the Charge Item that prices this Treatment.',
-          schema: { type: 'integer', minimum: 1 },
-        },
-        {
-          name: 'forVisit',
-          in: 'query',
-          required: false,
-          description:
-            'Set to true for only the Charge Items Check-in offers without a search: Consultations and Treatment Sessions.',
-          schema: { type: 'boolean' },
-        },
-      ],
-    }),
+        extraListParameters: [
+          {
+            name: 'category',
+            in: 'query',
+            required: false,
+            description: 'Filter to one Charge Item Category.',
+            schema: schemaRef('ChargeItemCategory'),
+          },
+          {
+            name: 'isActive',
+            in: 'query',
+            required: false,
+            description: 'Filter by active flag. Omit for all Charge Items.',
+            schema: { type: 'boolean' },
+          },
+          {
+            name: 'treatmentId',
+            in: 'query',
+            required: false,
+            description: 'Only the Charge Item that prices this Treatment.',
+            schema: { type: 'integer', minimum: 1 },
+          },
+          {
+            name: 'forVisit',
+            in: 'query',
+            required: false,
+            description:
+              'Set to true for only the Charge Items Check-in offers without a search: Consultations and Treatment Sessions.',
+            schema: { type: 'boolean' },
+          },
+        ],
+      }),
+      {
+        post: 'Creates a Charge Item and links the Treatments it prices. Requires `charge-item:create`. tenantId is resolved from the authenticated Session, never from the request.',
+      }
+    ),
     '/api/v1/charge-items/import': {
       post: {
         tags: ['Charge Item'],
@@ -8753,39 +8758,46 @@ export const openApiDocument = {
         },
       },
     },
-    '/api/v1/charge-items/{id}': itemOperations({
-      tag: 'Charge Item',
-      entity: 'Charge Item',
-      schemaName: 'ChargeItem',
-      updateSchemaName: 'UpdateChargeItemRequest',
-      example: {
-        name: 'Established Patient Level 3',
-        code: '99213',
-        codeType: 'CPT',
-        category: 'CONSULTATION',
-        unitPrice: 150,
-        freeFollowUpEligible: false,
-        effectiveDate: '2026-01-01',
-        visitChargeKind: 'ESTABLISHED_CONSULTATION',
-        treatmentIds: [],
-        description: 'Configured outpatient consultation service',
-        isActive: true,
-      },
-      parameters: [numberIdPathParameter('Charge Item')],
-      security: [{ cookieAuth: [] }],
-      operationErrorResponses: {
-        ...authenticatedErrorResponses,
-        '400': chargeItemValidationResponse,
-        '409': {
-          description:
-            'The new name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
-          content: jsonContent(schemaRef('ValidationError'), {
-            message: 'Charge item name General Consultation already exists.',
-            errors: ['Charge item name General Consultation already exists.'],
-          }),
+    '/api/v1/charge-items/{id}': withOperationDescriptions(
+      itemOperations({
+        tag: 'Charge Item',
+        entity: 'Charge Item',
+        schemaName: 'ChargeItem',
+        updateSchemaName: 'UpdateChargeItemRequest',
+        example: {
+          name: 'Established Patient Level 3',
+          code: '99213',
+          codeType: 'CPT',
+          category: 'CONSULTATION',
+          unitPrice: 150,
+          freeFollowUpEligible: false,
+          effectiveDate: '2026-01-01',
+          visitChargeKind: 'ESTABLISHED_CONSULTATION',
+          treatmentIds: [],
+          description: 'Configured outpatient consultation service',
+          isActive: true,
         },
-      },
-    }),
+        parameters: [numberIdPathParameter('Charge Item')],
+        security: [{ cookieAuth: [] }],
+        operationErrorResponses: {
+          ...authenticatedErrorResponses,
+          '400': chargeItemValidationResponse,
+          '409': {
+            description:
+              'The new name or code already exists in the Tenant, or another Charge Item already prices one of the Treatments.',
+            content: jsonContent(schemaRef('ValidationError'), {
+              message: 'Charge item name General Consultation already exists.',
+              errors: ['Charge item name General Consultation already exists.'],
+            }),
+          },
+        },
+      }),
+      {
+        put: 'Updates a Charge Item and the Treatments it prices. Requires `charge-item:update`. tenantId is resolved from the authenticated Session, never from the request.',
+        delete:
+          'Deletes a Charge Item and releases the Treatments it priced. Requires `charge-item:delete`. tenantId is resolved from the authenticated Session, never from the request.',
+      }
+    ),
     '/api/v1/invoices': {
       get: {
         tags: ['Invoice'],

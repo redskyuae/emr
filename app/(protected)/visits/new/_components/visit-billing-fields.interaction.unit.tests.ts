@@ -2,13 +2,14 @@
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createElement, Fragment, useState } from 'react';
+import { createElement, createRef, Fragment, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ChargeItem } from '@/app/api/lib/modules/charge-item/schemas/charge-item-schema';
 import type { CreateVisitFormValues } from '../_utils/create-visit-form-schema';
-import { VisitBillingFields } from './visit-billing-fields';
+import type { VisitPatientType } from '@/app/api/lib/modules/visit/schemas/visit-patient-type';
+import { VisitBillingFields, type BillingEntry } from './visit-billing-fields';
 
 const followUpCharge = {
   id: 4,
@@ -28,6 +29,9 @@ function Form({
   onSearch = () => {},
   loading = false,
   error = false,
+  paused = false,
+  entryKey = '1:',
+  patientType = 'ESTABLISHED',
 }: {
   chargeItems?: ChargeItem[];
   hasRecentDoctorVisit?: boolean;
@@ -37,7 +41,13 @@ function Form({
   onSearch?: (query: string) => void;
   loading?: boolean;
   error?: boolean;
+  paused?: boolean;
+  entryKey?: string;
+  patientType?: VisitPatientType;
 }) {
+  const [entryRef] = useState(() => createRef<BillingEntry | null>());
+  const [pickedItem, setPickedItem] = useState<ChargeItem | null>(null);
+  const [steppedBack, setSteppedBack] = useState(false);
   const [visitTypeCode, setVisitTypeCode] = useState<'FUP' | 'OPD' | 'PROC'>('FUP');
   const form = useForm<CreateVisitFormValues>({
     defaultValues: {
@@ -67,26 +77,38 @@ function Form({
   return createElement(
     Fragment,
     null,
-    createElement(VisitBillingFields, {
-      control: form.control,
-      errors: form.formState.errors,
-      setValue: form.setValue,
-      chargeItems,
-      treatmentChargeItem,
-      treatmentId,
-      chargeItemSearch: { error: false, searching: false, results: searchResults, onSearch },
-      canBill: true,
-      canCollectPayment: true,
-      visitTypeCode,
-      patientType: 'ESTABLISHED',
-      visitDate: '2026-10-26',
-      hasRecentDoctorVisit,
-      loading,
-      error,
-      onRetry: () => {},
-    }),
+    steppedBack
+      ? null
+      : createElement(VisitBillingFields, {
+          paused,
+          entryKey,
+          entryRef,
+          pickedItem,
+          onPickItem: setPickedItem,
+          control: form.control,
+          errors: form.formState.errors,
+          setValue: form.setValue,
+          chargeItems,
+          treatmentChargeItem,
+          treatmentId,
+          chargeItemSearch: { error: false, searching: false, results: searchResults, onSearch },
+          canBill: true,
+          canCollectPayment: true,
+          visitTypeCode,
+          patientType,
+          visitDate: '2026-10-26',
+          hasRecentDoctorVisit,
+          loading,
+          error,
+          onRetry: () => {},
+        }),
     createElement('output', { 'data-testid': 'charge-item-id' }, chargeItemId),
     createElement('output', { 'data-testid': 'amount-received' }, amountReceived),
+    createElement(
+      'button',
+      { type: 'button', onClick: () => setSteppedBack((current) => !current) },
+      'Step back or forward'
+    ),
     createElement(
       'button',
       { type: 'button', onClick: () => setVisitTypeCode('OPD') },
@@ -408,6 +430,119 @@ describe('Visit Billing', () => {
 
       await waitFor(() => expect(screen.getByTestId('charge-item-id').textContent).toBe('22'));
       expect(amount().value).toBe('90');
+    });
+  });
+
+  describe('when something else about the Check-in changes', () => {
+    const newVisit = {
+      ...followUpCharge,
+      id: 30,
+      code: 'CONS_NEW',
+      name: 'New Consultation',
+      unitPrice: 500,
+    } as ChargeItem;
+    const established = { ...newVisit, id: 31, code: 'CONS_EST', name: 'Return', unitPrice: 350 };
+    const amount = () => screen.getByLabelText(/Visit charge/) as HTMLInputElement;
+    const payment = () => screen.getByLabelText('Amount received') as HTMLInputElement;
+
+    async function openConsultation(props: Parameters<typeof Form>[0] = {}) {
+      const user = userEvent.setup();
+      const base = { chargeItems: [newVisit, established], ...props };
+      const view = render(createElement(Form, base));
+      await user.click(screen.getByRole('button', { name: 'Change to OPD' }));
+      await user.click(screen.getByRole('radio', { name: /Invoice and collect now/ }));
+      await waitFor(() => expect(amount().value).toBe('350'));
+      const enter = async (input: HTMLInputElement, value: string) => {
+        await user.clear(input);
+        await user.type(input, value);
+      };
+
+      return {
+        user,
+        enter,
+        change: (next: Parameters<typeof Form>[0]) =>
+          view.rerender(createElement(Form, { ...base, ...next })),
+        stepBackAndForward: async () => {
+          await user.click(screen.getByRole('button', { name: 'Step back or forward' }));
+          expect(screen.queryByLabelText(/Visit charge/)).toBeNull();
+          await user.click(screen.getByRole('button', { name: 'Step back or forward' }));
+        },
+      };
+    }
+
+    it('should keep the charge and Payment that staff entered after a step back', async () => {
+      const { enter, stepBackAndForward } = await openConsultation();
+      await enter(amount(), '300');
+      await enter(payment(), '50');
+      await stepBackAndForward();
+
+      expect(amount().value).toBe('300');
+      expect(payment().value).toBe('50');
+    });
+
+    it('should keep a searched Charge Item on show after a step back', async () => {
+      const { user, stepBackAndForward } = await openConsultation({ searchResults: [abhyanga] });
+      await user.clear(chargeItemInput());
+      await user.type(chargeItemInput(), 'abh');
+      await user.click(await screen.findByRole('option', { name: /Abhyanga/ }));
+      await stepBackAndForward();
+
+      expect(chargeItemInput().value).toBe('ABH · Abhyanga + Swedana');
+      expect(amount().value).toBe('320');
+    });
+
+    it('should start over for another Patient or Appointment', async () => {
+      const { enter, change } = await openConsultation();
+      await enter(amount(), '300');
+      await enter(payment(), '50');
+      change({ entryKey: '2:' });
+
+      await waitFor(() => expect(amount().value).toBe('350'));
+      expect(payment().value).toBe('350');
+    });
+
+    it('should keep what staff entered when the Patient type changes', async () => {
+      const { enter, change } = await openConsultation();
+      await enter(amount(), '300');
+      await enter(payment(), '50');
+      change({ patientType: 'NEW' });
+
+      expect(screen.getByTestId('charge-item-id').textContent).toBe('31');
+      expect(amount().value).toBe('300');
+      expect(payment().value).toBe('50');
+    });
+
+    it('should follow the Patient type while untouched, once saving has ended', async () => {
+      const { change } = await openConsultation();
+      change({ patientType: 'NEW', paused: true });
+      expect(amount().value).toBe('350');
+
+      change({ patientType: 'NEW' });
+      await waitFor(() => expect(amount().value).toBe('500'));
+      expect(payment().value).toBe('500');
+    });
+
+    it('should follow a new price on the general charge until staff change it', async () => {
+      const { enter, change } = await openConsultation();
+      change({ chargeItems: [{ ...established, unitPrice: 375 }] });
+      await waitFor(() => expect(amount().value).toBe('375'));
+      expect(payment().value).toBe('375');
+
+      await enter(amount(), '300');
+      change({ chargeItems: [{ ...established, unitPrice: 390 }] });
+      expect(amount().value).toBe('300');
+    });
+
+    it('should follow a general charge that becomes free for a follow-up', async () => {
+      const user = userEvent.setup();
+      const props = { hasRecentDoctorVisit: true };
+      const view = render(createElement(Form, props));
+      await user.click(screen.getByRole('radio', { name: /Invoice, pay later/ }));
+      await waitFor(() => expect(amount().value).toBe('200'));
+      const free = { ...followUpCharge, freeFollowUpEligible: true };
+      view.rerender(createElement(Form, { ...props, chargeItems: [free] }));
+
+      await waitFor(() => expect(amount().value).toBe('0'));
     });
   });
 

@@ -17,11 +17,15 @@ import { toast } from 'sonner';
 import { tenantLocalDateTime } from '@/app/api/lib/modules/appointment/schemas/appointment-slot';
 import { MAX_CHECK_IN_DOCUMENTS } from '@/app/api/lib/modules/visit/schemas/visit-schema';
 import { visitTypeRequiresDoctor } from '@/app/api/lib/modules/visit/visit-doctor-requirement';
+import type { ChargeItem } from '@/app/api/lib/modules/charge-item/schemas/charge-item-schema';
 import type { VisitType } from '@/app/api/lib/modules/visit-type/schemas/visit-type-schema';
 import { getApiErrors } from '@/app/queries/api-error';
 import { useAppointmentQuery } from '@/app/queries/appointments/useAppointment';
 import { useAppointmentsQuery } from '@/app/queries/appointments/useAppointments';
-import { useChargeItemsQuery } from '@/app/queries/billing/charge-items/useChargeItems';
+import {
+  useChargeItemsQuery,
+  useTreatmentChargeItemQuery,
+} from '@/app/queries/billing/charge-items/useChargeItems';
 import { useAddInvoiceLine } from '@/app/queries/billing/invoices/useAddInvoiceLine';
 import { useCreateInvoice } from '@/app/queries/billing/invoices/useCreateInvoice';
 import { useFinalizeInvoice } from '@/app/queries/billing/invoices/useFinalizeInvoice';
@@ -53,6 +57,7 @@ import {
   type CreateVisitFormValues,
 } from '../_utils/create-visit-form-schema';
 import { billingTotals } from '../_utils/billing-choice';
+import { suggestedVisitChargeKind } from '../_utils/visit-charge-options';
 import { checkInInvoiceNotes } from '../_utils/check-in-invoice-notes';
 import {
   getAppointmentVisitDefaults,
@@ -65,7 +70,7 @@ import { CheckInActionBar } from './check-in-action-bar';
 import { CheckInHeader } from './check-in-header';
 import { PatientConfirmation } from './patient-confirmation';
 import { PatientTreatmentsCard } from './patient-treatments-card';
-import { VisitBillingFields } from './visit-billing-fields';
+import { VisitBillingFields, type BillingEntry } from './visit-billing-fields';
 import { VisitDetailsFields, VisitSourceFields } from './visit-form-fields';
 import { useAppointmentVisitPrefill } from './use-appointment-visit-prefill';
 import { useCheckInAnalytics } from './use-check-in-analytics';
@@ -111,6 +116,9 @@ export function CreateVisitPageImpl({
     visitDate: string;
   } | null>(null);
   const [createdInvoiceId, setCreatedInvoiceId] = useState<number | null>(null);
+  // Kept here because stepping back to the Patient removes the Billing section.
+  const billingEntryRef = useRef<BillingEntry | null>(null);
+  const [pickedChargeItem, setPickedChargeItem] = useState<ChargeItem | null>(null);
   // Kept per Patient, so a file uploaded for one is never saved on another's Visit.
   const [documentsByPatient, setDocumentsByPatient] = useState<Record<number, DocumentFile[]>>({});
   const form = useForm<CreateVisitFormValues>({
@@ -199,10 +207,7 @@ export function CreateVisitPageImpl({
       ? (appointments.find((item) => String(item.id) === appointmentId) ?? null)
       : null;
   const treatmentId = appointment?.treatment?.id;
-  const treatmentChargeItemQuery = useChargeItemsQuery(
-    { page: 1, limit: 1, isActive: true, treatmentId },
-    { enabled: treatmentId !== undefined }
-  );
+  const treatmentChargeItemQuery = useTreatmentChargeItemQuery(treatmentId);
   const chargeItemsLoading = chargeItemsQuery.isLoading || treatmentChargeItemQuery.isLoading;
   const chargeItemsError = chargeItemsQuery.isError || treatmentChargeItemQuery.isError;
   useAppointmentVisitPrefill({
@@ -324,6 +329,7 @@ export function CreateVisitPageImpl({
       setConfirmedPatientId(null);
       return;
     }
+    const shownPatientType = patientTypeQuery.data?.patientType ?? null;
     const patientTypeCheck = await patientTypeQuery.refetch();
     if (!patientTypeCheck.isSuccess) {
       setServerErrors(['Patient type could not be verified. Retry before creating the Visit.']);
@@ -352,6 +358,21 @@ export function CreateVisitPageImpl({
     ) {
       setServerErrors([
         'Billing is not available at Check-in. Create the Visit without an Invoice or retry loading Charge Items.',
+      ]);
+      return;
+    }
+
+    // The Patient type can change here, for example when a colleague completed a Visit. Staff then see
+    // the charge it suggests before anything is billed.
+    const visitTypeCode = chosenVisitType?.code ?? null;
+    if (
+      values.createInvoice &&
+      shownPatientType !== null &&
+      suggestedVisitChargeKind(visitTypeCode, shownPatientType) !==
+        suggestedVisitChargeKind(visitTypeCode, patientTypeCheck.data.patientType)
+    ) {
+      setServerErrors([
+        'The Patient type has just changed, which can change the charge. Check Billing, then create the Visit again.',
       ]);
       return;
     }
@@ -437,8 +458,8 @@ export function CreateVisitPageImpl({
   });
 
   const submitting = checkInMutation.isPending || billingPending;
-  // Check-in sends the documents as they were when it was pressed, before its own checks finish.
-  const documentsLocked = form.formState.isSubmitting || Boolean(createdVisit);
+  // Check-in sends the documents and charge as they were when it was pressed, before its own checks finish.
+  const checkInLocked = form.formState.isSubmitting || Boolean(createdVisit);
   const assignedDoctorName =
     appointment?.doctor?.name ?? doctors.find((doctor) => String(doctor.id) === doctorId)?.name;
   const primaryLabel = submitting
@@ -561,7 +582,7 @@ export function CreateVisitPageImpl({
                 {canUploadDocuments && selectedPatientId !== null ? (
                   <PendingDocumentsCard
                     documents={documents}
-                    disabled={documentsLocked}
+                    disabled={checkInLocked}
                     description="Referrals, scans and earlier reports. Saved with the Visit."
                     onRemove={(removed) =>
                       updateDocuments(selectedPatientId, (current) =>
@@ -570,7 +591,7 @@ export function CreateVisitPageImpl({
                     }
                     uploadButton={
                       <VisitDocumentUploadButton
-                        disabled={documentsLocked}
+                        disabled={checkInLocked}
                         maxFiles={MAX_CHECK_IN_DOCUMENTS - documents.length}
                         onUploaded={(document) =>
                           updateDocuments(selectedPatientId, (current) => [...current, document])
@@ -580,6 +601,11 @@ export function CreateVisitPageImpl({
                   />
                 ) : null}
                 <VisitBillingFields
+                  entryKey={`${selectedPatientId}:${appointment?.id ?? ''}`}
+                  entryRef={billingEntryRef}
+                  pickedItem={pickedChargeItem}
+                  onPickItem={setPickedChargeItem}
+                  paused={checkInLocked}
                   control={form.control}
                   errors={form.formState.errors}
                   setValue={form.setValue}
@@ -591,11 +617,7 @@ export function CreateVisitPageImpl({
                   visitDate={referenceDate}
                   hasRecentDoctorVisit={Boolean(recentDoctorVisitQuery.data)}
                   treatmentId={treatmentId ?? null}
-                  treatmentChargeItem={
-                    treatmentId === undefined
-                      ? null
-                      : (treatmentChargeItemQuery.data?.data[0] ?? null)
-                  }
+                  treatmentChargeItem={treatmentChargeItemQuery.data ?? null}
                   chargeItemSearch={{
                     results: chargeItemSearchQuery.data?.data ?? [],
                     error: chargeItemSearchQuery.isError,

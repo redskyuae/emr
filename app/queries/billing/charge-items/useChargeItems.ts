@@ -59,6 +59,21 @@ export function useChargeItemsQuery(
   });
 }
 
+/** The active Charge Item that prices this Treatment, or null when none does. */
+export function useTreatmentChargeItemQuery(treatmentId: number | undefined) {
+  const params = { page: 1, limit: 1, isActive: true, treatmentId };
+
+  return useQuery({
+    enabled: treatmentId !== undefined,
+    queryKey: chargeItemsQueryKey(params),
+    queryFn: () => fetchChargeItems(params),
+    // While a new version is rolled out, an older server can answer. It ignores treatmentId and
+    // sends no Treatments, so an item is used only when it says that it prices this one.
+    select: ({ data }) =>
+      data.find((item) => item.treatments?.some(({ id }) => id === treatmentId)) ?? null,
+  });
+}
+
 export function useChargeItems(params: ChargeItemsParams) {
   return useSuspenseQuery({
     queryKey: chargeItemsQueryKey(params),

@@ -6,7 +6,7 @@ import { recordMasterRecordChanged } from '@/app/api/lib/analytics/access-master
 import { deleteChargeItemCommand } from '@/app/api/lib/modules/charge-item/commands/delete-charge-item-command';
 import { updateChargeItemCommand } from '@/app/api/lib/modules/charge-item/commands/update-charge-item-command';
 import { getChargeItemByIdQuery } from '@/app/api/lib/modules/charge-item/queries/get-charge-item-by-id-query';
-import { requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
+import { requireTenantPermissions, requireTenantSession } from '@/app/api/lib/utils/auth-helpers';
 
 type ChargeItemRouteContext = {
   params: Promise<{ id: string }>;
@@ -61,6 +61,12 @@ export async function PUT(request: NextRequest, context: ChargeItemRouteContext)
       return tenantSession;
     }
 
+    const forbidden = await requireTenantPermissions(tenantSession, ['charge-item:update']);
+
+    if (forbidden) {
+      return forbidden;
+    }
+
     const { id } = await context.params;
     let payload: unknown;
 
@@ -105,6 +111,12 @@ export async function DELETE(request: NextRequest, context: ChargeItemRouteConte
 
     if (tenantSession instanceof Response) {
       return tenantSession;
+    }
+
+    const forbidden = await requireTenantPermissions(tenantSession, ['charge-item:delete']);
+
+    if (forbidden) {
+      return forbidden;
     }
 
     const { id } = await context.params;

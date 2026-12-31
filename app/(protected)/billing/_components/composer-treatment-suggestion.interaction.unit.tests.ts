@@ -7,7 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ComposerTreatmentSuggestion } from './composer-treatment-suggestion';
 
-const chargeItem = { id: 9, name: 'Oil massage', code: 'OIL', unitPrice: 250, effectiveDate: null };
+const chargeItem = {
+  id: 9,
+  code: 'OIL',
+  unitPrice: 250,
+  name: 'Oil massage',
+  effectiveDate: null,
+  treatments: [{ id: 4, name: 'Abhyanga', code: 'ABH' }],
+};
 
 afterEach(() => {
   cleanup();
@@ -20,7 +27,15 @@ const visitOf = (patientId: number) => ({
   treatment: { id: 4, name: 'Abhyanga' },
 });
 
-function renderSuggestion({ listed, byId }: { listed: unknown[]; byId?: unknown }) {
+function renderSuggestion({
+  listed,
+  byId,
+  priced = chargeItem,
+}: {
+  listed: unknown[];
+  byId?: unknown;
+  priced?: unknown;
+}) {
   const onAdd = vi.fn();
   const page = (data: unknown[]) => ({
     data,
@@ -28,7 +43,7 @@ function renderSuggestion({ listed, byId }: { listed: unknown[]; byId?: unknown 
   });
   const fetchMock = vi.fn(async (url: string) => {
     if (url.startsWith('/api/v1/visits/')) return Response.json({ data: byId });
-    return Response.json(page(url.startsWith('/api/v1/visits') ? listed : [chargeItem]));
+    return Response.json(page(url.startsWith('/api/v1/visits') ? listed : [priced]));
   });
   vi.stubGlobal('fetch', fetchMock);
 
@@ -68,6 +83,21 @@ describe('ComposerTreatmentSuggestion', () => {
     await screen.findByRole('button', { name: 'Add this Charge' });
 
     expect(requested('/api/v1/visits/7')).toBe(true);
+  });
+
+  it.each([
+    ['names no Treatments', undefined],
+    ['prices another Treatment', [{ id: 5, name: 'Steam', code: 'STM' }]],
+  ])('should offer nothing when the Charge Item it is sent %s', async (_case, treatments) => {
+    const { requested } = renderSuggestion({
+      listed: [visitOf(3)],
+      priced: { ...chargeItem, treatments },
+    });
+
+    await waitFor(() => expect(requested('/api/v1/charge-items')).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('should offer nothing when the Visit belongs to another Patient', async () => {

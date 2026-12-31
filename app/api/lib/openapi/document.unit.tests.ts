@@ -448,6 +448,18 @@ describe('OpenAPI clinical coding contracts', () => {
     expect(JSON.stringify(amend.responses['200'])).toContain('Dr Priya Nair');
   });
 
+  it('should document the Charge Item write permissions', () => {
+    const { post } = openApiDocument.paths['/api/v1/charge-items'];
+    const item = openApiDocument.paths['/api/v1/charge-items/{id}'];
+
+    expect(post.description).toContain('`charge-item:create`');
+    expect(item.put.description).toContain('`charge-item:update`');
+    expect(item.delete.description).toContain('`charge-item:delete`');
+    for (const { responses } of [post, item.put, item.delete]) {
+      expect(Object.keys(responses)).toContain('403');
+    }
+  });
+
   it('should document the Ayurveda Diagnosis Code write permissions', () => {
     const collection = openApiDocument.paths['/api/v1/clinical-masters/ayurveda-diagnosis-codes'];
     const item = openApiDocument.paths['/api/v1/clinical-masters/ayurveda-diagnosis-codes/{id}'];

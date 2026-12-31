@@ -1,7 +1,7 @@
 import { PiPlusLight } from 'react-icons/pi';
 
 import type { ChargeItem } from '@/app/api/lib/modules/charge-item/schemas/charge-item-schema';
-import { useChargeItemsQuery } from '@/app/queries/billing/charge-items/useChargeItems';
+import { useTreatmentChargeItemQuery } from '@/app/queries/billing/charge-items/useChargeItems';
 import { useVisitQuery } from '@/app/queries/visits/useVisit';
 import { useVisitsQuery } from '@/app/queries/visits/useVisits';
 import { Button } from '@/components/ui/button';
@@ -30,11 +30,7 @@ export function ComposerTreatmentSuggestion({
   });
   const visit = listedVisit ?? olderVisitQuery.data;
   const treatment = visit?.patient.id === patientId ? (visit.treatment ?? null) : null;
-  const chargeItemsQuery = useChargeItemsQuery(
-    { page: 1, limit: 1, isActive: true, treatmentId: treatment?.id },
-    { enabled: treatment !== null }
-  );
-  const chargeItem = treatment ? chargeItemsQuery.data?.data[0] : undefined;
+  const { data: chargeItem } = useTreatmentChargeItemQuery(treatment?.id);
 
   if (
     !treatment ||

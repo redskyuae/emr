@@ -31,11 +31,13 @@ export function useImportChargeItems() {
 
   return useMutation({
     mutationFn: importChargeItems,
-    onSuccess: async ({ data }) => {
+    // Also after a failure, because a lost response can hide an import that was saved.
+    onSettled: async (_result, error, request) => {
       // A dry run changes nothing.
-      if (!data.dryRun) {
-        await queryClient.invalidateQueries({ queryKey: CHARGE_ITEMS_KEY });
-      }
+      if (request.dryRun) return;
+      const refreshed = queryClient.invalidateQueries({ queryKey: CHARGE_ITEMS_KEY });
+      // A failure is shown at once, not after the list has retried on the same bad connection.
+      if (!error) await refreshed;
     },
   });
 }

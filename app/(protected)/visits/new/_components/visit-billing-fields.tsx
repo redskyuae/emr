@@ -1,6 +1,6 @@
 import type { Control, FieldErrors, UseFormSetValue } from 'react-hook-form';
 import { Controller, useWatch } from 'react-hook-form';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, type RefObject } from 'react';
 import type { IconType } from 'react-icons';
 import { CiClock1, CiMoneyBill, CiNoWaitingSign, CiReceipt } from 'react-icons/ci';
 import { PiArrowsCounterClockwiseLight } from 'react-icons/pi';
@@ -65,7 +65,25 @@ const BILLING_CHOICES = [
   icon: IconType;
 }>;
 
+/** What the Billing section remembers about one Check-in, so staff entries outlive a step back. */
+export type BillingEntry = {
+  context: string;
+  /** The Charge Item and amount last suggested. */
+  suggestion: string | null;
+  chargeSetByStaff: boolean;
+  paymentSetByStaff: boolean;
+};
+
 type Props = {
+  /** Identifies the Patient and Appointment being checked in. */
+  entryKey: string;
+  /** Owned by the page, because this section is removed when staff step back to the Patient. */
+  entryRef: RefObject<BillingEntry | null>;
+  /** The item staff picked from a search, which is not among the offered ones. */
+  pickedItem: ChargeItem | null;
+  onPickItem: (item: ChargeItem | null) => void;
+  /** Keeps the suggestion as it is while the Visit is being saved. */
+  paused: boolean;
   control: Control<CreateVisitFormValues>;
   errors: FieldErrors<CreateVisitFormValues>;
   setValue: UseFormSetValue<CreateVisitFormValues>;
@@ -88,6 +106,11 @@ type Props = {
 };
 
 export function VisitBillingFields({
+  entryKey,
+  entryRef,
+  pickedItem,
+  onPickItem,
+  paused,
   control,
   errors,
   setValue,
@@ -111,13 +134,6 @@ export function VisitBillingFields({
   const chargeItemId = useWatch({ control, name: 'chargeItemId' });
   const chargeAmount = useWatch({ control, name: 'chargeAmount' });
   const amountReceived = useWatch({ control, name: 'amountReceived' });
-  // A searched item is not among the offered ones, so it is kept here once picked.
-  const [pickedItem, setPickedItem] = useState<ChargeItem | null>(null);
-  const lastSuggestedContext = useRef<{ visit: string; treatmentPrice: string } | null>(null);
-  // Whether staff chose the Charge Item or typed the amount since the last suggestion.
-  const changedByStaff = useRef(false);
-  // The same for the amount received, which a refreshed suggestion must also leave alone.
-  const paymentEnteredByStaff = useRef(false);
   const calculatedBalance =
     Number(chargeAmount || 0) - (paymentTiming === 'NOW' ? Number(amountReceived || 0) : 0);
   // The suggestion made once loading ends would replace an amount entered before it.
@@ -126,54 +142,53 @@ export function VisitBillingFields({
     chargeAmount && Number.isFinite(calculatedBalance) ? Math.max(0, calculatedBalance) : null;
 
   useEffect(() => {
-    if (!createInvoice || loading || error) return;
-    const context = {
-      visit: `${visitTypeCode ?? ''}:${patientType ?? ''}:${visitDate ?? ''}:${hasRecentDoctorVisit}:${treatmentId ?? ''}`,
-      // Everything the suggestion takes from the item, so a new price on the same item counts too.
-      treatmentPrice: treatmentChargeItem
-        ? `${treatmentChargeItem.id}:${treatmentChargeItem.unitPrice}:${treatmentChargeItem.effectiveDate ?? ''}:${treatmentChargeItem.freeFollowUpEligible}`
-        : '',
-    };
-    const last = lastSuggestedContext.current;
-    lastSuggestedContext.current = context;
-    if (last?.visit === context.visit) {
-      // Same Visit: never replace a Charge Item or amount that staff entered, and replace an
-      // untouched suggestion only when the Treatment price was refreshed.
-      if (changedByStaff.current) return;
-      if (chargeItemId && last.treatmentPrice === context.treatmentPrice) return;
-    } else {
-      paymentEnteredByStaff.current = false;
+    if (!createInvoice || paused || suggestionPending) return;
+    // Choosing another Patient, Appointment, Treatment or Visit Type starts the charge over. Anything
+    // else that changes, such as a price or the Patient type, never replaces what staff entered.
+    const context = `${entryKey}:${visitTypeCode ?? ''}:${treatmentId ?? ''}`;
+    if (entryRef.current?.context !== context) {
+      entryRef.current = {
+        context,
+        suggestion: null,
+        chargeSetByStaff: false,
+        paymentSetByStaff: false,
+      };
     }
-    changedByStaff.current = false;
+    const entry = entryRef.current;
+    if (entry.chargeSetByStaff) return;
 
-    const suggestion = suggestedVisitChargeKind(visitTypeCode, patientType);
-    const candidates = suggestion ? listVisitChargeItems(chargeItems, suggestion, visitDate) : [];
+    const kind = suggestedVisitChargeKind(visitTypeCode, patientType);
+    const candidates = kind ? listVisitChargeItems(chargeItems, kind, visitDate) : [];
     // A CPT level must be selected by staff from the documented service; Visit type alone cannot establish it.
     const onlyCandidate =
       candidates.length === 1 && !/^\d{5}$/.test(candidates[0].code) ? candidates[0] : null;
     // The price of the Appointment's own Treatment beats the general Treatment Session charge.
     const match =
-      suggestion === 'TREATMENT_SESSION' &&
+      kind === 'TREATMENT_SESSION' &&
       treatmentChargeItem &&
       isEffectiveOn(treatmentChargeItem, visitDate)
         ? treatmentChargeItem
         : onlyCandidate;
-    setValue('chargeItemId', match ? String(match.id) : '', { shouldValidate: true });
     const amount = match
       ? String(
           isFreeFollowUpCharge(match, visitTypeCode, hasRecentDoctorVisit) ? 0 : match.unitPrice
         )
       : '';
+    const suggestion = `${match?.id ?? ''}:${amount}`;
+    if (entry.suggestion === suggestion) return;
+    entry.suggestion = suggestion;
+
+    setValue('chargeItemId', match ? String(match.id) : '', { shouldValidate: true });
     setValue('chargeAmount', amount, { shouldValidate: true });
     // Collecting now defaults to the full suggested charge.
-    if (paymentTiming === 'NOW' && !paymentEnteredByStaff.current) {
+    if (paymentTiming === 'NOW' && !entry.paymentSetByStaff) {
       setValue('amountReceived', amount, { shouldValidate: true });
     }
   }, [
-    error,
-    loading,
+    paused,
+    entryKey,
+    entryRef,
     chargeItems,
-    chargeItemId,
     createInvoice,
     treatmentChargeItem,
     treatmentId,
@@ -182,8 +197,13 @@ export function VisitBillingFields({
     setValue,
     visitTypeCode,
     visitDate,
+    suggestionPending,
     hasRecentDoctorVisit,
   ]);
+
+  function markSetByStaff(field: 'chargeSetByStaff' | 'paymentSetByStaff', set = true) {
+    if (entryRef.current) entryRef.current[field] = set;
+  }
 
   const selectedItem =
     [treatmentChargeItem, pickedItem, ...chargeItems].find(
@@ -199,7 +219,7 @@ export function VisitBillingFields({
 
   function chooseBilling(next: BillingChoice) {
     const values = billingChoiceValues(next, chargeAmount);
-    paymentEnteredByStaff.current = false;
+    markSetByStaff('paymentSetByStaff', false);
     setValue('createInvoice', values.createInvoice, { shouldDirty: true });
     setValue('paymentTiming', values.paymentTiming, { shouldDirty: true });
     setValue('amountReceived', values.amountReceived, { shouldValidate: next === 'now' });
@@ -366,8 +386,8 @@ export function VisitBillingFields({
                         invalid={Boolean(errors.chargeItemId)}
                         onBlur={field.onBlur}
                         onSelect={(item) => {
-                          setPickedItem(item);
-                          changedByStaff.current = true;
+                          onPickItem(item);
+                          markSetByStaff('chargeSetByStaff');
                           field.onChange(String(item.id));
                           setValue('chargeAmount', String(priceOf(item)), { shouldValidate: true });
                         }}
@@ -402,9 +422,9 @@ export function VisitBillingFields({
                     <Input
                       {...field}
                       onChange={(event) => {
-                        changedByStaff.current = true;
+                        markSetByStaff('chargeSetByStaff');
                         // Keeps the item on show if a refresh replaces the suggested one.
-                        setPickedItem(selectedItem);
+                        onPickItem(selectedItem);
                         field.onChange(event);
                       }}
                       id="visit-charge-amount"
@@ -430,7 +450,7 @@ export function VisitBillingFields({
                       <Input
                         {...field}
                         onChange={(event) => {
-                          paymentEnteredByStaff.current = true;
+                          markSetByStaff('paymentSetByStaff');
                           field.onChange(event);
                         }}
                         id="visit-amount-received"

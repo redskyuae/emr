@@ -6,7 +6,7 @@ import { PiDownloadSimpleLight, PiUploadSimpleLight } from 'react-icons/pi';
 import { toast } from 'sonner';
 
 import type { ChargeItemImportRow } from '@/app/api/lib/modules/charge-item/schemas/charge-item-import-schema';
-import { getApiErrors } from '@/app/queries/api-error';
+import { ApiError, getApiErrors } from '@/app/queries/api-error';
 import { useImportChargeItems } from '@/app/queries/billing/charge-items/useImportChargeItems';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -32,6 +32,11 @@ import { readSpreadsheet } from '../../_utils/read-spreadsheet';
 // Rows shown at first, and added by each "Show more", so a long file stays quick to open.
 const PREVIEW_ROWS = 200;
 const cellClass = 'px-3 py-2 align-top';
+
+const UNCONFIRMED_IMPORT = [
+  'The server did not confirm the import, so these Charge Items may already be saved.',
+  'An import saves every row or none. Rows that now show as already existing were saved by this import or by someone else, so check the Charge Items list before you import again.',
+];
 
 type CheckedFile = {
   name: string;
@@ -152,6 +157,13 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
       );
       if (onScreen.current) onClose();
     } catch (error) {
+      // Only a refusal proves that nothing was saved. A lost or failed response does not.
+      if (!(error instanceof ApiError) || (error.status ?? 500) >= 500) {
+        await recheckRows(checked, UNCONFIRMED_IMPORT);
+        setErrors(UNCONFIRMED_IMPORT);
+        return;
+      }
+
       // The refusal numbers the rows that were sent; staff know them by their row in the file.
       const refusal = getApiErrors(error).map((message) =>
         message.replace(/^Row (\d+):/, (text, position) => {
@@ -223,7 +235,11 @@ function ImportChargeItems({ onClose }: { onClose: () => void }) {
         {errors.length > 0 ? (
           <Alert variant="destructive">
             <CiCircleAlert className="size-4" />
-            <AlertTitle>Nothing was imported</AlertTitle>
+            <AlertTitle>
+              {errors === UNCONFIRMED_IMPORT
+                ? 'The import could not be confirmed'
+                : 'Nothing was imported'}
+            </AlertTitle>
             <AlertDescription>
               <ul className="list-disc pl-4">
                 {errors.map((error) => (

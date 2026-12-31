@@ -115,6 +115,27 @@ describe('ImportChargeItemsDialog', () => {
   });
 
   it.each([
+    ['is lost', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['is a server failure', () => Response.json({ message: 'Bad gateway' }, { status: 502 })],
+  ])('should say the import may be saved when its response %s', async (_case, reply) => {
+    let saved = false;
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    openWithFile(['A'], (request) => {
+      if (request.dryRun) return checkedRows(request, () => (saved ? ['Already exists'] : []));
+      saved = true;
+      return reply();
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 Charge Item' }));
+
+    expect(await screen.findByText('The import could not be confirmed')).toBeTruthy();
+    expect(screen.getByText(/may already be saved/)).toBeTruthy();
+    expect(screen.queryByText('Nothing was imported')).toBeNull();
+    expect(screen.getByText('Already exists')).toBeTruthy();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['charge-items'] });
+    invalidate.mockRestore();
+  });
+
+  it.each([
     ['close the dialog when it is still open', [], 1],
     ['close nothing after staff dismissed the dialog', [false], 0],
     ['leave a dialog that staff opened since alone', [false, true], 0],
